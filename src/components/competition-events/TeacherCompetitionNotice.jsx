@@ -7,9 +7,64 @@ import LoadErrorNotice from '../feedback/LoadErrorNotice';
 
 const ROOT = '/competition-events';
 const POLL_MS = 20_000;
-const AUTO_COLLAPSE_SECONDS = 10;
+const AUTO_COLLAPSE_MS = 10_000;
 const COLLAPSE_ANIMATION_MS = 220;
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+
+/**
+ * One clock drives both the seconds label and the bar, and it only advances
+ * while the page is visible and the panel is neither hovered nor focused.
+ */
+function AutoCollapseCountdown({ panelRef, onElapsed }) {
+    const bar = useRef(null);
+    const elapsedCallback = useRef(onElapsed);
+    const [state, setState] = useState({ seconds: AUTO_COLLAPSE_MS / 1000, paused: false });
+
+    useEffect(() => { elapsedCallback.current = onElapsed; }, [onElapsed]);
+
+    useEffect(() => {
+        const panel = panelRef.current;
+        if (!panel) return undefined;
+        let remaining = AUTO_COLLAPSE_MS;
+        let last = performance.now();
+        let frame = 0;
+        let hovered = panel.matches(':hover');
+        let focused = panel.contains(document.activeElement);
+        const isPaused = () => hovered || focused || document.visibilityState !== 'visible';
+        const tick = now => {
+            const paused = isPaused();
+            // Frames stop in a background tab; never count that gap as viewing time.
+            if (!paused) remaining = Math.max(0, remaining - Math.min(now - last, 100));
+            last = now;
+            if (bar.current) bar.current.style.transform = `scaleX(${remaining / AUTO_COLLAPSE_MS})`;
+            const seconds = Math.ceil(remaining / 1000);
+            setState(previous => previous.seconds === seconds && previous.paused === paused ? previous : { seconds, paused });
+            if (remaining <= 0) return elapsedCallback.current();
+            frame = window.requestAnimationFrame(tick);
+        };
+        const listeners = {
+            pointerenter: () => { hovered = true; },
+            pointerleave: () => { hovered = false; },
+            focusin: () => { focused = true; },
+            focusout: event => { focused = panel.contains(event.relatedTarget); }
+        };
+        for (const [name, listener] of Object.entries(listeners)) panel.addEventListener(name, listener);
+        frame = window.requestAnimationFrame(tick);
+        return () => {
+            window.cancelAnimationFrame(frame);
+            for (const [name, listener] of Object.entries(listeners)) panel.removeEventListener(name, listener);
+        };
+    }, [panelRef]);
+
+    return (
+        <>
+            <span ref={bar} className="competition-notice__countdown-bar" data-paused={state.paused || undefined} aria-hidden="true" />
+            <p className="competition-notice__countdown">
+                {state.paused ? '已暂停，移开后继续倒计时' : `${state.seconds} 秒后收起到右侧边缘`}
+            </p>
+        </>
+    );
+}
 
 /**
  * Invitations open automatically when the page loads (and when a new one
@@ -21,6 +76,7 @@ export default function TeacherCompetitionNotice({ token, onEnter }) {
     const headingId = useId();
     const edgeTab = useRef(null);
     const collapseButton = useRef(null);
+    const panelRef = useRef(null);
     const handled = useRef({ token: null, ids: new Set(), introduced: false });
     const launching = useRef(null);
     const collapseTimer = useRef(null);
@@ -144,7 +200,7 @@ export default function TeacherCompetitionNotice({ token, onEnter }) {
         <aside className="competition-notice-dock" aria-label="参赛邀请" data-state={panel ? 'open' : 'edge'}>
             <span className="sr-only" role="status">{unread ? `你有 ${unread} 条新竞赛通知` : ''}</span>
             {panel ? (
-                <section id={panelId} aria-labelledby={headingId} className="competition-notice"
+                <section ref={panelRef} id={panelId} aria-labelledby={headingId} className="competition-notice"
                     data-closing={panel.closing || undefined}
                     onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); dismiss(); } }}>
                     <header className="flex items-center gap-3 border-b border-[var(--mc-color-border)] px-4 py-2.5">
@@ -193,16 +249,10 @@ export default function TeacherCompetitionNotice({ token, onEnter }) {
                         })}
                     </ul>
                     <footer className="competition-notice__footer">
-                        {panel.auto && !panel.closing ? (
-                            <p className="competition-notice__countdown">
-                                {AUTO_COLLAPSE_SECONDS} 秒后收起到右侧边缘
-                                {/* The bar's own animation is the timer, so hover/focus pause both together. */}
-                                <span key={panel.cycle} className="competition-notice__countdown-bar" aria-hidden="true"
-                                    style={{ '--competition-countdown': `${AUTO_COLLAPSE_SECONDS}s` }}
-                                    onAnimationEnd={() => collapse()} />
-                            </p>
-                        ) : <span />}
-                        <button type="button" className="mc-button mc-button--ghost mc-button--compact" onClick={dismiss}>稍后</button>
+                        {panel.auto && !panel.closing && (
+                            <AutoCollapseCountdown key={panel.cycle} panelRef={panelRef} onElapsed={collapse} />
+                        )}
+                        <button type="button" className="mc-button mc-button--ghost mc-button--compact ml-auto" onClick={dismiss}>稍后</button>
                     </footer>
                 </section>
             ) : (

@@ -144,21 +144,65 @@
     color: var(--mc-color-text);
 }
 
+/* Frosted glass shared by the panel and the edge tab. As elsewhere in the app,
+   the blur lives on a ::before layer so the moving element itself never
+   carries backdrop-filter (Chromium shows seams on animated blur). The panel
+   must not be isolated: an isolated parent becomes the blur's backdrop root
+   and nothing behind it gets blurred. The fixed dock already stacks the
+   z-index:-1 layer behind the content. */
+.competition-notice-dock {
+    --competition-glass: rgb(255 255 255 / .55);
+    --competition-glass-card: rgb(255 255 255 / .5);
+    --competition-glass-line: rgb(255 255 255 / .62);
+    --competition-glass-divider: rgb(15 23 42 / .08);
+    --competition-glass-highlight: inset 0 1px 0 rgb(255 255 255 / .75);
+    --competition-glass-shadow: 0 22px 60px rgb(15 23 42 / .18), 0 2px 8px rgb(15 23 42 / .06);
+}
+
+.dark .competition-notice-dock {
+    --competition-glass: rgb(15 23 42 / .5);
+    --competition-glass-card: rgb(30 41 59 / .5);
+    --competition-glass-line: rgb(148 163 184 / .2);
+    --competition-glass-divider: rgb(148 163 184 / .14);
+    --competition-glass-highlight: inset 0 1px 0 rgb(255 255 255 / .08);
+    --competition-glass-shadow: 0 22px 60px rgb(2 6 23 / .5);
+}
+
+:is(.competition-notice, .competition-notice-edge) {
+    position: relative;
+    border: 1px solid var(--competition-glass-line);
+    box-shadow: var(--competition-glass-shadow), var(--competition-glass-highlight);
+}
+
+:is(.competition-notice, .competition-notice-edge)::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: var(--competition-glass);
+    -webkit-backdrop-filter: blur(24px) saturate(170%);
+    backdrop-filter: blur(24px) saturate(170%);
+    pointer-events: none;
+}
+
 .competition-notice {
     display: flex;
     width: min(22rem, calc(100vw - var(--competition-right) - max(var(--competition-gap), env(safe-area-inset-left))));
     max-height: min(27rem, calc(100dvh - var(--competition-bottom) - .75rem));
     flex-direction: column;
     overflow: hidden;
-    border: 1px solid var(--mc-color-border);
     border-radius: 1.25rem;
-    background: radial-gradient(105% 65% at 0% 0%, rgb(var(--system-accent-rgb, 59 130 246) / .12), transparent 65%), var(--mc-color-surface);
-    box-shadow: var(--mc-shadow-panel);
-    backdrop-filter: blur(18px);
-    animation: competition-notice-in .2s ease-out both;
+    background: radial-gradient(110% 60% at 0% 0%, rgb(var(--system-accent-rgb, 59 130 246) / .14), transparent 62%);
+    /* backwards, not both: a held opacity keyframe makes the panel a backdrop
+       root, and the glass would then blur nothing behind it. */
+    animation: competition-notice-in .2s ease-out backwards;
 }
 
+.competition-notice::before { clip-path: inset(0 round 1.25rem); }
+
 .competition-notice > :is(header, footer) { flex: none; }
+.competition-notice > header { border-color: var(--competition-glass-divider); }
 
 .competition-notice__list {
     display: grid;
@@ -174,9 +218,10 @@
 .competition-notice__list > li {
     min-width: 0;
     padding: .55rem .62rem;
-    border: 1px solid var(--mc-color-border);
+    border: 1px solid var(--competition-glass-line);
     border-radius: .75rem;
-    background: var(--mc-color-surface-muted);
+    background: var(--competition-glass-card);
+    box-shadow: var(--competition-glass-highlight);
 }
 
 .competition-notice[data-closing] {
@@ -185,39 +230,37 @@
 }
 
 .competition-notice__footer {
+    position: relative;
     display: flex;
     min-height: 2.6rem;
     align-items: center;
-    justify-content: space-between;
     gap: .75rem;
     padding: .25rem .75rem;
-    border-top: 1px solid var(--mc-color-border);
+    border-top: 1px solid var(--competition-glass-divider);
 }
 
 .competition-notice__countdown {
-    position: relative;
     min-width: 0;
     margin: 0;
-    padding-bottom: .4rem;
     color: var(--mc-color-muted);
     font-size: .72rem;
+    font-variant-numeric: tabular-nums;
     font-weight: 650;
 }
 
+/* Full-width progress along the footer's top edge; JS sets scaleX each frame. */
 .competition-notice__countdown-bar {
     position: absolute;
-    inset: auto 0 0;
-    height: 3px;
-    border-radius: 99px;
-    background: rgb(var(--system-accent-rgb, 59 130 246) / .75);
+    top: -1px;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, rgb(var(--system-accent-rgb, 59 130 246) / .55), rgb(var(--system-accent-rgb, 59 130 246)));
     transform-origin: left center;
-    animation: competition-notice-countdown var(--competition-countdown, 10s) linear both;
+    transition: opacity .2s ease-out;
 }
 
-/* Reading or using the panel holds it open; the countdown resumes on leave. */
-.competition-notice:is(:hover, :focus-within) .competition-notice__countdown-bar {
-    animation-play-state: paused;
-}
+.competition-notice__countdown-bar[data-paused] { opacity: .4; }
 
 /* Collapsed state: a tab tucked into the window edge. */
 .competition-notice-dock[data-state="edge"] {
@@ -232,19 +275,18 @@
     gap: .5rem;
     padding: .4rem 1rem .4rem .7rem;
     padding-right: max(1rem, env(safe-area-inset-right));
-    border: 1px solid var(--mc-color-border);
     border-right: 0;
     border-radius: 1rem 0 0 1rem;
-    background: var(--mc-color-surface);
-    box-shadow: var(--mc-shadow-panel);
+    background: transparent;
     color: var(--mc-color-text);
     cursor: pointer;
-    backdrop-filter: blur(18px);
     transform: translateX(calc(100% - var(--competition-edge-peek)));
     transition: transform .22s ease-out, box-shadow .22s ease-out;
     /* backwards, not both: a held end frame would override the hover transform. */
     animation: competition-notice-edge-in .26s ease-out backwards;
 }
+
+.competition-notice-edge::before { clip-path: inset(0 round 1rem 0 0 1rem); }
 
 .competition-notice-edge:is(:hover, :focus-visible) {
     transform: translateX(0);
@@ -306,11 +348,6 @@
     to { opacity: 0; transform: translateX(calc(100% + 1rem)); }
 }
 
-@keyframes competition-notice-countdown {
-    from { transform: scaleX(1); }
-    to { transform: scaleX(0); }
-}
-
 @keyframes competition-notice-edge-in {
     from { transform: translateX(100%); }
     to { transform: translateX(calc(100% - var(--competition-edge-peek))); }
@@ -344,6 +381,17 @@
     .competition-event-picker__list { max-height: 8rem; }
     .competition-event-modal .mc-modal__footer .mc-button { flex: 0 1 auto; }
     .competition-event-modal .mc-modal__footer button[form] { flex: 1; }
+}
+
+/* Keep the text readable where the blur is unavailable or unwanted. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .competition-notice-dock { --competition-glass: rgb(255 255 255 / .94); }
+    .dark .competition-notice-dock { --competition-glass: rgb(15 23 42 / .94); }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+    .competition-notice-dock { --competition-glass: rgb(255 255 255 / .97); --competition-glass-card: rgb(248 250 252); }
+    .dark .competition-notice-dock { --competition-glass: rgb(15 23 42 / .97); --competition-glass-card: rgb(30 41 59); }
 }
 
 @media (prefers-reduced-motion: reduce) {
