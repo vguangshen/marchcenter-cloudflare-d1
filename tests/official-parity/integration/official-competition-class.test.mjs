@@ -57,7 +57,7 @@ test('Java contest entry rejects unconfirmed student synchronization before requ
     assert.equal(fixture.requests[1].fields.teacherUserName, teacherContext.teacherUserName);
 });
 
-function soapFixture({ rejectTeacher = false } = {}) {
+function soapFixture({ rejectTeacher = false, missingIsUnsuccessful = false } = {}) {
     const requests = [];
     const config = {
         method: 'net', officialBaseUrl: baseUrl, officialBaseUrlConfirmed: true, classType: 3,
@@ -74,7 +74,11 @@ function soapFixture({ rejectTeacher = false } = {}) {
                 const operation = options.headers.SOAPAction.split('/').at(-1).replace('"', '');
                 requests.push({ operation, body: options.body });
                 const failure = rejectTeacher && operation === 'AddTeacher';
-                const result = JSON.stringify({ code: failure ? 10010 : 10000, succ: !failure, data: resultData[operation] });
+                // Real .NET platforms report "not found" as code 10000 with succ=false.
+                const notFound = missingIsUnsuccessful && operation.startsWith('Is');
+                const result = JSON.stringify({
+                    code: failure ? 10010 : 10000, succ: !failure && !notFound, data: resultData[operation]
+                });
                 return new Response(
                     `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><${operation}Response xmlns="http://tempuri.org/"><${operation}Result>${result}</${operation}Result></${operation}Response></soapenv:Body></soapenv:Envelope>`
                 );
@@ -100,6 +104,14 @@ test('SOAP prepares all confirmed attendees in the same new group without starti
     assert.match(students, /<StudentID>contestStudentB<\/StudentID>/);
     const passwords = Array.from(students.matchAll(/<Password>(Q7[0-9a-f]{14})<\/Password>/g), match => match[1]);
     assert.equal(new Set(passwords).size, 2);
+});
+
+test('SOAP treats a successful "not found" answer with succ=false as missing and creates the contest class', async () => {
+    const fixture = soapFixture({ missingIsUnsuccessful: true });
+    await preparePlatformCompetition(fixture.config, teacherContext, fixture.dependencies);
+    assert.deepEqual(fixture.requests.map(({ operation }) => operation), [
+        'IsGroupExisted', 'AddMegagameGroup', 'IsTeacherExisted', 'AddTeacher', 'IsStuExisted', 'AddStudent'
+    ]);
 });
 
 test('SOAP stops before student creation when the contest teacher was not confirmed', async () => {

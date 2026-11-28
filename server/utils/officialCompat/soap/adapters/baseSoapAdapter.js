@@ -168,7 +168,10 @@ export function createBaseSoapAdapter(options) {
             groupID: ''
         });
         const group = parseGroupExistence(groupResponse);
-        if (strict && (group.status === 'failure' || group.result.succ !== true)) {
+        // Like the ordinary entry, only `code` decides whether a call failed.
+        // Real .NET platforms answer a missing class with code 10000 and
+        // succ=false; existence itself is carried by `data`.
+        if (strict && group.status === 'failure') {
             return { status: 'failure', result: failedContestOperation('IsGroupExisted', group.result) };
         }
         if (group.exists) return { status: 'success', groupID: group.groupID };
@@ -178,7 +181,7 @@ export function createBaseSoapAdapter(options) {
             : (CLASS_OPERATION[classType] || 'AddTrainGroup');
         const creationResponse = await call(operationName, { groupName: values.className });
         const creation = parseGroupMutation(operationName, creationResponse);
-        if (strict && (!creation.groupID || creation.result.succ !== true)) {
+        if (strict && (creation.status === 'failure' || !creation.groupID)) {
             return { status: 'failure', result: failedContestOperation(operationName, creation.result) };
         }
         return creation;
@@ -229,7 +232,7 @@ export function createBaseSoapAdapter(options) {
 
         const teacherResponse = await call('IsTeacherExisted', { accountList: [values.loginName] });
         const teacher = parseAccountExistence('IsTeacherExisted', teacherResponse);
-        if (teacher.status === 'failure' || (strict && teacher.result.succ !== true)) {
+        if (teacher.status === 'failure') {
             return strict ? failedContestOperation('IsTeacherExisted', teacher.result) : teacher.result;
         }
         if (!teacher.accounts.includes(values.loginName)) {
@@ -238,7 +241,7 @@ export function createBaseSoapAdapter(options) {
                 teacherNameList: [values.loginName]
             });
             const addTeacher = parseAccountMutation('AddTeacher', addTeacherResponse);
-            if (strict && (addTeacher.status === 'failure' || addTeacher.result.succ !== true)) {
+            if (strict && addTeacher.status === 'failure') {
                 return failedContestOperation('AddTeacher', addTeacher.result);
             }
             if (addTeacher.status === 'success'
@@ -250,7 +253,7 @@ export function createBaseSoapAdapter(options) {
         if (requestedStudents.length === 0) return successResult();
         const studentResponse = await call('IsStuExisted', { accountList: requestedStudents.slice() });
         const students = parseAccountExistence('IsStuExisted', studentResponse);
-        if (students.status === 'failure' || (strict && students.result.succ !== true)) {
+        if (students.status === 'failure') {
             return strict ? failedContestOperation('IsStuExisted', students.result) : students.result;
         }
         const existing = new Set(students.accounts);
@@ -269,7 +272,7 @@ export function createBaseSoapAdapter(options) {
             group.groupID
         ));
         const addStudent = parseAccountMutation('AddStudent', addStudentResponse);
-        if (addStudent.status === 'failure' || (strict && addStudent.result.succ !== true)) {
+        if (addStudent.status === 'failure') {
             return strict ? failedContestOperation('AddStudent', addStudent.result) : addStudent.result;
         }
         if (missingStudents.some(loginName => !addStudent.accounts.includes(loginName))) {
