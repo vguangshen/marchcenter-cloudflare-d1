@@ -7,15 +7,17 @@ import { validateOfficialDirectUrl } from '../utils/officialCompat/officialJumpC
 import { executePlatformCompetitionEntry, preparePlatformCompetition } from '../utils/platformJumpDispatcher.js';
 import { createRequestDeadline } from '../utils/requestDeadline.js';
 import { ROLES } from '../utils/roleAccess.js';
-import { resolvePlatformConfig } from '../utils/ssoPlatformConfig.js';
-import { competitionSsoSelector, readCompetitionSsoProfiles } from './competitionSsoSelection.js';
+import { officialDependencyOverrides, resolvePlatformConfig } from '../utils/ssoPlatformConfig.js';
+import {
+    competitionSsoSelector, currentCardLaunchProfile, hasCardSsoBinding, readCompetitionSsoProfiles
+} from './competitionSsoSelection.js';
 
 const BOUND_METHOD = "CASE WHEN json_valid(config.config_data) THEN json_extract(config.config_data, '$.method') END";
 const BOUND_CANARY = "CASE WHEN json_valid(config.config_data) THEN json_extract(config.config_data, '$.canaryOnly') END";
 const LEGACY_METHOD = `CASE WHEN NULLIF(card.sso_method, '') IS NULL THEN (${BOUND_METHOD}) END`;
 const LEGACY_CANARY = `CASE WHEN NULLIF(card.sso_method, '') IS NULL THEN (${BOUND_CANARY}) END`;
 const CARD_FIELDS = `card.url, card.sso_method, card.sso_config_id, card.class_type,
-    ${BOUND_METHOD} AS bound_sso_method, ${BOUND_CANARY} AS bound_canary_only, config.name AS bound_sso_name,
+    ${BOUND_CANARY} AS bound_canary_only,
     ${LEGACY_METHOD} AS fallback_sso_method, ${LEGACY_CANARY} AS fallback_canary_only`;
 const CONFIG_JOIN = 'LEFT JOIN sso_configs config ON config.id = card.sso_config_id';
 const EVENT_FIELDS = `event.id, event.competition_id, event.card_binding, event.title, event.class_name, event.duration_hours,
@@ -74,7 +76,9 @@ function describePreparationFailure(row, error, startedAt) {
 }
 
 function isolatedMethod(card) {
-    const method = card.platform_sso_method || card.sso_method || card.fallback_sso_method;
+    const method = hasCardSsoBinding(card)
+        ? card.sso_method || card.fallback_sso_method
+        : card.platform_sso_method;
     if (!ACCOUNT_CAPABLE_METHODS.has(method) || card.bound_canary_only === 1) return null;
     try { validateOfficialDirectUrl(card.url); }
     catch { return null; }
@@ -91,8 +95,10 @@ function storedCardBinding(card) {
 
 function currentBinding(row) {
     if (!isolatedMethod(row) || row.card_binding !== storedCardBinding(row)) return false;
-    return !row.platform_sso_method || (row.platform_sso_method === row.saved_platform_sso_method
-        && row.platform_sso_canary_only !== 1);
+    // A bound card follows the card's live system configuration, exactly like
+    // its ordinary entry. Only an unbound card depends on the pinned profile.
+    if (hasCardSsoBinding(row)) return true;
+    return row.platform_sso_method === row.saved_platform_sso_method && row.platform_sso_canary_only !== 1;
 }
 
 function isolatedIdentity(eventId, teacherId) {
@@ -172,7 +178,7 @@ export async function searchCompetitionEventTeachers(query, requestedPage) {
 }
 
 export async function readManagedCompetitionEvents(user, { eventId, now = Date.now() } = {}) {
-    const [rows] = await pool.query(`
+    const [[rows], profiles] = await Promise.all([pool.query(`
         SELECT ${EVENT_FIELDS},
             (SELECT json_group_array(name) FROM (
                 SELECT teacher.username AS name
@@ -183,7 +189,8 @@ export async function readManagedCompetitionEvents(user, { eventId, now = Date.n
         ${EVENT_JOINS}
         WHERE (? OR event.created_by = ?) AND (? IS NULL OR event.id = ?)
         ORDER BY (COALESCE((${ACTIVE_EVENT}), 0)) DESC, event.created_at DESC, event.id DESC LIMIT 100`,
-        [user.role === ROLES.SUPER_ADMIN, user.id, eventId ?? null, eventId ?? null, now, now]);
+        [user.role === ROLES.SUPER_ADMIN, user.id, eventId ?? null, eventId ?? null, now, now]),
+    readCompetitionSsoProfiles()]);
     return rows.map(row => {
         const event = eventDto(row, now);
         const teacherNames = JSON.parse(row.teachers);
@@ -194,11 +201,11 @@ export async function readManagedCompetitionEvents(user, { eventId, now = Date.n
             teacherNames,
             platformClassName: identity?.className ?? null,
             teacherAccountName: identity?.teacherUserName ?? null,
-            ssoConfiguration: row.platform_sso_name ? {
-                id: row.platform_sso_config_id, name: row.platform_sso_name, method: row.platform_sso_method
-            } : !row.platform_sso_config_id && row.bound_sso_name && row.bound_sso_method === isolatedMethod(row) ? {
-                id: row.sso_config_id, name: row.bound_sso_name, method: row.bound_sso_method
-            } : null,
+            ssoConfiguration: hasCardSsoBinding(row)
+                ? currentCardLaunchProfile(row, profiles)
+                : row.platform_sso_name ? {
+                    id: row.platform_sso_config_id, name: row.platform_sso_name, method: row.platform_sso_method
+                } : null,
             canEnterTeacher: event.status === 'open' && row.created_by === user.id,
             canRetry: event.status === 'failed' || event.status === 'preparing'
         };
@@ -249,16 +256,22 @@ export async function markTeacherCompetitionEventSeen(user, eventId) {
     return row ? teacherEventDto(row, Date.now()) : null;
 }
 
-async function resolveEventConfig(row, context) {
+/**
+ * Resolve the platform exactly as the card's ordinary free-login entry does
+ * (系统设置 → 免密登录配置). The shared token cache is keyed only by platform
+ * address, so it is used only when the credentials are those same card ones.
+ */
+async function resolveEventPlatform(row, context) {
     const method = isolatedMethod(row);
-    const configId = row.platform_sso_config_id ?? row.sso_config_id;
-    const { effectiveConfig } = await resolvePlatformConfig({
-        configId, method, classType: row.class_type
-    }, context, { preferBoundConfig: true });
+    const cardBound = hasCardSsoBinding(row);
+    const { effectiveConfig } = cardBound
+        ? await resolvePlatformConfig({ configId: row.sso_config_id, method: row.sso_method, classType: row.class_type }, context)
+        : await resolvePlatformConfig({ configId: row.platform_sso_config_id, method, classType: row.class_type },
+            context, { preferBoundConfig: true });
     if (effectiveConfig.method !== method) {
         throw competitionError(409, '竞赛卡片配置已更新，请重新开启竞赛');
     }
-    return effectiveConfig;
+    return { effectiveConfig, dependencies: cardBound ? officialDependencyOverrides() : {} };
 }
 
 function eventContext(row, role, startTime, endTime, user) {
@@ -292,8 +305,10 @@ export async function launchCompetitionEvent(user, eventId, competitionId, { onS
             onStage,
             accountWasReady: row.entry_role === 'teacher' || isolatedMethod(row) !== 'java'
         };
-        const effectiveConfig = await resolveEventConfig(row, context);
-        const redirectUrl = await executePlatformCompetitionEntry(effectiveConfig, context, { official: { signal } });
+        const { effectiveConfig, dependencies } = await resolveEventPlatform(row, context);
+        const redirectUrl = await executePlatformCompetitionEntry(effectiveConfig, context, {
+            ...dependencies, official: { signal }
+        });
         signal?.throwIfAborted();
         if (row.entry_role === 'student' && !await markStudentEntry(user, eventId, Date.now(), true)) {
             throw competitionError(409, '竞赛入口已关闭或过期');
@@ -343,9 +358,11 @@ export async function prepareCompetitionEvent(user, eventId, requestSignal) {
             };
             try {
                 if (!recipients.length) throw competitionError(409, '目前没有可用的受邀教师账号');
-                const effectiveConfig = await resolveEventConfig(row, context);
+                const { effectiveConfig, dependencies } = await resolveEventPlatform(row, context);
                 deadline.signal.throwIfAborted();
-                await preparePlatformCompetition(effectiveConfig, context, { official: { signal: deadline.signal } });
+                await preparePlatformCompetition(effectiveConfig, context, {
+                    ...dependencies, official: { signal: deadline.signal }
+                });
                 deadline.signal.throwIfAborted();
                 const latest = await readManagedEventRow(user, eventId);
                 if (!latest || latest.closed_at != null || !currentBinding(latest)) {

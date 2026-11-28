@@ -172,81 +172,66 @@ test('only selected teachers see, acknowledge and enter an event, using its conf
     assert.deepEqual(await harness.rows('SELECT * FROM user_platform_account_status'), []);
 });
 
-test('an explicit card binding uses the exact system profile instead of a newer profile for the same method', async () => {
-    const bound = await netProfile('卡片原有配置', 'bound-contest-credential');
-    const newer = await netProfile('较新的同类配置', 'different-contest-credential');
-    const card = await harness.seedCompetition({ configId: bound.id, method: 'net', url: PLATFORM_URL, classType: 3 });
+test('a bound card uses the same system profile as its ordinary free-login entry', async () => {
+    const original = await netProfile('卡片原有配置', 'original-contest-credential');
+    const current = await netProfile('当前系统免密配置', 'current-contest-credential');
+    const card = await harness.seedCompetition({ configId: original.id, method: 'net', url: PLATFORM_URL, classType: 3 });
 
     const selection = (await cardSelections('admin')).get(card);
-    assert.deepEqual(selection, { mode: 'auto', profile: bound });
-    assert.doesNotMatch(JSON.stringify(selection), /bound-contest-credential|SOAP_PASSWORD_E2E|localhost/);
-    const forged = await call('admin', API, { ...eventInput(card), ssoConfigId: newer.id });
+    assert.deepEqual(selection, { mode: 'auto', profile: current });
+    assert.doesNotMatch(JSON.stringify(selection), /contest-credential|SOAP_PASSWORD_E2E|localhost/);
+    const forged = await call('admin', API, { ...eventInput(card), ssoConfigId: original.id });
     assert.ok([400, 409].includes(forged.status), forged.text);
     assert.deepEqual(harness.platform.state.requests, []);
 
     const event = await openEvent('admin', card);
-    assert.deepEqual(event.ssoConfiguration, bound);
+    assert.deepEqual(event.ssoConfiguration, current);
     assert.ok(harness.platform.state.requests.length > 0);
-    assert.ok(harness.platform.state.requests.every(request => /<Uname>bound-contest-credential<\/Uname>/.test(request.body)));
-    const [stored] = await harness.rows('SELECT platform_sso_config_id, platform_sso_method FROM competition_events WHERE id = ?', event.id);
-    assert.deepEqual(stored, { platform_sso_config_id: bound.id, platform_sso_method: 'net' });
+    assert.ok(harness.platform.state.requests.every(request => /<Uname>current-contest-credential<\/Uname>/.test(request.body)));
     assert.equal((await launch('admin', card, event.id)).status, 200);
     assert.equal((await launch('teacher', card, event.id)).status, 200);
 
-    const requestCount = harness.platform.state.requests.length;
-    await harness.run('UPDATE sso_configs SET config_data = ? WHERE id = ?', JSON.stringify(officialConfig('java')), bound.id);
-    assert.deepEqual(await events('teacher', '/mine'), []);
-    assert.equal((await launch('teacher', card, event.id)).status, 404);
-    assert.equal((await events('admin', '/manage'))[0].status, 'inactive');
-    assert.equal(harness.platform.state.requests.length, requestCount);
+    // Like the card's own entry, the event follows later system configuration changes.
+    const replacement = await netProfile('更新后的系统免密配置', 'replacement-contest-credential');
+    assert.deepEqual((await events('admin', '/manage'))[0].ssoConfiguration, replacement);
+    assert.equal((await events('admin', '/manage'))[0].status, 'open');
+    assert.equal((await launch('teacher', card, event.id)).status, 200);
 });
 
-test('an ambiguous same-method card requires an approved selection and keeps it through preparation retry', async () => {
-    const initial = await netProfile('原免密配置', 'original-contest-credential');
+test('a method-only card uses the newest system profile of that method through preparation retry', async () => {
+    await netProfile('原免密配置', 'original-contest-credential');
     const card = await harness.seedCompetition({ configId: null, method: 'net', url: PLATFORM_URL, classType: 3 });
-    assert.deepEqual((await cardSelections('admin')).get(card), { mode: 'auto', profile: initial });
-
-    const selected = await netProfile('备用免密配置', 'selected-contest-credential');
+    const selected = await netProfile('当前免密配置', 'selected-contest-credential');
     const canary = await netProfile('仅诊断配置', 'canary-contest-credential', { canaryOnly: true });
-    const selection = (await cardSelections('admin')).get(card);
-    assert.equal(selection.mode, 'manual');
-    assert.deepEqual(selection.profiles.toSorted((a, b) => a.id - b.id), [initial, selected]);
-    for (const input of [eventInput(card), { ...eventInput(card), ssoConfigId: canary.id }]) {
-        const rejected = await call('admin', API, input);
-        assert.ok([400, 409].includes(rejected.status), rejected.text);
-    }
+    assert.deepEqual((await cardSelections('admin')).get(card), { mode: 'auto', profile: selected });
+    const rejected = await call('admin', API, { ...eventInput(card), ssoConfigId: canary.id });
+    assert.ok([400, 409].includes(rejected.status), rejected.text);
     assert.deepEqual(harness.platform.state.requests, []);
 
     harness.platform.queueSoap('AddTeacher', { code: 10010, succ: false, message: 'test preparation failure', data: [] });
-    const submission = { ...eventInput(card), ssoConfigId: selected.id };
-    const initialFailure = await call('admin', API, submission);
+    const initialFailure = await call('admin', API, eventInput(card));
     assert.equal(initialFailure.status, 502, initialFailure.text);
     const [failed] = await events('admin', '/manage');
     assert.equal(failed.status, 'failed');
     assert.deepEqual(failed.ssoConfiguration, selected);
-    const requestCount = harness.platform.state.requests.length;
-    assert.equal((await call('admin', API, { ...submission, ssoConfigId: initial.id })).status, 409);
-    assert.equal(harness.platform.state.requests.length, requestCount);
+    assert.ok(harness.platform.state.requests.every(request => /<Uname>selected-contest-credential<\/Uname>/.test(request.body)));
 
-    await netProfile('后来加入的同类配置', 'latest-contest-credential');
+    const latest = await netProfile('后来加入的同类配置', 'latest-contest-credential');
+    const before = harness.platform.state.requests.length;
     const retry = await call('admin', `${API}/${failed.id}/prepare`, {});
     assert.equal(retry.status, 200, retry.text);
     assert.equal(retry.data.event.status, 'open');
     assert.equal(retry.data.event.platformClassName, failed.platformClassName);
-    assert.deepEqual(retry.data.event.ssoConfiguration, selected);
-    assert.ok(harness.platform.state.requests.every(request => /<Uname>selected-contest-credential<\/Uname>/.test(request.body)));
+    assert.deepEqual(retry.data.event.ssoConfiguration, latest);
+    const retryRequests = harness.platform.state.requests.slice(before);
+    assert.ok(retryRequests.length > 0);
+    assert.ok(retryRequests.every(request => /<Uname>latest-contest-credential<\/Uname>/.test(request.body)));
     assert.equal((await launch('teacher', card, failed.id)).status, 200);
-
-    await harness.run('DELETE FROM sso_configs WHERE id = ?', selected.id);
-    const before = harness.platform.state.requests.length;
-    assert.equal((await launch('teacher', card, failed.id)).status, 404);
-    assert.equal((await events('admin', '/manage'))[0].status, 'inactive');
-    assert.equal(harness.platform.state.requests.length, before);
 });
 
-test('a failed competition created before profile pinning can retry with its original card binding', async () => {
+test('a failed competition created before profile pinning retries through its card entry configuration', async () => {
     const bound = await netProfile('原卡片免密配置', 'legacy-contest-credential');
-    await netProfile('后来添加的同类配置', 'different-contest-credential');
+    await netProfile('后来添加的同类配置', 'current-contest-credential');
     const card = await harness.seedCompetition({ configId: bound.id, method: 'net', url: PLATFORM_URL, classType: 3 });
     const eventId = randomUUID();
     const now = Date.now();
@@ -266,7 +251,7 @@ test('a failed competition created before profile pinning can retry with its ori
     assert.equal(retry.data.event.status, 'open');
     assert.equal(retry.data.event.id, eventId);
     assert.ok(harness.platform.state.requests.length > 0);
-    assert.ok(harness.platform.state.requests.every(request => /<Uname>legacy-contest-credential<\/Uname>/.test(request.body)));
+    assert.ok(harness.platform.state.requests.every(request => /<Uname>current-contest-credential<\/Uname>/.test(request.body)));
     assert.equal((await launch('teacher', card, eventId)).status, 200);
 });
 
