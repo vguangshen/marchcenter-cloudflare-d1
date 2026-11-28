@@ -341,11 +341,15 @@ export default function SupportChatThread({
                     {waitingForOptions && <p role="status" className="mb-2 text-xs text-slate-600 dark:text-slate-300">正在读取客服设置…</p>}
                     <div className="support-chat-composer flex items-end gap-2">
                         <div className="support-chat-input">
-                            <textarea ref={inputRef} aria-label="消息内容" aria-describedby={canAskAi ? aiDisclosureId : undefined} aria-keyshortcuts="Control+Enter Meta+Enter"
-                                placeholder="输入消息…" value={body} rows={1} maxLength={MAX_BODY_LENGTH} readOnly={busy}
+                            <textarea ref={inputRef} aria-label="消息内容" aria-describedby={canAskAi ? aiDisclosureId : undefined} aria-keyshortcuts="Enter"
+                                placeholder="输入消息，Enter 发送，Shift+Enter 换行" value={body} rows={1} maxLength={MAX_BODY_LENGTH} readOnly={busy}
                                 onChange={event => { setBody(event.target.value); setSendError(''); }}
                                 onKeyDown={event => {
-                                    if (event.key === 'Enter' && !event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey)) send(event);
+                                    // Enter sends and Shift+Enter starts a new line. The Enter that confirms
+                                    // an IME candidate (Chinese input) only commits the text.
+                                    if (event.key !== 'Enter' || event.shiftKey || event.altKey) return;
+                                    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                                    send(event);
                                 }}
                                 className="text-sm" />
                             <ChatAttachmentPicker count={draftFiles.length} onAdd={addFiles} disabled={busy} />
