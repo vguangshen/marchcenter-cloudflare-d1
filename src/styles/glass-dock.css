@@ -1,0 +1,143 @@
+/* Frosted glass and window-edge tabs shared by the bottom-right docks
+   (customer service and competition notices), so both read as one system.
+
+   The blur lives on a ::before layer, never on the moving element itself
+   (Chromium shows seams on animated backdrop blur). A glass element must not
+   be isolated, and its entry animation must not hold its end frame: either
+   makes it a backdrop root, and the blur then samples nothing behind it. The
+   fixed dock is the stacking context that keeps the z-index:-1 layer behind
+   the content. */
+:root {
+    --mc-dock-tab-height: 3rem;
+    --mc-glass-fill: rgb(255 255 255 / .55);
+    --mc-glass-card: rgb(255 255 255 / .5);
+    --mc-glass-line: rgb(255 255 255 / .62);
+    --mc-glass-divider: rgb(15 23 42 / .08);
+    --mc-glass-highlight: inset 0 1px 0 rgb(255 255 255 / .75);
+    --mc-glass-shadow: 0 22px 60px rgb(15 23 42 / .18), 0 2px 8px rgb(15 23 42 / .06);
+}
+
+.dark {
+    --mc-glass-fill: rgb(15 23 42 / .5);
+    --mc-glass-card: rgb(30 41 59 / .5);
+    --mc-glass-line: rgb(148 163 184 / .2);
+    --mc-glass-divider: rgb(148 163 184 / .14);
+    --mc-glass-highlight: inset 0 1px 0 rgb(255 255 255 / .08);
+    --mc-glass-shadow: 0 22px 60px rgb(2 6 23 / .5);
+}
+
+.mc-glass {
+    position: relative;
+    border: 1px solid var(--mc-glass-line);
+    box-shadow: var(--mc-glass-shadow), var(--mc-glass-highlight);
+}
+
+.mc-glass::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: var(--mc-glass-surface, var(--mc-glass-fill));
+    -webkit-backdrop-filter: blur(24px) saturate(170%);
+    backdrop-filter: blur(24px) saturate(170%);
+    clip-path: var(--mc-glass-clip, inset(0 round 1.25rem));
+    pointer-events: none;
+}
+
+/* A tab tucked into the right window edge; it slides out on hover or focus. */
+.mc-edge-tab {
+    --mc-edge-peek: 3.1rem;
+    --mc-glass-clip: inset(0 round 1rem 0 0 1rem);
+    display: flex;
+    min-height: var(--mc-dock-tab-height);
+    align-items: center;
+    gap: .5rem;
+    padding: .4rem max(1rem, env(safe-area-inset-right)) .4rem .7rem;
+    border-right: 0;
+    border-radius: 1rem 0 0 1rem;
+    background: transparent;
+    color: var(--mc-color-text);
+    cursor: pointer;
+    transform: translateX(calc(100% - var(--mc-edge-peek)));
+    transition: transform .22s ease-out;
+    /* backwards, not both: a held end frame would override the hover transform. */
+    animation: mc-edge-tab-in .26s ease-out backwards;
+}
+
+.mc-edge-tab:is(:hover, :focus-visible) {
+    transform: translateX(0);
+}
+
+.mc-edge-tab:focus-visible {
+    outline: 2px solid var(--mc-color-accent);
+    outline-offset: 2px;
+}
+
+.mc-edge-tab__icon {
+    position: relative;
+    display: grid;
+    width: 1.9rem;
+    height: 1.9rem;
+    flex: none;
+    place-items: center;
+    border-radius: .7rem;
+    background: rgb(var(--system-accent-rgb, 59 130 246) / .12);
+    color: var(--mc-color-accent);
+}
+
+.mc-edge-tab__badge {
+    position: absolute;
+    top: -.45rem;
+    right: -.5rem;
+    min-width: 1.1rem;
+    padding: .05rem .3rem;
+    border-radius: 99px;
+    background: var(--mc-edge-badge, var(--mc-color-accent));
+    color: #fff;
+    text-align: center;
+    font-size: .62rem;
+    font-weight: 800;
+    line-height: 1rem;
+    box-shadow: 0 0 0 2px var(--mc-color-surface);
+}
+
+.mc-edge-tab[data-attention] .mc-edge-tab__icon::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    animation: mc-edge-tab-pulse 2.4s ease-out infinite;
+}
+
+.mc-edge-tab__label {
+    white-space: nowrap;
+    font-size: .8125rem;
+    font-weight: 800;
+}
+
+@keyframes mc-edge-tab-in {
+    from { transform: translateX(100%); }
+}
+
+@keyframes mc-edge-tab-pulse {
+    0% { box-shadow: 0 0 0 0 rgb(var(--system-accent-rgb, 59 130 246) / .45); }
+    70%, 100% { box-shadow: 0 0 0 .55rem rgb(var(--system-accent-rgb, 59 130 246) / 0); }
+}
+
+/* Keep text readable where the blur is unavailable or unwanted. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    :root { --mc-glass-fill: rgb(255 255 255 / .94); }
+    .dark { --mc-glass-fill: rgb(15 23 42 / .94); }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+    :root { --mc-glass-fill: rgb(255 255 255 / .97); --mc-glass-card: rgb(248 250 252); }
+    .dark { --mc-glass-fill: rgb(15 23 42 / .97); --mc-glass-card: rgb(30 41 59); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .mc-edge-tab,
+    .mc-edge-tab[data-attention] .mc-edge-tab__icon::after { animation: none; }
+    .mc-edge-tab { transition: none; }
+}

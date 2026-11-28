@@ -82,21 +82,26 @@ export default function SupportChatWidget({ token, isStaff }) {
             <button
                 ref={launcherRef}
                 type="button"
-                className="support-chat-launcher"
+                className="support-chat-launcher mc-edge-tab mc-glass"
                 hidden={expanded}
+                data-attention={count > 0 || undefined}
                 aria-expanded={expanded}
                 aria-controls={mode !== 'idle' ? 'support-chat-panel' : undefined}
                 aria-label={label}
                 title="打开客服"
                 onClick={() => setMode('expanded')}
             >
-                <Headset className="h-6 w-6" aria-hidden="true" />
-                {count > 0 && <span className="support-chat-launcher__badge" aria-hidden="true">{count > 99 ? '99+' : count}</span>}
+                <span className="mc-edge-tab__icon">
+                    <Headset className="h-4 w-4" aria-hidden="true" />
+                    {count > 0 && <span className="mc-edge-tab__badge" aria-hidden="true">{count > 99 ? '99+' : count}</span>}
+                </span>
+                <span className="mc-edge-tab__label" aria-hidden="true">客服</span>
             </button>
             {mode !== 'idle' && (
                 <Suspense fallback={expanded && (
-                    <button type="button" className="support-chat-launcher" onClick={minimize} aria-label="取消打开客服" title="正在打开客服…">
-                        <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
+                    <button type="button" className="support-chat-launcher mc-edge-tab mc-glass" onClick={minimize} aria-label="取消打开客服" title="正在打开客服…">
+                        <span className="mc-edge-tab__icon"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /></span>
+                        <span className="mc-edge-tab__label" aria-hidden="true">正在打开…</span>
                     </button>
                 )}>
                     <SupportChatPanel expanded={expanded} isStaff={isStaff} onMinimize={minimize} onUnreadChange={refreshUnread} />

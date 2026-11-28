@@ -4,6 +4,7 @@ import App from "./App.jsx";
 import { mark } from "./utils/startupPerf.js";
 import "./index.css";
 import "./styles/settings-dark.css";
+import "./styles/glass-dock.css";
 import "./styles/support-chat.css";
 import "./components/competition-events/competitionEvents.css";
 

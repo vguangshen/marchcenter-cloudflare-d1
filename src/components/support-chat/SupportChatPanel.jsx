@@ -116,7 +116,7 @@ export default function SupportChatPanel({ expanded, isStaff, onMinimize, onUnre
 
     return (
         <section id="support-chat-panel" role="region" aria-labelledby="support-chat-heading" hidden={!expanded}
-            className="flex min-h-0 flex-col overflow-hidden"
+            className="mc-glass flex min-h-0 flex-col overflow-hidden"
             onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); onMinimize(); } }}>
             <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-300/35 px-4 py-3 dark:border-slate-600/40">
                 <div className="flex min-w-0 items-center gap-2.5">

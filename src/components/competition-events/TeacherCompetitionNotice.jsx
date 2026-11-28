@@ -200,7 +200,7 @@ export default function TeacherCompetitionNotice({ token, onEnter }) {
         <aside className="competition-notice-dock" aria-label="参赛邀请" data-state={panel ? 'open' : 'edge'}>
             <span className="sr-only" role="status">{unread ? `你有 ${unread} 条新竞赛通知` : ''}</span>
             {panel ? (
-                <section ref={panelRef} id={panelId} aria-labelledby={headingId} className="competition-notice"
+                <section ref={panelRef} id={panelId} aria-labelledby={headingId} className="competition-notice mc-glass"
                     data-closing={panel.closing || undefined}
                     onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); dismiss(); } }}>
                     <header className="flex items-center gap-3 border-b border-[var(--mc-color-border)] px-4 py-2.5">
@@ -256,14 +256,14 @@ export default function TeacherCompetitionNotice({ token, onEnter }) {
                     </footer>
                 </section>
             ) : (
-                <button ref={edgeTab} type="button" className="competition-notice-edge" data-unread={unread > 0 || undefined}
+                <button ref={edgeTab} type="button" className="mc-edge-tab mc-glass" data-attention={unread > 0 || undefined}
                     aria-expanded={false} aria-label={`竞赛通知：${events.length} 场可进入竞赛，点击展开`}
                     onClick={expand}>
-                    <span className="competition-notice-edge__icon">
+                    <span className="mc-edge-tab__icon">
                         <Bell className="h-4 w-4" aria-hidden="true" />
-                        <span className="competition-notice-count" aria-hidden="true">{count}</span>
+                        <span className="mc-edge-tab__badge" aria-hidden="true">{count}</span>
                     </span>
-                    <span className="competition-notice-edge__label" aria-hidden="true">竞赛通知</span>
+                    <span className="mc-edge-tab__label" aria-hidden="true">竞赛通知</span>
                 </button>
             )}
         </aside>
