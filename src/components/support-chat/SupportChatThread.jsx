@@ -342,7 +342,7 @@ export default function SupportChatThread({
                     <div className="support-chat-composer flex items-end gap-2">
                         <div className="support-chat-input">
                             <textarea ref={inputRef} aria-label="消息内容" aria-describedby={canAskAi ? aiDisclosureId : undefined} aria-keyshortcuts="Enter"
-                                placeholder="输入消息，Enter 发送，Shift+Enter 换行" value={body} rows={1} maxLength={MAX_BODY_LENGTH} readOnly={busy}
+                                placeholder="输入消息，Enter 发送" title="Enter 发送，Shift+Enter 换行" value={body} rows={1} maxLength={MAX_BODY_LENGTH} readOnly={busy}
                                 onChange={event => { setBody(event.target.value); setSendError(''); }}
                                 onKeyDown={event => {
                                     // Enter sends and Shift+Enter starts a new line. The Enter that confirms
