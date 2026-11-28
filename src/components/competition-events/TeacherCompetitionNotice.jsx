@@ -1,26 +1,38 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { ArrowUpRight, Bell, GraduationCap, Loader2, Timer, Trophy, X } from 'lucide-react';
+import { ArrowUpRight, Bell, ChevronsRight, GraduationCap, Loader2, Timer, Trophy } from 'lucide-react';
 import { api } from '../../utils/api';
+import { prefersReducedMotion } from '../../utils/motionPreferences';
 import { getTabToken } from '../../utils/tabSession';
 import LoadErrorNotice from '../feedback/LoadErrorNotice';
 
 const ROOT = '/competition-events';
 const POLL_MS = 20_000;
+const AUTO_COLLAPSE_SECONDS = 10;
+const COLLAPSE_ANIMATION_MS = 220;
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 
+/**
+ * Invitations open automatically when the page loads (and when a new one
+ * arrives), then tuck into a tab on the window edge after a short countdown.
+ * Hovering or focusing the panel pauses the countdown.
+ */
 export default function TeacherCompetitionNotice({ token, onEnter }) {
     const panelId = useId();
     const headingId = useId();
-    const launcher = useRef(null);
-    const later = useRef(null);
-    const handled = useRef({ token: null, ids: new Set() });
+    const edgeTab = useRef(null);
+    const collapseButton = useRef(null);
+    const handled = useRef({ token: null, ids: new Set(), introduced: false });
     const launching = useRef(null);
+    const collapseTimer = useRef(null);
     const [snapshot, setSnapshot] = useState(null);
-    const [visibleFor, setVisibleFor] = useState(null);
+    // { token, auto, closing } while the panel is shown; null when tucked into the edge.
+    const [view, setView] = useState(null);
     const [launch, setLaunch] = useState(null);
     const events = snapshot?.token === token ? snapshot.events : [];
-    const expanded = Boolean(events.length && visibleFor === token);
+    const panel = events.length && view?.token === token ? view : null;
     const activeLaunch = launch?.token === token ? launch : null;
+
+    useEffect(() => () => window.clearTimeout(collapseTimer.current), []);
 
     useEffect(() => {
         if (!token) return undefined;
@@ -33,11 +45,18 @@ export default function TeacherCompetitionNotice({ token, onEnter }) {
                 const data = await api.get(`${ROOT}/mine`, { signal: controller.signal, retry: 0 });
                 if (controller.signal.aborted || getTabToken() !== token) return;
                 const current = data.events || [];
-                if (handled.current.token !== token) handled.current = { token, ids: new Set() };
+                if (handled.current.token !== token) handled.current = { token, ids: new Set(), introduced: false };
                 const incoming = current.filter(event => !event.seenAt && !handled.current.ids.has(event.id));
                 for (const event of incoming) handled.current.ids.add(event.id);
-                if (incoming.length) setVisibleFor(token);
-                if (!current.length) setVisibleFor(null);
+                // Every page visit introduces open invitations once; new ones re-open the panel.
+                const introduce = current.length > 0 && !handled.current.introduced;
+                if (current.length) handled.current.introduced = true;
+                if (introduce || incoming.length) {
+                    window.clearTimeout(collapseTimer.current);
+                    setView(previous => previous?.token === token && !previous.auto && !previous.closing
+                        ? previous : { token, auto: true, closing: false, cycle: Date.now() });
+                }
+                if (!current.length) setView(null);
                 setSnapshot({ token, events: current });
             } catch {
                 // An intermittent refresh leaves the last available notification in place.
@@ -68,14 +87,30 @@ export default function TeacherCompetitionNotice({ token, onEnter }) {
         }
     }
 
-    function hide({ restoreFocus = true } = {}) {
-        setVisibleFor(null);
-        if (restoreFocus) window.requestAnimationFrame(() => launcher.current?.focus({ preventScroll: true }));
+    function collapse({ restoreFocus = false } = {}) {
+        window.clearTimeout(collapseTimer.current);
+        const finish = () => {
+            setView(null);
+            if (restoreFocus) window.requestAnimationFrame(() => edgeTab.current?.focus({ preventScroll: true }));
+        };
+        if (prefersReducedMotion()) return finish();
+        setView(previous => previous && { ...previous, closing: true });
+        collapseTimer.current = window.setTimeout(finish, COLLAPSE_ANIMATION_MS);
+    }
+
+    function expand() {
+        window.clearTimeout(collapseTimer.current);
+        setView({ token, auto: false, closing: false, cycle: Date.now() });
+        window.requestAnimationFrame(() => collapseButton.current?.focus({ preventScroll: true }));
     }
 
     function dismiss() {
         markSeen(events);
-        hide();
+        collapse({ restoreFocus: true });
+    }
+
+    function hide({ restoreFocus = true } = {}) {
+        collapse({ restoreFocus });
     }
 
     async function enter(event) {
@@ -104,11 +139,13 @@ export default function TeacherCompetitionNotice({ token, onEnter }) {
 
     if (!events.length) return null;
     const unread = events.filter(event => !event.seenAt).length;
+    const count = events.length > 99 ? '99+' : events.length;
     return (
-        <aside className="competition-notice-dock" aria-label="参赛邀请">
+        <aside className="competition-notice-dock" aria-label="参赛邀请" data-state={panel ? 'open' : 'edge'}>
             <span className="sr-only" role="status">{unread ? `你有 ${unread} 条新竞赛通知` : ''}</span>
-            {expanded ? (
+            {panel ? (
                 <section id={panelId} aria-labelledby={headingId} className="competition-notice"
+                    data-closing={panel.closing || undefined}
                     onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); dismiss(); } }}>
                     <header className="flex items-center gap-3 border-b border-[var(--mc-color-border)] px-4 py-2.5">
                         <span className="competition-event-mark"><Trophy className="h-5 w-5" aria-hidden="true" /></span>
@@ -116,8 +153,8 @@ export default function TeacherCompetitionNotice({ token, onEnter }) {
                             <h2 id={headingId} className="text-sm font-black">竞赛通知</h2>
                             <p className="mt-0.5 text-xs text-[var(--mc-color-muted)]">通过学生端参加受邀竞赛</p>
                         </div>
-                        <button type="button" ref={later} onClick={dismiss} aria-label="稍后查看竞赛通知" title="稍后查看"
-                            className="mc-icon-button !h-9 !w-9 !min-w-9"><X className="h-4 w-4" aria-hidden="true" /></button>
+                        <button type="button" ref={collapseButton} onClick={dismiss} aria-label="收起竞赛通知到右侧边缘" title="收起到边缘"
+                            className="mc-icon-button !h-9 !w-9 !min-w-9"><ChevronsRight className="h-4 w-4" aria-hidden="true" /></button>
                     </header>
                     <ul className="competition-notice__list">
                         {events.map(event => {
@@ -155,15 +192,28 @@ export default function TeacherCompetitionNotice({ token, onEnter }) {
                             );
                         })}
                     </ul>
-                    <footer className="flex justify-end border-t border-[var(--mc-color-border)] px-3 py-1">
+                    <footer className="competition-notice__footer">
+                        {panel.auto && !panel.closing ? (
+                            <p className="competition-notice__countdown">
+                                {AUTO_COLLAPSE_SECONDS} 秒后收起到右侧边缘
+                                {/* The bar's own animation is the timer, so hover/focus pause both together. */}
+                                <span key={panel.cycle} className="competition-notice__countdown-bar" aria-hidden="true"
+                                    style={{ '--competition-countdown': `${AUTO_COLLAPSE_SECONDS}s` }}
+                                    onAnimationEnd={() => collapse()} />
+                            </p>
+                        ) : <span />}
                         <button type="button" className="mc-button mc-button--ghost mc-button--compact" onClick={dismiss}>稍后</button>
                     </footer>
                 </section>
             ) : (
-                <button ref={launcher} type="button" className="mc-button mc-button--secondary competition-notice-launcher"
-                    aria-expanded={false} onClick={() => { setVisibleFor(token); window.requestAnimationFrame(() => later.current?.focus({ preventScroll: true })); }}>
-                    <Bell className="h-4 w-4 text-[var(--mc-color-accent)]" aria-hidden="true" />竞赛通知
-                    <span className="competition-notice-count" aria-label={`${events.length} 场可进入竞赛`}>{events.length > 99 ? '99+' : events.length}</span>
+                <button ref={edgeTab} type="button" className="competition-notice-edge" data-unread={unread > 0 || undefined}
+                    aria-expanded={false} aria-label={`竞赛通知：${events.length} 场可进入竞赛，点击展开`}
+                    onClick={expand}>
+                    <span className="competition-notice-edge__icon">
+                        <Bell className="h-4 w-4" aria-hidden="true" />
+                        <span className="competition-notice-count" aria-hidden="true">{count}</span>
+                    </span>
+                    <span className="competition-notice-edge__label" aria-hidden="true">竞赛通知</span>
                 </button>
             )}
         </aside>

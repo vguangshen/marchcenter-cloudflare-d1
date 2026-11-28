@@ -179,16 +179,154 @@
     background: var(--mc-color-surface-muted);
 }
 
-.competition-notice-launcher { border-radius: 999px; }
+.competition-notice[data-closing] {
+    pointer-events: none;
+    animation: competition-notice-out .22s ease-in both;
+}
+
+.competition-notice__footer {
+    display: flex;
+    min-height: 2.6rem;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    padding: .25rem .75rem;
+    border-top: 1px solid var(--mc-color-border);
+}
+
+.competition-notice__countdown {
+    position: relative;
+    min-width: 0;
+    margin: 0;
+    padding-bottom: .4rem;
+    color: var(--mc-color-muted);
+    font-size: .72rem;
+    font-weight: 650;
+}
+
+.competition-notice__countdown-bar {
+    position: absolute;
+    inset: auto 0 0;
+    height: 3px;
+    border-radius: 99px;
+    background: rgb(var(--system-accent-rgb, 59 130 246) / .75);
+    transform-origin: left center;
+    animation: competition-notice-countdown var(--competition-countdown, 10s) linear both;
+}
+
+/* Reading or using the panel holds it open; the countdown resumes on leave. */
+.competition-notice:is(:hover, :focus-within) .competition-notice__countdown-bar {
+    animation-play-state: paused;
+}
+
+/* Collapsed state: a tab tucked into the window edge. */
+.competition-notice-dock[data-state="edge"] {
+    right: 0;
+}
+
+.competition-notice-edge {
+    --competition-edge-peek: 3.1rem;
+    display: flex;
+    min-height: 2.9rem;
+    align-items: center;
+    gap: .5rem;
+    padding: .4rem 1rem .4rem .7rem;
+    padding-right: max(1rem, env(safe-area-inset-right));
+    border: 1px solid var(--mc-color-border);
+    border-right: 0;
+    border-radius: 1rem 0 0 1rem;
+    background: var(--mc-color-surface);
+    box-shadow: var(--mc-shadow-panel);
+    color: var(--mc-color-text);
+    cursor: pointer;
+    backdrop-filter: blur(18px);
+    transform: translateX(calc(100% - var(--competition-edge-peek)));
+    transition: transform .22s ease-out, box-shadow .22s ease-out;
+    /* backwards, not both: a held end frame would override the hover transform. */
+    animation: competition-notice-edge-in .26s ease-out backwards;
+}
+
+.competition-notice-edge:is(:hover, :focus-visible) {
+    transform: translateX(0);
+}
+
+.competition-notice-edge:focus-visible {
+    outline: 2px solid var(--mc-color-accent);
+    outline-offset: 2px;
+}
+
+.competition-notice-edge__icon {
+    position: relative;
+    display: grid;
+    width: 1.9rem;
+    height: 1.9rem;
+    flex: none;
+    place-items: center;
+    border-radius: .7rem;
+    background: rgb(var(--system-accent-rgb, 59 130 246) / .12);
+    color: var(--mc-color-accent);
+}
+
+.competition-notice-edge__icon > .competition-notice-count {
+    position: absolute;
+    top: -.45rem;
+    right: -.5rem;
+    min-width: 1.1rem;
+    padding: .05rem .3rem;
+    background: var(--mc-color-accent);
+    color: #fff;
+    text-align: center;
+    font-size: .62rem;
+    line-height: 1rem;
+    box-shadow: 0 0 0 2px var(--mc-color-surface);
+}
+
+.competition-notice-edge[data-unread] .competition-notice-edge__icon::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: 0 0 0 0 rgb(var(--system-accent-rgb, 59 130 246) / .45);
+    animation: competition-notice-pulse 2.4s ease-out infinite;
+}
+
+.competition-notice-edge__label {
+    white-space: nowrap;
+    font-size: .8125rem;
+    font-weight: 800;
+}
 
 @keyframes competition-notice-in {
-    from { opacity: 0; transform: translateY(.4rem); }
-    to { opacity: 1; transform: translateY(0); }
+    from { opacity: 0; transform: translateX(1.5rem); }
+    to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes competition-notice-out {
+    from { opacity: 1; transform: translateX(0); }
+    to { opacity: 0; transform: translateX(calc(100% + 1rem)); }
+}
+
+@keyframes competition-notice-countdown {
+    from { transform: scaleX(1); }
+    to { transform: scaleX(0); }
+}
+
+@keyframes competition-notice-edge-in {
+    from { transform: translateX(100%); }
+    to { transform: translateX(calc(100% - var(--competition-edge-peek))); }
+}
+
+@keyframes competition-notice-pulse {
+    0% { box-shadow: 0 0 0 0 rgb(var(--system-accent-rgb, 59 130 246) / .45); }
+    70%, 100% { box-shadow: 0 0 0 .55rem rgb(var(--system-accent-rgb, 59 130 246) / 0); }
 }
 
 @media (width >= 53rem) {
-    body:has(.support-chat-dock > #support-chat-panel:not([hidden])) .competition-notice-dock {
+    body:has(.support-chat-dock > #support-chat-panel:not([hidden])) .competition-notice-dock[data-state="open"] {
         right: calc(var(--competition-right) + 24.75rem);
+    }
+    body:has(.support-chat-dock > #support-chat-panel:not([hidden])) .competition-notice-dock[data-state="edge"] {
+        visibility: hidden;
     }
 }
 
@@ -209,5 +347,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .competition-notice { animation: none; }
+    .competition-notice,
+    .competition-notice-edge,
+    .competition-notice-edge[data-unread] .competition-notice-edge__icon::after { animation: none; }
+    .competition-notice-edge { transition: none; }
 }
