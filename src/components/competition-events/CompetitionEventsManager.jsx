@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Flag, GraduationCap, Loader2, RefreshCw, Search, Timer, Trophy, Users, X } from 'lucide-react';
+import { ArrowUpRight, Check, Flag, GraduationCap, Loader2, RefreshCw, Search, Timer, Trophy, Users, X } from 'lucide-react';
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 import { api } from '../../utils/api';
 import LoadErrorNotice from '../feedback/LoadErrorNotice';
@@ -38,30 +38,39 @@ function SearchBox({ label, value, onChange, inputRef }) {
 
 function TeacherPicker({ selected, onToggle, disabled }) {
     const [query, setQuery] = useState('');
-    const [page, setPage] = useState(1);
     const [request, setRequest] = useState(null);
     const [retry, setRetry] = useState(0);
     const search = query.trim();
-    const key = JSON.stringify([search, page, retry]);
+    const key = JSON.stringify([search, retry]);
 
     useEffect(() => {
         const controller = new AbortController();
-        const params = new URLSearchParams({ q: search, page });
-        const timer = window.setTimeout(() => {
-            api.get(`${ROOT}/teachers?${params}`, { signal: controller.signal, retry: 0, fallback: '教师账号读取失败' })
-                .then(result => { if (!controller.signal.aborted) setRequest({ key, result }); })
-                .catch(error => { if (!controller.signal.aborted) setRequest({ key, error: error.message }); });
+        const timer = window.setTimeout(async () => {
+            const teachers = new Map();
+            try {
+                let page = 1;
+                let result;
+                do {
+                    const params = new URLSearchParams({ q: search, page });
+                    result = await api.get(`${ROOT}/teachers?${params}`, {
+                        signal: controller.signal, retry: 0, fallback: '教师账号读取失败'
+                    });
+                    if (controller.signal.aborted) return;
+                    for (const teacher of result.teachers) teachers.set(teacher.id, teacher);
+                    page += 1;
+                } while (page <= result.totalPages);
+                setRequest({ key, teachers: [...teachers.values()] });
+            } catch (error) {
+                if (!controller.signal.aborted) setRequest({ key, error: error.message });
+            }
         }, search ? 180 : 0);
         return () => {
             controller.abort();
             window.clearTimeout(timer);
         };
-    }, [key, page, search]);
+    }, [key, search]);
 
     const current = request?.key === key ? request : null;
-    const result = current?.result;
-    const teachers = result?.teachers || [];
-    const shownPage = result?.page ?? page;
     const atLimit = selected.size >= MAX_TEACHERS;
     return (
         <section className="competition-event-picker" aria-label="选择参赛的 mcgo 教师">
@@ -70,12 +79,12 @@ function TeacherPicker({ selected, onToggle, disabled }) {
                 <h3 className="font-extrabold">参赛的 mcgo 教师</h3>
                 <span className="ml-auto whitespace-nowrap text-xs font-semibold text-[var(--mc-color-muted)]">已选 {selected.size} 人</span>
             </div>
-            <SearchBox label="搜索教师账号" value={query} onChange={next => { setQuery(next); setPage(1); }} />
+            <SearchBox label="搜索教师账号" value={query} onChange={setQuery} />
             <div className="competition-event-picker__list" aria-busy={!current}>
                 {!current && <p role="status" className="competition-event-empty">正在读取教师账号…</p>}
                 {current?.error && <LoadErrorNotice compact message={current.error} onRetry={() => setRetry(count => count + 1)} />}
-                {result && teachers.length === 0 && <p className="competition-event-empty">没有符合条件的教师账号。</p>}
-                {teachers.map(teacher => {
+                {current?.teachers?.length === 0 && <p className="competition-event-empty">没有符合条件的教师账号。</p>}
+                {current?.teachers?.map(teacher => {
                     const checked = selected.has(teacher.id);
                     return (
                         <label key={teacher.id} className="competition-event-option" data-selected={checked}>
@@ -86,15 +95,6 @@ function TeacherPicker({ selected, onToggle, disabled }) {
                     );
                 })}
             </div>
-            {result?.totalPages > 1 && (
-                <nav className="flex items-center justify-between gap-2 border-t border-[var(--mc-color-border)] pt-2" aria-label="教师账号分页">
-                    <button className="mc-icon-button mc-icon-button--compact" type="button" aria-label="上一页教师"
-                        disabled={shownPage <= 1} onClick={() => setPage(shownPage - 1)}><ChevronLeft className="h-4 w-4" aria-hidden="true" /></button>
-                    <span className="text-xs text-[var(--mc-color-muted)]">第 {shownPage} / {result.totalPages} 页</span>
-                    <button className="mc-icon-button mc-icon-button--compact" type="button" aria-label="下一页教师"
-                        disabled={shownPage >= result.totalPages} onClick={() => setPage(shownPage + 1)}><ChevronRight className="h-4 w-4" aria-hidden="true" /></button>
-                </nav>
-            )}
             {selected.size > 0 && (
                 <div className="flex max-h-20 flex-wrap gap-1.5 overflow-y-auto border-t border-[var(--mc-color-border)] pt-2" aria-label="已选教师">
                     {Array.from(selected.values(), teacher => (
