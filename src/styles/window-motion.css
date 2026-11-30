@@ -1,0 +1,78 @@
+.mc-window-transition {
+    display: contents;
+}
+
+.mc-window-transition[data-window-state="closing"] :is([data-window-private], input[autocomplete="current-password"], input[autocomplete="new-password"]) {
+    visibility: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .mc-window-transition > :is(.mc-modal-backdrop, .mc-window-backdrop) {
+        transition: background-color 180ms ease, backdrop-filter 180ms ease;
+    }
+
+    .mc-window-transition > .mc-window-surface,
+    .mc-window-transition > :is(.mc-modal-backdrop, .mc-window-backdrop) > :is([role="dialog"], [role="alertdialog"], .mc-window-surface) {
+        --mc-window-offset: 8px;
+        --mc-window-scale: .975;
+        opacity: 1;
+        scale: 1;
+        translate: 0 0;
+        transition: opacity 180ms ease, scale 260ms cubic-bezier(.22, 1, .36, 1), translate 260ms cubic-bezier(.22, 1, .36, 1);
+    }
+
+    .mc-window-transition > .class-picker-panel {
+        --mc-window-offset: -4px;
+    }
+
+    .mc-window-transition > .class-picker-panel--up {
+        --mc-window-offset: 4px;
+    }
+
+    .mc-window-transition[data-window-state="closing"] > :is(.mc-modal-backdrop, .mc-window-backdrop) {
+        background-color: transparent;
+        backdrop-filter: blur(0);
+    }
+
+    .mc-window-transition[data-window-state="closing"] > .manual-login-panel {
+        animation: mc-manual-panel-out 190ms ease both;
+    }
+
+    .mc-window-transition[data-window-state="closing"] > .mc-window-surface,
+    .mc-window-transition[data-window-state="closing"] > :is(.mc-modal-backdrop, .mc-window-backdrop) > :is([role="dialog"], [role="alertdialog"], .mc-window-surface) {
+        opacity: 0;
+        scale: var(--mc-window-scale);
+        translate: 0 var(--mc-window-offset);
+        transition-duration: 170ms, 190ms, 190ms;
+    }
+
+    @starting-style {
+        .mc-window-transition[data-window-state="open"] > :is(.mc-modal-backdrop, .mc-window-backdrop) {
+            background-color: transparent;
+            backdrop-filter: blur(0);
+        }
+
+        .mc-window-transition[data-window-state="open"] > .mc-window-surface,
+        .mc-window-transition[data-window-state="open"] > :is(.mc-modal-backdrop, .mc-window-backdrop) > :is([role="dialog"], [role="alertdialog"], .mc-window-surface) {
+            opacity: 0;
+            scale: var(--mc-window-scale);
+            translate: 0 var(--mc-window-offset);
+        }
+    }
+
+    @media (width <= 767px) {
+        .mc-window-transition > :is(.mc-modal-backdrop, .mc-window-backdrop) > :is([role="dialog"], [role="alertdialog"], .mc-window-surface) {
+            --mc-window-offset: 12px;
+            --mc-window-scale: .99;
+            transform-origin: 50% 100%;
+        }
+    }
+}
+
+@keyframes mc-manual-panel-out {
+    to { opacity: 0; transform: translateY(-8px) scale(.97); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .manual-login-panel-enter { animation: none; }
+}

@@ -130,6 +130,52 @@ test('competition tabs resize the dialog from its current height and hold it whi
     } finally { await page.close(); }
 });
 
+test('window motion releases keyboard focus when closing and skips delayed removal with reduced motion', async () => {
+    for (const reducedMotion of ['no-preference', 'reduce']) {
+        const page = await browser.newPage({ reducedMotion });
+        try {
+            await page.addInitScript(() => {
+                window.__testApiOverride = async () => ({ cards: [], teachers: [], totalPages: 1 });
+            });
+            await page.goto(`${origin}/?mode=competition-events&closed=1`);
+            await page.addStyleTag({ path: path.resolve('src/styles/cloudflare-components.css') });
+            await page.addStyleTag({ path: path.resolve('src/styles/window-motion.css') });
+            const trigger = page.getByRole('button', { name: '打开竞赛窗口' });
+            const dialog = page.getByRole('dialog');
+            await trigger.click();
+            await dialog.waitFor();
+            await page.waitForFunction(() => document.activeElement?.matches('input[type="search"]'));
+            await page.waitForFunction(() => getComputedStyle(document.querySelector('[role="dialog"]')).opacity === '1');
+            const state = await page.evaluate(async () => {
+                const windowShell = document.querySelector('.mc-window-transition');
+                const surface = windowShell.querySelector('[role="dialog"]');
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                await new Promise(requestAnimationFrame);
+                await new Promise(requestAnimationFrame);
+                const opacity = getComputedStyle(surface).opacity;
+                return {
+                    exists: windowShell.isConnected,
+                    inert: windowShell.inert,
+                    hiding: surface.getAnimations().some(animation => animation.transitionProperty === 'opacity'),
+                    opacity,
+                    focus: document.activeElement?.textContent
+                };
+            });
+            assert.equal(state.focus, '打开竞赛窗口');
+            if (reducedMotion === 'reduce') {
+                assert.equal(state.exists, false);
+                assert.equal(state.hiding, false);
+            } else {
+                assert.equal(state.exists, true);
+                assert.equal(state.inert, true);
+                assert.equal(state.hiding, true, `closing opacity was ${state.opacity}`);
+                await page.locator('.mc-window-transition').waitFor({ state: 'detached' });
+            }
+            assert.equal(await dialog.count(), 0);
+        } finally { await page.close(); }
+    }
+});
+
 test('refreshing page two of a teacher’s students keeps the open action panel and reconciles transfers', async () => {
     const page = await browser.newPage();
     try {

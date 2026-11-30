@@ -147,6 +147,7 @@ export default function TicketCenter({ isOpen, onClose, isStaff, currentUserId, 
                 ref={dialogRef}
                 role="dialog"
                 aria-modal="true"
+                inert={closing}
                 aria-labelledby="ticket-center-title"
                 tabIndex={-1}
                 className={`ticket-center ${closing ? 'is-closing' : ''}`}

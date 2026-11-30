@@ -987,8 +987,10 @@ body {
     backdrop-filter: none !important;
 }
 
-.competition-flow-card > .manual-login-panel {
+.competition-flow-card > .mc-window-transition > .manual-login-panel {
     z-index: 40;
+    width: 280px;
+    max-width: 100%;
 }
 
 .competition-flow-card > :last-child {
@@ -1729,25 +1731,13 @@ html:has(.dashboard-navbar) {
 }
 
 .login-modal-backdrop {
-  opacity: 0;
   background: rgba(2, 6, 23, .58);
   backdrop-filter: blur(8px);
-  animation: login-modal-backdrop-in 180ms ease-out forwards;
 }
 
 .login-modal-card {
   max-height: min(88vh, 720px);
   overflow-y: auto;
-  transform: translateY(10px) scale(.965);
-  animation: login-modal-card-in 240ms cubic-bezier(.22, 1, .36, 1) forwards;
-}
-
-@keyframes login-modal-backdrop-in {
-  to { opacity: 1; }
-}
-
-@keyframes login-modal-card-in {
-  to { transform: translateY(0) scale(1); }
 }
 
 @media (min-width: 821px) {
@@ -1901,9 +1891,7 @@ html:has(.dashboard-navbar) {
     animation-duration: 1ms !important;
   }
 
-  .login-auth-card-unlocking,
-  .login-modal-backdrop,
-  .login-modal-card {
+  .login-auth-card-unlocking {
     animation-duration: 1ms !important;
   }
 }
@@ -4540,23 +4528,12 @@ html:has(.dashboard-navbar) {
   backdrop-filter: blur(20px) saturate(150%);
   box-shadow: 0 18px 48px rgba(15, 23, 42, .16), 0 2px 8px rgba(15, 23, 42, .06);
   transform-origin: top left;
-  animation: class-picker-in 160ms cubic-bezier(.22, 1, .36, 1) both;
 }
 .class-picker-panel--up { transform-origin: bottom left; }
 .dark .class-picker-panel {
   border-color: rgba(51, 65, 85, .9);
   background: rgba(15, 23, 42, .94);
   box-shadow: 0 18px 48px rgba(2, 6, 23, .55);
-}
-
-@keyframes class-picker-in {
-  from { opacity: 0; transform: translate3d(0, -4px, 0) scale(.97); }
-  to { opacity: 1; transform: none; }
-}
-.class-picker-panel--up { animation-name: class-picker-in-up; }
-@keyframes class-picker-in-up {
-  from { opacity: 0; transform: translate3d(0, 4px, 0) scale(.97); }
-  to { opacity: 1; transform: none; }
 }
 
 .class-picker-search {
@@ -4629,10 +4606,6 @@ html:has(.dashboard-navbar) {
 .dark .class-picker-option { color: #cbd5e1; }
 .dark .class-picker-option.is-active { background: rgba(99, 102, 241, .18); color: #e0e7ff; }
 .dark .class-picker-option.is-selected { color: #a5b4fc; }
-
-@media (prefers-reduced-motion: reduce) {
-  .class-picker-panel { animation: none; }
-}
 
 /* ── Support tickets ──────────────────────────────────────────────────────
    Same frosted family as the account reminder. The panel grows out of the
@@ -4766,9 +4739,11 @@ html:has(.dashboard-navbar) {
   .ticket-center__header .ticket-mark--desktop { display: none; }
   .ticket-center__body { grid-template-columns: minmax(0, 1fr); }
   .ticket-sidebar { border-right: 0; }
+  .ticket-center__body:not(.has-pane) .ticket-sidebar { animation: ticket-sidebar-in 260ms cubic-bezier(.22, 1, .36, 1) both; }
   .ticket-center__body.has-pane .ticket-sidebar,
   .ticket-center__body:not(.has-pane) .ticket-pane { display: none; }
 }
+@keyframes ticket-sidebar-in { from { opacity: 0; transform: translateX(-12px); } }
 @media (width < 24rem) {
   .ticket-center__subtitle { display: none; }
 }
@@ -5155,7 +5130,6 @@ html:has(.dashboard-navbar) {
   background: rgba(2, 6, 23, .78);
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
-  animation: ticket-fade-in 200ms ease both;
 }
 
 /* On phones the panel is a bottom sheet, so it rises from the bottom edge. */
@@ -5168,8 +5142,8 @@ html:has(.dashboard-navbar) {
 
 /* Keep animationend firing so closing still completes. */
 @media (prefers-reduced-motion: reduce) {
-  .ticket-scrim, .ticket-center, .ticket-pane > *, .ticket-messages > li,
-  .ticket-draft-file, .navbar-ticket-badge, .ticket-lightbox { animation-duration: 1ms !important; }
+  .ticket-scrim, .ticket-center, .ticket-sidebar, .ticket-pane > *, .ticket-messages > li,
+  .ticket-draft-file, .navbar-ticket-badge { animation-duration: 1ms !important; }
 }
 
 /* ── Navbar buttons ───────────────────────────────────────────────────────

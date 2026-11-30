@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useWindowActive } from '../components/feedback/WindowTransition';
 
 const FOCUSABLE = [
     'a[href]', 'button:not([disabled])', 'input:not([disabled])', 'select:not([disabled])',
@@ -6,13 +7,14 @@ const FOCUSABLE = [
 ].join(',');
 
 export function useModalAccessibility(isOpen, onClose, { initialFocusRef } = {}) {
+    const active = useWindowActive() && isOpen;
     const dialogRef = useRef(null);
     const triggerRef = useRef(null);
     const closeRef = useRef(onClose);
     closeRef.current = onClose;
 
     useEffect(() => {
-        if (!isOpen) return undefined;
+        if (!active) return undefined;
         triggerRef.current = document.activeElement;
         const dialog = dialogRef.current;
         const frame = window.requestAnimationFrame(() => {
@@ -51,7 +53,7 @@ export function useModalAccessibility(isOpen, onClose, { initialFocusRef } = {})
             document.removeEventListener('keydown', handleKeyDown);
             triggerRef.current?.focus?.();
         };
-    }, [initialFocusRef, isOpen]);
+    }, [active, initialFocusRef]);
 
     return dialogRef;
 }

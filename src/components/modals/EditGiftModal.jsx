@@ -20,7 +20,7 @@ const EditGiftModal = ({ isOpen, onClose, gift, onSave }) => {
     if (!isOpen) return null;
 
     return (
-        <div className="fixed inset-0 z-[140] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4 animate-in zoom-in-95">
+        <div className="mc-window-backdrop fixed inset-0 z-[140] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
             <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="edit-gift-title" tabIndex={-1} className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden outline-none">
                 <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center">
                     <h3 id="edit-gift-title" className="font-bold text-slate-800">编辑礼物</h3>

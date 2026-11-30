@@ -6,6 +6,7 @@ import "./index.css";
 import "./styles/settings-dark.css";
 import "./styles/glass-dock.css";
 import "./styles/support-chat.css";
+import "./styles/window-motion.css";
 import "./components/competition-events/competitionEvents.css";
 
 // 陈旧 hash chunk 自愈：部署后旧入口引用的懒加载 chunk 可能已从当前

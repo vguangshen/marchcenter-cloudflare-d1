@@ -115,7 +115,7 @@ export default function SupportChatPanel({ expanded, isStaff, onMinimize, onUnre
     }, [expanded]);
 
     return (
-        <section id="support-chat-panel" role="region" aria-labelledby="support-chat-heading" hidden={!expanded}
+        <section id="support-chat-panel" role="region" aria-labelledby="support-chat-heading" hidden={!expanded} inert={!expanded}
             className="mc-glass flex min-h-0 flex-col overflow-hidden"
             onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); onMinimize(); } }}>
             <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-300/35 px-4 py-3 dark:border-slate-600/40">
@@ -132,12 +132,12 @@ export default function SupportChatPanel({ expanded, isStaff, onMinimize, onUnre
                 </div>
             )}
             {isStaff && (
-                <div ref={inboxRef} className={inbox ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+                <div ref={inboxRef} className={inbox ? 'mc-modal__pane--enter flex min-h-0 flex-1 flex-col' : 'hidden'}>
                     <StaffInbox active={expanded && inbox} page={page} setPage={setPage} onSelect={selectConversation} />
                 </div>
             )}
             {(!isStaff || staffOwnOpened) && (
-                <div className={own ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+                <div className={own ? 'mc-modal__pane--enter flex min-h-0 flex-1 flex-col' : 'hidden'}>
                     {optionsError && (
                         <div role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-red-500/15 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
                             <span className="min-w-0 flex-1">{optionsError}</span>
@@ -150,7 +150,7 @@ export default function SupportChatPanel({ expanded, isStaff, onMinimize, onUnre
                 </div>
             )}
             {isStaff && selected && (
-                <div className={staffInbox ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+                <div className={staffInbox ? 'mc-modal__pane--enter flex min-h-0 flex-1 flex-col' : 'hidden'}>
                     <div className="flex shrink-0 items-center gap-2 border-b border-slate-300/35 px-3 py-2 dark:border-slate-600/40">
                         <button ref={backRef} type="button" onClick={showInbox} className="mc-button mc-button--ghost mc-button--compact" aria-label="返回会话列表"><ChevronLeft className="h-4 w-4" /></button>
                         <h3 className="min-w-0 truncate text-sm font-bold text-slate-800 dark:text-slate-100">{selected.ownerUsername}</h3>

@@ -35,7 +35,7 @@ const AiGuideModal = ({ isOpen, onClose, link, aiConfig }) => {
     if (!isOpen) return null;
 
     return (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/60 backdrop-blur-md p-4 animate-in fade-in duration-300">
+        <div className="mc-window-backdrop fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/60 backdrop-blur-md p-4">
             <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="ai-guide-title" tabIndex={-1} className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-white/20 bg-white shadow-2xl outline-none dark:border-slate-700 dark:bg-slate-900">
                 <div className="px-6 py-5 bg-gradient-to-r from-indigo-600 to-purple-600 flex justify-between items-center text-white shrink-0 relative overflow-hidden">
                     <div className="flex items-center gap-3 relative z-10">

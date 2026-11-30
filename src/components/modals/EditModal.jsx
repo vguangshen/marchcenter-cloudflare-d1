@@ -592,8 +592,8 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
     if (!isOpen) return null;
 
     return (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4 animate-in fade-in">
-            <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="edit-competition-title" tabIndex={-1} className="edit-competition-modal flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/20 bg-white shadow-2xl outline-none duration-200 animate-in zoom-in-95">
+        <div className="mc-window-backdrop fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+            <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="edit-competition-title" tabIndex={-1} className="edit-competition-modal flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/20 bg-white shadow-2xl outline-none">
                 <div className="edit-competition-modal__header flex items-center justify-between border-b border-slate-100 bg-slate-50/50 px-6 py-4 backdrop-blur-md">
                     <h3 id="edit-competition-title" className="text-lg font-bold text-slate-800 flex items-center gap-2">
                         {initialData ? <Edit2 className="w-5 h-5 text-indigo-500"/> : <Plus className="w-5 h-5 text-indigo-500"/>}
@@ -621,7 +621,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                     ))}
                                 </div>
                             ) : (
-                                <div className="space-y-2">
+                                <div key="upload-icon" className="mc-modal__pane--enter space-y-2">
                                     <div className="flex gap-2">
                                         <button type="button" onClick={() => fileInputRef.current.click()} className="flex-1 bg-slate-50 border border-slate-200 text-xs py-2 rounded-lg hover:bg-slate-100 font-medium text-slate-600">选择文件</button>
                                         <input type="file" ref={fileInputRef} hidden accept="image/png,image/jpeg,image/webp,image/gif,image/avif" onChange={handleFile} />

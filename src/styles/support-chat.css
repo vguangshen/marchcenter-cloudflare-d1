@@ -12,7 +12,12 @@
     right: var(--support-chat-right);
     bottom: calc(var(--support-chat-bottom) + var(--support-chat-keyboard, 0px));
     display: grid;
+    align-items: end;
     justify-items: end;
+}
+
+.support-chat-dock > * {
+    grid-area: 1 / 1;
 }
 
 .support-chat-dock > [hidden] {
@@ -30,8 +35,6 @@
     border-radius: 1.5rem;
     background: radial-gradient(105% 65% at 0% 0%, rgb(var(--system-accent-rgb, 59 130 246) / .12), transparent 65%);
     transform-origin: bottom right;
-    /* backwards, not both: see the backdrop-root note in glass-dock.css. */
-    animation: support-chat-expand 220ms cubic-bezier(.2, .65, .3, 1) backwards;
 }
 
 .dark .support-chat-dock > #support-chat-panel {
@@ -104,9 +107,23 @@
     margin-right: calc(-1 * var(--support-chat-right));
 }
 
-@keyframes support-chat-expand {
-    from { opacity: 0; transform: translateY(.5rem) scale(.97); }
-    to { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: no-preference) {
+    .support-chat-dock > #support-chat-panel {
+        transition: display 200ms allow-discrete, opacity 180ms ease,
+            transform 200ms cubic-bezier(.22, 1, .36, 1);
+    }
+
+    .support-chat-dock > #support-chat-panel[hidden] {
+        opacity: 0;
+        transform: translateY(.5rem) scale(.97);
+    }
+
+    @starting-style {
+        .support-chat-dock > #support-chat-panel:not([hidden]) {
+            opacity: 0;
+            transform: translateY(.5rem) scale(.97);
+        }
+    }
 }
 
 /* Give the account reminder and the support launcher separate corners. */
@@ -129,8 +146,4 @@ body:has(.support-chat-dock) .account-reminder-dock {
 
 .account-reminder-dock > section {
     max-height: calc(100dvh - var(--account-reminder-bottom, 1.25rem) - 1.25rem);
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .support-chat-dock > #support-chat-panel { animation: none; }
 }

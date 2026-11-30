@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRightLeft, Check, ChevronDown, Search } from 'lucide-react';
+import WindowTransition from '../../feedback/WindowTransition';
 
 const PANEL_GAP = 6;
 const PANEL_MAX_HEIGHT = 320;
@@ -135,11 +136,11 @@ export default function ClassPicker({ classes, value, onChange, label, className
                 <span className="class-picker-value">{current?.name || '选择班级'}</span>
                 <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
             </button>
-            {open && position && createPortal(
-                <div className={position.dark ? 'dark' : undefined}>
+            {createPortal(
+                <WindowTransition className={position?.dark ? 'dark' : ''}>{open && position && (
                     <div
                         ref={panelRef}
-                        className={`class-picker-panel ${position.upward ? 'class-picker-panel--up' : ''}`}
+                        className={`mc-window-surface class-picker-panel ${position.upward ? 'class-picker-panel--up' : ''}`}
                         style={{ left: position.left, top: position.top, bottom: position.bottom, width: position.width }}
                     >
                         {searchable && (
@@ -193,7 +194,7 @@ export default function ClassPicker({ classes, value, onChange, label, className
                             }) : <li className="class-picker-empty">没有匹配的班级</li>}
                         </ul>
                     </div>
-                </div>,
+                )}</WindowTransition>,
                 document.body
             )}
         </>

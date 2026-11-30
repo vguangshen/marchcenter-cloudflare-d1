@@ -12,7 +12,7 @@ export default function PasswordChangeReminder({ user, onUserUpdated, onComplete
     const username = user?.username;
 
     return (
-        <div className="fixed inset-0 z-[320] flex items-center justify-center bg-slate-950/45 p-5 backdrop-blur-sm">
+        <div className="mc-window-backdrop fixed inset-0 z-[320] flex items-center justify-center bg-slate-950/45 p-5 backdrop-blur-sm">
             <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="password-reminder-title" aria-describedby="password-reminder-description" tabIndex={-1} className="relative max-h-[calc(100vh-2.5rem)] w-full max-w-md overflow-y-auto rounded-[2rem] border border-indigo-100 bg-white/95 p-7 shadow-2xl outline-none backdrop-blur-2xl dark:border-slate-700 dark:bg-slate-900/95">
                 <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-lg shadow-indigo-300/40"><KeyRound className="h-7 w-7" /></div>
                 <h1 id="password-reminder-title" className="mt-5 text-center text-xl font-black text-slate-900 dark:text-white">请先修改登录密码</h1>

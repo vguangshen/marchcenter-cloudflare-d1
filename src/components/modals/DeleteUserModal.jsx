@@ -61,7 +61,7 @@ const DeleteUserModal = ({ isOpen, onClose, onDelete }) => {
     if (!isOpen) return null;
 
     return (
-        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm animate-in zoom-in-95">
+        <div className="mc-window-backdrop fixed inset-0 z-[130] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
             <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="delete-user-title" tabIndex={-1} className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border-2 border-red-100 bg-white shadow-2xl outline-none">
                 <div className="flex items-center justify-between border-b border-red-50 bg-red-50/30 px-6 py-4">
                     <div className="flex items-center gap-3">

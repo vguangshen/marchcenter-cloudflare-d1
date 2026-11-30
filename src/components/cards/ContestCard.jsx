@@ -10,6 +10,7 @@ import { SYSTEM_ICONS } from '../../constants/icons';
 import { confirmAction } from '../../utils/uiFeedback';
 import { ConnectorLine, StepItem, STEP_HEIGHT, TOTAL_ITEM_HEIGHT } from './CompetitionLaunchProgress';
 import ClassActionOverlay from './ClassActionOverlay';
+import WindowTransition from '../feedback/WindowTransition';
 import { createRoleMenuPress } from '../../utils/roleMenuPress';
 
 const MANUAL_PANEL_TOP_OFFSET = 36;
@@ -960,7 +961,7 @@ const ContestCard = ({
                 )}
 
                 {/* 删除模式确认层（纯净玻璃高斯模糊 + 警示微光 + 弹性缩放动画） */}
-                {deleteArmed && !isClassRemoved && (
+                <WindowTransition>{deleteArmed && !isClassRemoved && (
                     <ClassActionOverlay
                         availability={link.maintenance}
                         direct={link.ssoMethod === 'direct'}
@@ -979,7 +980,7 @@ const ContestCard = ({
                         onRepair={handleRepairAccountClick}
                         onCancel={closeMaintenance}
                     />
-                )}
+                )}</WindowTransition>
 
                 <div
                     className={`flex flex-col flex-grow p-5 transition-all duration-300 ${deleteArmed ? "filter blur-sm opacity-15 scale-95 pointer-events-none" : ""} ${isLocked && !isAdmin ? "pointer-events-none" : ""} ${isChristmas || isLunar || isHalloween || isMidAutumn || isDragonBoat || isYuanxiao || isQingming ? 'pt-8' : ''}`}
@@ -1305,7 +1306,7 @@ const ContestCard = ({
             </div>
         </div>
 
-        {manualCredentialEnabled && supportsRoleLogin && !isStudentUser && !isLocked && !isClassRemoved && onRequestManualCredential && manualPanelOpen && (
+        <WindowTransition>{manualCredentialEnabled && supportsRoleLogin && !isStudentUser && !isLocked && !isClassRemoved && onRequestManualCredential && manualPanelOpen && (
             <div
                 ref={manualPanelRef}
                 onClick={(event) => event.stopPropagation()}
@@ -1332,13 +1333,13 @@ const ContestCard = ({
                     </button>
                 )}
                 {manualCredential && (
-                    <div className="mt-2 space-y-1.5 text-[10px]">
+                    <div data-window-private className="mc-modal__pane--enter mt-2 space-y-1.5 text-[10px]">
                         {[['系统地址', manualCredential.loginUrl], ['账号', manualCredential.username]].map(([label, value]) => <div key={label} className="flex items-start gap-2 rounded-lg bg-slate-50 px-2 py-1.5 dark:bg-slate-800"><span className="w-12 shrink-0 text-slate-400">{label}</span><span className="min-w-0 flex-1 break-all whitespace-normal font-mono font-bold text-slate-700 dark:text-slate-200" title={value}>{value}</span><button type="button" onClick={() => copyText(value, label)} title={copiedField === label ? '已复制' : `复制${label}`} aria-label={copiedField === label ? `已复制${label}` : `复制${label}`} className={`mt-0.5 shrink-0 transition ${copiedField === label ? 'text-emerald-500' : 'text-slate-400 hover:text-indigo-500'}`}>{copiedField === label ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}</button></div>)}
                         <div className="flex items-center gap-2 rounded-lg bg-emerald-50 px-2 py-1.5 dark:bg-emerald-950/30"><span className="w-12 shrink-0 text-emerald-600 dark:text-emerald-300">长期密码</span><span className="min-w-0 flex-1 font-mono text-sm font-black tracking-[0.2em] text-emerald-700 dark:text-emerald-200">{manualCredential.password}</span><button type="button" onClick={handleIssueManualCredential} disabled={manualLoading} title="重置密码" aria-label="重置密码" className="text-emerald-500 transition hover:text-indigo-500 disabled:cursor-wait disabled:opacity-50">{manualLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}</button><button type="button" onClick={() => copyText(manualCredential.password, '长期密码')} title={copiedField === '长期密码' ? '已复制' : '复制密码'} aria-label={copiedField === '长期密码' ? '已复制长期密码' : '复制密码'} className={`transition ${copiedField === '长期密码' ? 'text-emerald-500' : 'text-emerald-500 hover:text-emerald-600'}`}>{copiedField === '长期密码' ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}</button></div>
                     </div>
                 )}
             </div>
-        )}
+        )}</WindowTransition>
 
         </>
     );

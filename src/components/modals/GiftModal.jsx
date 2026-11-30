@@ -9,7 +9,7 @@ const GiftModal = ({ isOpen, onClose, gift, onOpenLink }) => {
     if (!isOpen || !gift) return null;
 
     return (
-        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4 animate-in zoom-in-95 duration-300">
+        <div className="mc-window-backdrop fixed inset-0 z-[130] flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4">
             <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="gift-modal-title" tabIndex={-1} className="bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden border-4 border-white relative outline-none">
                 {/* 装饰彩带效果 */}
                 <div className="absolute top-0 left-0 w-full h-32 bg-gradient-to-b from-rose-500 to-rose-600"></div>

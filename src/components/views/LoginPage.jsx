@@ -11,6 +11,8 @@ import { mark, measure, logStartupPerfSummary } from '../../utils/startupPerf';
 import BrandLogo, { brandLogoHasTile } from '../branding/BrandLogo';
 import BrandName from '../branding/BrandName';
 import { useBrandIntro } from '../branding/brandIntro';
+import WindowTransition from '../feedback/WindowTransition';
+import { useModalSizeTransition } from '../../hooks/useModalSizeTransition';
 import CdnIndicator from './login/CdnIndicator'; // 👈 确保这个路径正确
 import { inferLoginErrorField, LoginFieldError } from './login/LoginFieldError';
 
@@ -77,6 +79,8 @@ const LoginPage = ({
     const [forgotErrorField, setForgotErrorField] = useState('form');
     const [forgotSuccess, setForgotSuccess] = useState(false);
     const modalRef = useRef(null);
+    const modalContentRef = useRef(null);
+    useModalSizeTransition(modalRef, modalContentRef, { open: Boolean(activeModal) });
     const modalTriggerRef = useRef(null);
 
     const config = siteConfig || {};
@@ -952,9 +956,9 @@ const LoginPage = ({
                 </footer>
             )}
 
-            {activeModal && (
+            <WindowTransition>{activeModal && (
                 <div
-                    className="login-modal-backdrop fixed inset-0 z-[100] flex items-center justify-center px-4"
+                    className="mc-window-backdrop login-modal-backdrop fixed inset-0 z-[100] flex items-center justify-center px-4"
                     onMouseDown={event => {
                         if (event.target === event.currentTarget) closeModal();
                     }}
@@ -964,7 +968,7 @@ const LoginPage = ({
                         role="dialog"
                         aria-modal="true"
                         aria-labelledby={`${activeModal}-modal-title`}
-                        className={`login-modal-card relative w-full max-w-md rounded-2xl p-6 ${styles.card}`}
+                        className={`mc-modal--resizable login-modal-card relative w-full max-w-md rounded-2xl p-6 ${styles.card}`}
                     >
                         <button
                             type="button"
@@ -975,246 +979,248 @@ const LoginPage = ({
                             <X className="h-4 w-4" />
                         </button>
 
-                        {activeModal === 'forgot' && (
-                            forgotSuccess ? (
-                                <div className="py-3 text-center">
-                                    <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-500" />
-                                    <h2 id="forgot-modal-title" className={`mt-4 text-lg font-black ${styles.title}`}>密码重置成功</h2>
-                                    <p className={`mt-2 text-xs leading-5 ${styles.subtitle}`}>绑定邮箱已填入登录表单，请使用新密码登录。</p>
-                                    <button type="button" onClick={closeModal} className={`mt-6 w-full rounded-xl py-3 text-xs font-black ${styles.button}`}>
-                                        返回登录
-                                    </button>
-                                </div>
-                            ) : (
-                                <div>
-                                    <div className="mb-4 pr-8">
-                                        <div className={`mb-3 grid h-11 w-11 place-items-center rounded-xl bg-indigo-50 dark:bg-indigo-950/50 ${styles.activeTab}`}>
-                                            <Lock className="h-5 w-5" />
-                                        </div>
-                                        <h2 id="forgot-modal-title" className={`text-lg font-black ${styles.title}`}>
-                                            {text('forgotTitle', '重置您的访问密码')}
-                                        </h2>
-                                        <p className={`mt-1.5 text-xs leading-5 ${styles.subtitle}`}>
-                                            {forgotText('forgotSubtitle', '通过账号绑定邮箱验证身份并设置新密码。')}
-                                        </p>
-                                    </div>
-                                    <form onSubmit={handlePasswordReset} className="space-y-3">
-                                        <div>
-                                            <label className={`mb-1 block text-xs font-bold ${styles.subtitle}`}>绑定邮箱</label>
-                                            <div className="relative">
-                                                <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                                                 <input
-                                                     type="email"
-                                                     autoComplete="email"
-                                                     aria-invalid={forgotErrorField === 'email'}
-                                                     aria-describedby={forgotErrorField === 'email' ? 'forgot-email-error' : undefined}
-                                                     className={`account-api-input !pl-10 ${forgotErrorField === 'email' ? '!pr-44 !border-red-400 !ring-4 !ring-red-100/80' : ''} ${styles.input}`}
-                                                     value={forgotEmail}
-                                                     onChange={event => {
-                                                         setForgotEmail(event.target.value);
-                                                         if (forgotErrorField === 'email') { setForgotError(null); setForgotErrorField('form'); }
-                                                     }}
-                                                    placeholder="user@example.com"
-                                                     required
-                                                 />
-                                                 <LoginFieldError id="forgot-email-error" message={forgotErrorField === 'email' ? forgotError : ''} />
-                                            </div>
-                                        </div>
-                                        <div>
-                                            <label className={`mb-1 block text-xs font-bold ${styles.subtitle}`}>邮箱验证码</label>
-                                            <div className="flex gap-2">
-                                                <div className="relative min-w-0 flex-1">
-                                                    <input
-                                                        inputMode="numeric"
-                                                        autoComplete="one-time-code"
-                                                        maxLength={6}
-                                                        aria-invalid={forgotErrorField === 'code'}
-                                                        aria-describedby={forgotErrorField === 'code' ? 'forgot-code-error' : undefined}
-                                                        className={`account-api-input w-full tracking-[.22em] ${forgotErrorField === 'code' ? '!pr-40 !border-red-400 !ring-4 !ring-red-100/80' : ''} ${styles.input}`}
-                                                        value={forgotCode}
-                                                        onChange={event => {
-                                                            setForgotCode(event.target.value.replace(/\D/g, '').slice(0, 6));
-                                                            if (forgotErrorField === 'code') { setForgotError(null); setForgotErrorField('form'); }
-                                                        }}
-                                                        placeholder="6 位验证码"
-                                                        required
-                                                    />
-                                                    <LoginFieldError id="forgot-code-error" message={forgotErrorField === 'code' ? forgotError : ''} />
-                                                </div>
-                                                <button
-                                                    type="button"
-                                                    onClick={handleSendPasswordResetCode}
-                                                    disabled={forgotCodeSending || forgotCodeCountdown > 0 || passwordResetEnabled !== true}
-                                                    className="min-w-[112px] rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-[11px] font-black text-indigo-600 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-300"
-                                                >
-                                                    {forgotCodeSending ? '发送中...' : forgotCodeCountdown > 0 ? `${forgotCodeCountdown} 秒后重发` : '获取验证码'}
-                                                </button>
-                                            </div>
-                                            {forgotCodeWasRequested && (
-                                                <p className={`mt-1.5 text-[10px] ${styles.subtitle}`}>
-                                                    {forgotText('forgotInstruction', '验证码将在 10 分钟内有效。')}
-                                                </p>
-                                            )}
-                                        </div>
-                                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                                            <div>
-                                                <label className={`mb-1 block text-xs font-bold ${styles.subtitle}`}>新密码</label>
-                                                <div className="relative">
-                                                    <input type="password" autoComplete="new-password" aria-invalid={forgotErrorField === 'password'} aria-describedby={forgotErrorField === 'password' ? 'forgot-password-error' : undefined} className={`account-api-input ${forgotErrorField === 'password' ? '!pr-44 !border-red-400 !ring-4 !ring-red-100/80' : ''} ${styles.input}`} value={forgotPassword} onChange={event => { setForgotPassword(event.target.value); if (forgotErrorField === 'password') { setForgotError(null); setForgotErrorField('form'); } }} placeholder="6–128 位" required />
-                                                    <LoginFieldError id="forgot-password-error" message={forgotErrorField === 'password' ? forgotError : ''} />
-                                                </div>
-                                            </div>
-                                            <div>
-                                                <label className={`mb-1 block text-xs font-bold ${styles.subtitle}`}>确认新密码</label>
-                                                <div className="relative">
-                                                    <input type="password" autoComplete="new-password" aria-invalid={forgotErrorField === 'confirm'} aria-describedby={forgotErrorField === 'confirm' ? 'forgot-confirm-error' : undefined} className={`account-api-input ${forgotErrorField === 'confirm' ? '!pr-44 !border-red-400 !ring-4 !ring-red-100/80' : ''} ${styles.input}`} value={forgotConfirm} onChange={event => { setForgotConfirm(event.target.value); if (forgotErrorField === 'confirm') { setForgotError(null); setForgotErrorField('form'); } }} placeholder="再次输入" required />
-                                                    <LoginFieldError id="forgot-confirm-error" message={forgotErrorField === 'confirm' ? forgotError : ''} />
-                                                </div>
-                                            </div>
-                                        </div>
-                                        {passwordResetEnabled === false && (
-                                            <p className="text-[10px] text-amber-600 dark:text-amber-300">密码重置邮件服务尚未启用，请联系管理员。</p>
-                                        )}
-                                        <div className="h-4" aria-live="polite">
-                                            {forgotError && forgotErrorField === 'form' && <span className="block truncate text-[10px] font-bold text-red-600 dark:text-red-300">{forgotError}</span>}
-                                        </div>
-                                        <button type="submit" disabled={forgotLoading || passwordResetEnabled !== true} className={`flex w-full items-center justify-center rounded-xl py-3 text-xs font-black disabled:opacity-50 ${styles.button}`}>
-                                            {forgotLoading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />正在重置...</> : forgotText('forgotCloseText', '重置密码')}
+                        <div ref={modalContentRef} className="mc-modal__content">
+                            {activeModal === 'forgot' && (
+                                forgotSuccess ? (
+                                    <div key="forgot-success" className="mc-modal__pane--enter py-3 text-center">
+                                        <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-500" />
+                                        <h2 id="forgot-modal-title" className={`mt-4 text-lg font-black ${styles.title}`}>密码重置成功</h2>
+                                        <p className={`mt-2 text-xs leading-5 ${styles.subtitle}`}>绑定邮箱已填入登录表单，请使用新密码登录。</p>
+                                        <button type="button" onClick={closeModal} className={`mt-6 w-full rounded-xl py-3 text-xs font-black ${styles.button}`}>
+                                            返回登录
                                         </button>
-                                    </form>
-                                </div>
-                            )
-                        )}
-
-                        {activeModal === 'register' && (
-                            regSuccess ? (
-                                <div className="py-3 text-center">
-                                    <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-500" />
-                                    <h2 id="register-modal-title" className={`mt-4 text-lg font-black ${styles.title}`}>
-                                        {text('registerSuccessTitle', '账号创建成功')}
-                                    </h2>
-                                    <p className={`mt-2 text-xs ${styles.subtitle}`}>
-                                        {text('registerSuccessSubtitle', '账号已填入登录表单，请使用刚设置的密码登录。')}
-                                    </p>
-                                    <button type="button" onClick={closeModal} className={`mt-6 w-full rounded-xl py-3 text-xs font-black ${styles.button}`}>
-                                        返回登录
-                                    </button>
-                                </div>
-                            ) : (
-                                <div>
-                                    <div className="mb-4 pr-8">
-                                        <h2 id="register-modal-title" className={`text-lg font-black ${styles.title}`}>
-                                            {text('registerTitle', DEFAULT_SITE_CONFIG.registerTitle)}
-                                        </h2>
-                                        <p className={`mt-1.5 text-xs ${styles.subtitle}`}>
-                                            {text('registerSubtitle', '填写以下信息完成新用户注册')}
-                                        </p>
                                     </div>
-                                    <form onSubmit={handleRegister} className="space-y-3">
-                                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                                            <div>
-                                                <label className={`mb-1 block text-xs font-bold ${styles.subtitle}`}>用户名</label>
-                                                <div className="relative">
-                                                    <input aria-invalid={regErrorField === 'username'} aria-describedby={regErrorField === 'username' ? 'register-username-error' : undefined} className={`account-api-input ${regErrorField === 'username' ? '!pr-40 !border-red-400 !ring-4 !ring-red-100/80' : ''} ${styles.input}`} required value={regUsername} onChange={event => { setRegUsername(event.target.value); if (regErrorField === 'username') { setRegError(null); setRegErrorField('form'); } }} placeholder="yourname" />
-                                                    <LoginFieldError id="register-username-error" message={regErrorField === 'username' ? regError : ''} />
-                                                </div>
+                                ) : (
+                                    <div key="forgot-form" className="mc-modal__pane--enter">
+                                        <div className="mb-4 pr-8">
+                                            <div className={`mb-3 grid h-11 w-11 place-items-center rounded-xl bg-indigo-50 dark:bg-indigo-950/50 ${styles.activeTab}`}>
+                                                <Lock className="h-5 w-5" />
                                             </div>
-                                            <div>
-                                                <label className={`mb-1 block text-xs font-bold ${styles.subtitle}`}>电子邮箱</label>
-                                                <div className="relative">
-                                                    <input type="email" aria-invalid={regErrorField === 'email'} aria-describedby={regErrorField === 'email' ? 'register-email-error' : undefined} className={`account-api-input ${regErrorField === 'email' ? '!pr-40 !border-red-400 !ring-4 !ring-red-100/80' : ''} ${styles.input}`} value={regEmail} onChange={event => { setRegEmail(event.target.value); if (regErrorField === 'email') { setRegError(null); setRegErrorField('form'); } }} placeholder="user@example.com" />
-                                                    <LoginFieldError id="register-email-error" message={regErrorField === 'email' ? regError : ''} />
-                                                </div>
-                                            </div>
+                                            <h2 id="forgot-modal-title" className={`text-lg font-black ${styles.title}`}>
+                                                {text('forgotTitle', '重置您的访问密码')}
+                                            </h2>
+                                            <p className={`mt-1.5 text-xs leading-5 ${styles.subtitle}`}>
+                                                {forgotText('forgotSubtitle', '通过账号绑定邮箱验证身份并设置新密码。')}
+                                            </p>
                                         </div>
-                                        {initialized && (
+                                        <form onSubmit={handlePasswordReset} className="space-y-3">
+                                            <div>
+                                                <label className={`mb-1 block text-xs font-bold ${styles.subtitle}`}>绑定邮箱</label>
+                                                <div className="relative">
+                                                    <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                                                     <input
+                                                         type="email"
+                                                         autoComplete="email"
+                                                         aria-invalid={forgotErrorField === 'email'}
+                                                         aria-describedby={forgotErrorField === 'email' ? 'forgot-email-error' : undefined}
+                                                         className={`account-api-input !pl-10 ${forgotErrorField === 'email' ? '!pr-44 !border-red-400 !ring-4 !ring-red-100/80' : ''} ${styles.input}`}
+                                                         value={forgotEmail}
+                                                         onChange={event => {
+                                                             setForgotEmail(event.target.value);
+                                                             if (forgotErrorField === 'email') { setForgotError(null); setForgotErrorField('form'); }
+                                                         }}
+                                                        placeholder="user@example.com"
+                                                         required
+                                                     />
+                                                     <LoginFieldError id="forgot-email-error" message={forgotErrorField === 'email' ? forgotError : ''} />
+                                                </div>
+                                            </div>
                                             <div>
                                                 <label className={`mb-1 block text-xs font-bold ${styles.subtitle}`}>邮箱验证码</label>
                                                 <div className="flex gap-2">
                                                     <div className="relative min-w-0 flex-1">
                                                         <input
                                                             inputMode="numeric"
+                                                            autoComplete="one-time-code"
                                                             maxLength={6}
-                                                            aria-invalid={regErrorField === 'code'}
-                                                            aria-describedby={regErrorField === 'code' ? 'register-code-error' : undefined}
-                                                            className={`account-api-input w-full ${regErrorField === 'code' ? '!pr-40 !border-red-400 !ring-4 !ring-red-100/80' : ''} ${styles.input}`}
-                                                            required
-                                                            value={regCode}
-                                                            onChange={event => { setRegCode(event.target.value.replace(/\D/g, '').slice(0, 6)); if (regErrorField === 'code') { setRegError(null); setRegErrorField('form'); } }}
+                                                            aria-invalid={forgotErrorField === 'code'}
+                                                            aria-describedby={forgotErrorField === 'code' ? 'forgot-code-error' : undefined}
+                                                            className={`account-api-input w-full tracking-[.22em] ${forgotErrorField === 'code' ? '!pr-40 !border-red-400 !ring-4 !ring-red-100/80' : ''} ${styles.input}`}
+                                                            value={forgotCode}
+                                                            onChange={event => {
+                                                                setForgotCode(event.target.value.replace(/\D/g, '').slice(0, 6));
+                                                                if (forgotErrorField === 'code') { setForgotError(null); setForgotErrorField('form'); }
+                                                            }}
                                                             placeholder="6 位验证码"
+                                                            required
                                                         />
-                                                        <LoginFieldError id="register-code-error" message={regErrorField === 'code' ? regError : ''} />
+                                                        <LoginFieldError id="forgot-code-error" message={forgotErrorField === 'code' ? forgotError : ''} />
                                                     </div>
                                                     <button
                                                         type="button"
-                                                        onClick={handleSendRegistrationCode}
-                                                        disabled={regCodeSending || regCodeCountdown > 0 || registrationEnabled !== true}
+                                                        onClick={handleSendPasswordResetCode}
+                                                        disabled={forgotCodeSending || forgotCodeCountdown > 0 || passwordResetEnabled !== true}
                                                         className="min-w-[112px] rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-[11px] font-black text-indigo-600 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-300"
                                                     >
-                                                        {regCodeSending ? '发送中...' : regCodeCountdown > 0 ? `${regCodeCountdown} 秒后重发` : '获取验证码'}
+                                                        {forgotCodeSending ? '发送中...' : forgotCodeCountdown > 0 ? `${forgotCodeCountdown} 秒后重发` : '获取验证码'}
                                                     </button>
                                                 </div>
-                                                {registrationEnabled === false && (
-                                                    <p className="mt-1.5 text-[10px] text-amber-600 dark:text-amber-300">注册邮件服务尚未启用，请联系管理员。</p>
+                                                {forgotCodeWasRequested && (
+                                                    <p className={`mt-1.5 text-[10px] ${styles.subtitle}`}>
+                                                        {forgotText('forgotInstruction', '验证码将在 10 分钟内有效。')}
+                                                    </p>
                                                 )}
                                             </div>
-                                        )}
-                                        {initialized === false && (
-                                            <div>
-                                                <label className={`mb-1 block text-xs font-bold ${styles.subtitle}`}>系统初始化密钥</label>
-                                                <div className="relative">
-                                                    <input
-                                                        type={showBootstrapSecret ? 'text' : 'password'}
-                                                        autoComplete="one-time-code"
-                                                        className={`account-api-input pr-11 ${styles.input}`}
-                                                        required
-                                                        value={regBootstrapSecret}
-                                                        onChange={event => setRegBootstrapSecret(event.target.value)}
-                                                        placeholder="由部署管理员提供"
-                                                    />
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setShowBootstrapSecret(value => !value)}
-                                                        aria-label={showBootstrapSecret ? '隐藏初始化密钥' : '显示初始化密钥'}
-                                                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 transition hover:text-indigo-600"
-                                                    >
-                                                        {showBootstrapSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                                                    </button>
+                                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                                <div>
+                                                    <label className={`mb-1 block text-xs font-bold ${styles.subtitle}`}>新密码</label>
+                                                    <div className="relative">
+                                                        <input type="password" autoComplete="new-password" aria-invalid={forgotErrorField === 'password'} aria-describedby={forgotErrorField === 'password' ? 'forgot-password-error' : undefined} className={`account-api-input ${forgotErrorField === 'password' ? '!pr-44 !border-red-400 !ring-4 !ring-red-100/80' : ''} ${styles.input}`} value={forgotPassword} onChange={event => { setForgotPassword(event.target.value); if (forgotErrorField === 'password') { setForgotError(null); setForgotErrorField('form'); } }} placeholder="6–128 位" required />
+                                                        <LoginFieldError id="forgot-password-error" message={forgotErrorField === 'password' ? forgotError : ''} />
+                                                    </div>
                                                 </div>
-                                                <p className={`mt-1.5 text-[10px] ${bootstrapSecretConfigured === false ? 'text-amber-600' : styles.subtitle}`}>
-                                                    {bootstrapSecretConfigured === false
-                                                        ? '部署端尚未设置初始化密钥，当前无法创建首个管理员。'
-                                                        : '仅首次创建超级管理员时使用，初始化完成后自动失效。'}
-                                                </p>
+                                                <div>
+                                                    <label className={`mb-1 block text-xs font-bold ${styles.subtitle}`}>确认新密码</label>
+                                                    <div className="relative">
+                                                        <input type="password" autoComplete="new-password" aria-invalid={forgotErrorField === 'confirm'} aria-describedby={forgotErrorField === 'confirm' ? 'forgot-confirm-error' : undefined} className={`account-api-input ${forgotErrorField === 'confirm' ? '!pr-44 !border-red-400 !ring-4 !ring-red-100/80' : ''} ${styles.input}`} value={forgotConfirm} onChange={event => { setForgotConfirm(event.target.value); if (forgotErrorField === 'confirm') { setForgotError(null); setForgotErrorField('form'); } }} placeholder="再次输入" required />
+                                                        <LoginFieldError id="forgot-confirm-error" message={forgotErrorField === 'confirm' ? forgotError : ''} />
+                                                    </div>
+                                                </div>
                                             </div>
-                                        )}
-                                        <div>
-                                            <label className={`mb-1 block text-xs font-bold ${styles.subtitle}`}>设置访问密码</label>
-                                            <div className="relative">
-                                                <input type="password" aria-invalid={regErrorField === 'password'} aria-describedby={regErrorField === 'password' ? 'register-password-error' : undefined} className={`account-api-input ${regErrorField === 'password' ? '!pr-44 !border-red-400 !ring-4 !ring-red-100/80' : ''} ${styles.input}`} required value={regPassword} onChange={event => { setRegPassword(event.target.value); if (regErrorField === 'password') { setRegError(null); setRegErrorField('form'); } }} placeholder="6–128 位" />
-                                                <LoginFieldError id="register-password-error" message={regErrorField === 'password' ? regError : ''} />
+                                            {passwordResetEnabled === false && (
+                                                <p className="text-[10px] text-amber-600 dark:text-amber-300">密码重置邮件服务尚未启用，请联系管理员。</p>
+                                            )}
+                                            <div className="h-4" aria-live="polite">
+                                                {forgotError && forgotErrorField === 'form' && <span className="block truncate text-[10px] font-bold text-red-600 dark:text-red-300">{forgotError}</span>}
                                             </div>
-                                        </div>
-                                        <div>
-                                            <label className={`mb-1 block text-xs font-bold ${styles.subtitle}`}>确认密码</label>
-                                            <div className="relative">
-                                                <input type="password" aria-invalid={regErrorField === 'confirm'} aria-describedby={regErrorField === 'confirm' ? 'register-confirm-error' : undefined} className={`account-api-input ${regErrorField === 'confirm' ? '!pr-44 !border-red-400 !ring-4 !ring-red-100/80' : ''} ${styles.input}`} required value={regConfirm} onChange={event => { setRegConfirm(event.target.value); if (regErrorField === 'confirm') { setRegError(null); setRegErrorField('form'); } }} placeholder="再次输入密码" />
-                                                <LoginFieldError id="register-confirm-error" message={regErrorField === 'confirm' ? regError : ''} />
-                                            </div>
-                                        </div>
-                                        <div className="h-4" aria-live="polite">
-                                            {regError && regErrorField === 'form' && <span className="block truncate text-[10px] font-bold text-red-600 dark:text-red-300">{regError}</span>}
-                                        </div>
-                                        <button type="submit" disabled={regLoading || (initialized && registrationEnabled !== true)} className={`flex w-full items-center justify-center rounded-xl py-3 text-xs font-black disabled:opacity-50 ${styles.button}`}>
-                                            {regLoading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />注册中...</> : text('registerSubmitText', '立即注册')}
+                                            <button type="submit" disabled={forgotLoading || passwordResetEnabled !== true} className={`flex w-full items-center justify-center rounded-xl py-3 text-xs font-black disabled:opacity-50 ${styles.button}`}>
+                                                {forgotLoading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />正在重置...</> : forgotText('forgotCloseText', '重置密码')}
+                                            </button>
+                                        </form>
+                                    </div>
+                                )
+                            )}
+
+                            {activeModal === 'register' && (
+                                regSuccess ? (
+                                    <div key="register-success" className="mc-modal__pane--enter py-3 text-center">
+                                        <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-500" />
+                                        <h2 id="register-modal-title" className={`mt-4 text-lg font-black ${styles.title}`}>
+                                            {text('registerSuccessTitle', '账号创建成功')}
+                                        </h2>
+                                        <p className={`mt-2 text-xs ${styles.subtitle}`}>
+                                            {text('registerSuccessSubtitle', '账号已填入登录表单，请使用刚设置的密码登录。')}
+                                        </p>
+                                        <button type="button" onClick={closeModal} className={`mt-6 w-full rounded-xl py-3 text-xs font-black ${styles.button}`}>
+                                            返回登录
                                         </button>
-                                    </form>
-                                </div>
-                            )
-                        )}
+                                    </div>
+                                ) : (
+                                    <div key="register-form" className="mc-modal__pane--enter">
+                                        <div className="mb-4 pr-8">
+                                            <h2 id="register-modal-title" className={`text-lg font-black ${styles.title}`}>
+                                                {text('registerTitle', DEFAULT_SITE_CONFIG.registerTitle)}
+                                            </h2>
+                                            <p className={`mt-1.5 text-xs ${styles.subtitle}`}>
+                                                {text('registerSubtitle', '填写以下信息完成新用户注册')}
+                                            </p>
+                                        </div>
+                                        <form onSubmit={handleRegister} className="space-y-3">
+                                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                                <div>
+                                                    <label className={`mb-1 block text-xs font-bold ${styles.subtitle}`}>用户名</label>
+                                                    <div className="relative">
+                                                        <input aria-invalid={regErrorField === 'username'} aria-describedby={regErrorField === 'username' ? 'register-username-error' : undefined} className={`account-api-input ${regErrorField === 'username' ? '!pr-40 !border-red-400 !ring-4 !ring-red-100/80' : ''} ${styles.input}`} required value={regUsername} onChange={event => { setRegUsername(event.target.value); if (regErrorField === 'username') { setRegError(null); setRegErrorField('form'); } }} placeholder="yourname" />
+                                                        <LoginFieldError id="register-username-error" message={regErrorField === 'username' ? regError : ''} />
+                                                    </div>
+                                                </div>
+                                                <div>
+                                                    <label className={`mb-1 block text-xs font-bold ${styles.subtitle}`}>电子邮箱</label>
+                                                    <div className="relative">
+                                                        <input type="email" aria-invalid={regErrorField === 'email'} aria-describedby={regErrorField === 'email' ? 'register-email-error' : undefined} className={`account-api-input ${regErrorField === 'email' ? '!pr-40 !border-red-400 !ring-4 !ring-red-100/80' : ''} ${styles.input}`} value={regEmail} onChange={event => { setRegEmail(event.target.value); if (regErrorField === 'email') { setRegError(null); setRegErrorField('form'); } }} placeholder="user@example.com" />
+                                                        <LoginFieldError id="register-email-error" message={regErrorField === 'email' ? regError : ''} />
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            {initialized && (
+                                                <div>
+                                                    <label className={`mb-1 block text-xs font-bold ${styles.subtitle}`}>邮箱验证码</label>
+                                                    <div className="flex gap-2">
+                                                        <div className="relative min-w-0 flex-1">
+                                                            <input
+                                                                inputMode="numeric"
+                                                                maxLength={6}
+                                                                aria-invalid={regErrorField === 'code'}
+                                                                aria-describedby={regErrorField === 'code' ? 'register-code-error' : undefined}
+                                                                className={`account-api-input w-full ${regErrorField === 'code' ? '!pr-40 !border-red-400 !ring-4 !ring-red-100/80' : ''} ${styles.input}`}
+                                                                required
+                                                                value={regCode}
+                                                                onChange={event => { setRegCode(event.target.value.replace(/\D/g, '').slice(0, 6)); if (regErrorField === 'code') { setRegError(null); setRegErrorField('form'); } }}
+                                                                placeholder="6 位验证码"
+                                                            />
+                                                            <LoginFieldError id="register-code-error" message={regErrorField === 'code' ? regError : ''} />
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={handleSendRegistrationCode}
+                                                            disabled={regCodeSending || regCodeCountdown > 0 || registrationEnabled !== true}
+                                                            className="min-w-[112px] rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-[11px] font-black text-indigo-600 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-300"
+                                                        >
+                                                            {regCodeSending ? '发送中...' : regCodeCountdown > 0 ? `${regCodeCountdown} 秒后重发` : '获取验证码'}
+                                                        </button>
+                                                    </div>
+                                                    {registrationEnabled === false && (
+                                                        <p className="mt-1.5 text-[10px] text-amber-600 dark:text-amber-300">注册邮件服务尚未启用，请联系管理员。</p>
+                                                    )}
+                                                </div>
+                                            )}
+                                            {initialized === false && (
+                                                <div>
+                                                    <label className={`mb-1 block text-xs font-bold ${styles.subtitle}`}>系统初始化密钥</label>
+                                                    <div className="relative">
+                                                        <input
+                                                            type={showBootstrapSecret ? 'text' : 'password'}
+                                                            autoComplete="one-time-code"
+                                                            className={`account-api-input pr-11 ${styles.input}`}
+                                                            required
+                                                            value={regBootstrapSecret}
+                                                            onChange={event => setRegBootstrapSecret(event.target.value)}
+                                                            placeholder="由部署管理员提供"
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setShowBootstrapSecret(value => !value)}
+                                                            aria-label={showBootstrapSecret ? '隐藏初始化密钥' : '显示初始化密钥'}
+                                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 transition hover:text-indigo-600"
+                                                        >
+                                                            {showBootstrapSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                                        </button>
+                                                    </div>
+                                                    <p className={`mt-1.5 text-[10px] ${bootstrapSecretConfigured === false ? 'text-amber-600' : styles.subtitle}`}>
+                                                        {bootstrapSecretConfigured === false
+                                                            ? '部署端尚未设置初始化密钥，当前无法创建首个管理员。'
+                                                            : '仅首次创建超级管理员时使用，初始化完成后自动失效。'}
+                                                    </p>
+                                                </div>
+                                            )}
+                                            <div>
+                                                <label className={`mb-1 block text-xs font-bold ${styles.subtitle}`}>设置访问密码</label>
+                                                <div className="relative">
+                                                    <input type="password" aria-invalid={regErrorField === 'password'} aria-describedby={regErrorField === 'password' ? 'register-password-error' : undefined} className={`account-api-input ${regErrorField === 'password' ? '!pr-44 !border-red-400 !ring-4 !ring-red-100/80' : ''} ${styles.input}`} required value={regPassword} onChange={event => { setRegPassword(event.target.value); if (regErrorField === 'password') { setRegError(null); setRegErrorField('form'); } }} placeholder="6–128 位" />
+                                                    <LoginFieldError id="register-password-error" message={regErrorField === 'password' ? regError : ''} />
+                                                </div>
+                                            </div>
+                                            <div>
+                                                <label className={`mb-1 block text-xs font-bold ${styles.subtitle}`}>确认密码</label>
+                                                <div className="relative">
+                                                    <input type="password" aria-invalid={regErrorField === 'confirm'} aria-describedby={regErrorField === 'confirm' ? 'register-confirm-error' : undefined} className={`account-api-input ${regErrorField === 'confirm' ? '!pr-44 !border-red-400 !ring-4 !ring-red-100/80' : ''} ${styles.input}`} required value={regConfirm} onChange={event => { setRegConfirm(event.target.value); if (regErrorField === 'confirm') { setRegError(null); setRegErrorField('form'); } }} placeholder="再次输入密码" />
+                                                    <LoginFieldError id="register-confirm-error" message={regErrorField === 'confirm' ? regError : ''} />
+                                                </div>
+                                            </div>
+                                            <div className="h-4" aria-live="polite">
+                                                {regError && regErrorField === 'form' && <span className="block truncate text-[10px] font-bold text-red-600 dark:text-red-300">{regError}</span>}
+                                            </div>
+                                            <button type="submit" disabled={regLoading || (initialized && registrationEnabled !== true)} className={`flex w-full items-center justify-center rounded-xl py-3 text-xs font-black disabled:opacity-50 ${styles.button}`}>
+                                                {regLoading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />注册中...</> : text('registerSubmitText', '立即注册')}
+                                            </button>
+                                        </form>
+                                    </div>
+                                )
+                            )}
+                        </div>
                     </section>
                 </div>
-            )}
+            )}</WindowTransition>
 
             <style>{`
                 @keyframes shake {

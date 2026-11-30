@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import App from '../../../src/App.jsx';
 import AgentTaskCard from '../../../src/components/cards/AgentTaskCard.jsx';
 import CompetitionEventsManager from '../../../src/components/competition-events/CompetitionEventsManager.jsx';
+import WindowTransition from '../../../src/components/feedback/WindowTransition.jsx';
 import ProfileModal from '../../../src/components/modals/ProfileModal.jsx';
 import TaskAppModal from '../../../src/components/modals/TaskAppModal.jsx';
 import UserManager from '../../../src/components/views/settings/UserManager.jsx';
@@ -236,10 +237,19 @@ function UserDirectoryFixture() {
     return <UserManager users={[teacher]} currentUser={{ id: 800, role: 'admin' }} total={53}
         listRevision={revision} onToggleStatus={() => setRevision(value => value + 1)} />;
 }
+function CompetitionEventsFixture() {
+    const [open, setOpen] = useState(scenario.get('closed') !== '1');
+    return (
+        <>
+            <button type="button" onClick={() => setOpen(true)}>打开竞赛窗口</button>
+            <WindowTransition>{open && <CompetitionEventsManager onClose={() => setOpen(false)} />}</WindowTransition>
+        </>
+    );
+}
 const fixtures = {
     profile: ProfileFixture, platform: PlatformFixture, auth: AuthFixture,
     'agent-score': AgentScoreFixture, 'user-directory': UserDirectoryFixture,
-    'competition-events': CompetitionEventsManager
+    'competition-events': CompetitionEventsFixture
 };
 const Fixture = fixtures[mode] || App;
 // Tests that must control the very first requests (e.g. background

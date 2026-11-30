@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
 import { feedbackEvents } from '../../utils/uiFeedback';
+import WindowTransition from './WindowTransition';
 
 const ICONS = {
     success: CheckCircle2,
@@ -104,8 +105,8 @@ export default function FeedbackCenter() {
                 })}
             </div>
 
-            {confirmation && (
-                <div className="feedback-confirm-backdrop" role="presentation" onMouseDown={() => closeConfirmation(false)}>
+            <WindowTransition>{confirmation && (
+                <div className="mc-window-backdrop feedback-confirm-backdrop" role="presentation" onMouseDown={() => closeConfirmation(false)}>
                     <section
                         ref={confirmationDialogRef}
                         className="feedback-confirm-card"
@@ -134,7 +135,7 @@ export default function FeedbackCenter() {
                         </div>
                     </section>
                 </div>
-            )}
+            )}</WindowTransition>
         </>
     );
 }

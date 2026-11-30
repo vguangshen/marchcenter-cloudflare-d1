@@ -185,7 +185,7 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
 
 
     return (
-        <div className="mc-modal-backdrop mc-modal-backdrop--critical motion-safe:animate-in motion-safe:zoom-in-95">
+        <div className="mc-modal-backdrop mc-modal-backdrop--critical">
             <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="add-user-title" tabIndex={-1} className="mc-modal mc-modal--wide mc-modal--resizable max-h-[84vh]">
                 <div className="mc-modal__header">
                     <div className="flex items-center gap-2">

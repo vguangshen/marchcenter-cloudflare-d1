@@ -5,6 +5,7 @@ import PasswordChangeReminder from './components/views/PasswordChangeReminder';
 import AccountSecurityReminder from './components/views/AccountSecurityReminder';
 import { isPasswordChangeEnforced, passwordChangeDue } from './components/views/accountSecurity';
 import FeedbackCenter from './components/feedback/FeedbackCenter';
+import WindowTransition from './components/feedback/WindowTransition';
 import LoadErrorNotice from './components/feedback/LoadErrorNotice';
 import SystemBackgroundLayers from './components/layouts/SystemBackgroundLayers';
 import { DEFAULT_SITE_CONFIG, normalizeSiteConfig, GLASS_CARD } from './constants/config';
@@ -244,12 +245,12 @@ export default function App() {
             <div className={`${isDarkMode ? 'dark' : ''} min-h-screen w-full relative`} style={accentStyle}>
                 <FeedbackCenter />
                 {renderBackground()}
-                <PasswordChangeReminder
+                <WindowTransition><PasswordChangeReminder
                     user={currentUser}
                     onUserUpdated={handleSecurityProfileUpdated}
                     onLogout={auth.handleLogout}
                     onComplete={() => notify('密码已更新，欢迎回来', 'success')}
-                />
+                /></WindowTransition>
             </div>
         );
     }

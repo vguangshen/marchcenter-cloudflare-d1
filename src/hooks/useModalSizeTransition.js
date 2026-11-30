@@ -1,9 +1,11 @@
 import { useLayoutEffect, useRef } from 'react';
+import { useWindowActive } from '../components/feedback/WindowTransition';
 
 const HEIGHT_EASING = 'cubic-bezier(.22, 1, .36, 1)';
 
 export function useModalSizeTransition(dialogRef, contentRef, { open = true, holdHeight = false } = {}) {
     const updateRef = useRef(null);
+    const active = useWindowActive();
 
     useLayoutEffect(() => {
         const dialog = dialogRef.current;
@@ -69,5 +71,5 @@ export function useModalSizeTransition(dialogRef, contentRef, { open = true, hol
         };
     }, [contentRef, dialogRef, open]);
 
-    useLayoutEffect(() => { updateRef.current?.(holdHeight); }, [holdHeight, open]);
+    useLayoutEffect(() => { updateRef.current?.(holdHeight || !active); }, [active, holdHeight, open]);
 }

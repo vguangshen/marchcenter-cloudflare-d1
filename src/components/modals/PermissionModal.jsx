@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { CalendarClock, CheckCheck, Eraser, ShieldCheck, X, Search } from 'lucide-react';
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
+import { useModalSizeTransition } from '../../hooks/useModalSizeTransition';
 import { notify } from '../../utils/uiFeedback';
 import { applySelectedTimeRules, clearSelectedTimeRules, getPermissionCounts } from '../../utils/permissionTime';
 import ModulePermissionSelector, { BatchPermissionTimeEditor } from './ModulePermissionSelector';
@@ -13,6 +14,8 @@ const PermissionModal = ({ isOpen, onClose, user, allLinks = [], agentPlatforms 
     const [batchTime, setBatchTime] = useState({ unlockTime: '', lockTime: '' });
     const [searchTerm, setSearchTerm] = useState('');
     const dialogRef = useModalAccessibility(isOpen, onClose);
+    const contentRef = useRef(null);
+    useModalSizeTransition(dialogRef, contentRef, { open: isOpen });
 
     useEffect(() => {
         if (isOpen && user) {
@@ -49,8 +52,8 @@ const PermissionModal = ({ isOpen, onClose, user, allLinks = [], agentPlatforms 
     const allSelected = allLinks.length > 0 && allLinks.every(link => selectedIds.includes(link.id));
 
     return (
-        <div className="mc-modal-backdrop mc-modal-backdrop--overlay animate-in fade-in duration-300">
-            <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="permission-modal-title" tabIndex={-1} className="mc-modal mc-modal--medium">
+        <div className="mc-modal-backdrop mc-modal-backdrop--overlay">
+            <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="permission-modal-title" tabIndex={-1} className="mc-modal mc-modal--medium mc-modal--resizable">
                 <div className="mc-modal__header mc-modal__header--dark flex-wrap">
                     <div className="flex min-w-0 flex-1 items-center gap-3">
                         <div className="p-2 bg-white/10 rounded-xl backdrop-blur-md border border-white/10"><ShieldCheck className="w-6 h-6 text-emerald-400" /></div>
@@ -78,10 +81,12 @@ const PermissionModal = ({ isOpen, onClose, user, allLinks = [], agentPlatforms 
                             <button type="button" onClick={() => setShowBatchTimeEditor(previous => !previous)} disabled={selectedCount === 0} aria-expanded={showBatchTimeEditor} aria-controls="permission-batch-time-editor" className="mc-button mc-button--secondary mc-button--compact !border-violet-200 !px-2.5 !text-[10px] !text-violet-600 hover:!bg-violet-50"><CalendarClock className="h-3.5 w-3.5" />{showBatchTimeEditor ? '收起时间' : '统一设置时间'}</button>
                         </div>
                     </div>
-                    {showBatchTimeEditor && <div id="permission-batch-time-editor"><BatchPermissionTimeEditor selectedCount={selectedCount} selectedPlatformCount={counts.selectedPlatform} selectedAgentCount={counts.selectedAgent} unlockTime={batchTime.unlockTime} lockTime={batchTime.lockTime} onChange={updateBatchTime} onApply={applyBatchTime} onClear={clearBatchTime} /></div>}
+                    {showBatchTimeEditor && <div id="permission-batch-time-editor" className="mc-modal__pane--enter"><BatchPermissionTimeEditor selectedCount={selectedCount} selectedPlatformCount={counts.selectedPlatform} selectedAgentCount={counts.selectedAgent} unlockTime={batchTime.unlockTime} lockTime={batchTime.lockTime} onChange={updateBatchTime} onApply={applyBatchTime} onClear={clearBatchTime} /></div>}
                 </div>
                 <div className="mc-modal__body custom-scrollbar">
-                    <ModulePermissionSelector allLinks={allLinks} selectedIds={selectedIds} timeRules={timeRules} expandedTimeId={expandedTimeId} searchTerm={searchTerm} agentPlatforms={agentPlatforms} onToggleId={toggleId} onUpdateTimeRule={updateTimeRule} onToggleTime={setExpandedTimeId} />
+                    <div ref={contentRef} className="mc-modal__content">
+                        <ModulePermissionSelector allLinks={allLinks} selectedIds={selectedIds} timeRules={timeRules} expandedTimeId={expandedTimeId} searchTerm={searchTerm} agentPlatforms={agentPlatforms} onToggleId={toggleId} onUpdateTimeRule={updateTimeRule} onToggleTime={setExpandedTimeId} />
+                    </div>
                 </div>
                 <div className="mc-modal__footer">
                     <button type="button" onClick={onClose} className="mc-button mc-button--secondary">取消</button>

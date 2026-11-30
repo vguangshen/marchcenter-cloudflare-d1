@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { MapPin, X, Loader2, Globe, Clock, Building2, LocateFixed, ExternalLink } from 'lucide-react';
 import { api } from '../../../utils/api';
 import { loadAMap, loadAMapPlugins } from '../../../utils/amap';
+import { useModalAccessibility } from '../../../hooks/useModalAccessibility';
+import { useModalSizeTransition } from '../../../hooks/useModalSizeTransition';
 
 // 高德地图 URI：无需 API key，跳转到地图按坐标打点（国内可访问）。
 // Cloudflare 提供的是 WGS-84 坐标，coordinate=wgs84 让高德服务端转换为
@@ -119,6 +121,9 @@ const LoginLocationModal = ({ user, onClose }) => {
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState('');
     const [selected, setSelected] = useState(null);
+    const dialogRef = useModalAccessibility(true, onClose);
+    const contentRef = useRef(null);
+    useModalSizeTransition(dialogRef, contentRef);
 
     useEffect(() => {
         let cancelled = false;
@@ -153,10 +158,12 @@ const LoginLocationModal = ({ user, onClose }) => {
             onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}
         >
             <section
+                ref={dialogRef}
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="location-modal-title"
-                className="mc-modal mc-modal--medium max-h-[90vh]"
+                tabIndex={-1}
+                className="mc-modal mc-modal--medium mc-modal--resizable max-h-[90vh]"
             >
                 <div className="mc-modal__header">
                     <h2 id="location-modal-title" className="flex items-center gap-2 text-base font-black text-slate-800 dark:text-white">
@@ -173,83 +180,85 @@ const LoginLocationModal = ({ user, onClose }) => {
                 </div>
 
                 <div className="mc-modal__body custom-scrollbar">
-                    {loading ? (
-                        <div className="flex h-48 items-center justify-center text-slate-400">
-                            <Loader2 className="h-6 w-6 animate-spin" />
-                        </div>
-                    ) : hasCoordinates ? (
-                        <>
-                            <div className="relative">
-                                {isOverseas(active) ? <div className="relative h-64 overflow-hidden rounded-xl border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-900"><iframe title="海外地图（OpenStreetMap）" src={overseasMapUrl(active.latitude, active.longitude)} className="h-full w-full border-0" loading="eager" referrerPolicy="no-referrer-when-downgrade" /></div> : <DynamicAMap active={active} label={locationLabel(active)} />}
-                                <a
-                                    href={isOverseas(active) ? googleMapUrl(active.latitude, active.longitude) : amapUrl(Number(active.latitude), Number(active.longitude), locationLabel(active))}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-lg bg-white/90 px-2 py-1 text-[10px] font-bold text-slate-600 shadow-sm backdrop-blur transition-colors hover:bg-white dark:bg-slate-800/90 dark:text-slate-300"
-                                    title={isOverseas(active) ? '在新窗口打开 Google 地图' : '在新窗口打开高德地图'}
-                                >
-                                    <ExternalLink className="h-3 w-3" /> {isOverseas(active) ? 'Google 地图' : '新窗口'}
-                                </a>
+                    <div ref={contentRef} className="mc-modal__content">
+                        {loading ? (
+                            <div className="flex h-48 items-center justify-center text-slate-400">
+                                <Loader2 className="h-6 w-6 animate-spin" />
                             </div>
-                            <div className="mt-1.5 flex items-center justify-between px-0.5 text-[11px]">
-                                <span className="flex items-center gap-1 font-bold text-slate-600 dark:text-slate-300">
-                                    <MapPin className="h-3 w-3 text-indigo-500" /> {locationLabel(active)}
-                                </span>
-                                <span className="font-mono text-slate-400">
-                                    {Number(active.latitude).toFixed(4)}, {Number(active.longitude).toFixed(4)}
-                                </span>
-                            </div>
-                        </>
-                    ) : (
-                        <div className="flex h-24 items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50 text-sm text-slate-400 dark:border-slate-700 dark:bg-slate-800/50">
-                            <LocateFixed className="mr-2 h-5 w-5" /> 暂无可用坐标（IP 无法定位或本地开发）
-                        </div>
-                    )}
-
-                    {active && (
-                        <div className="mt-3 grid grid-cols-2 gap-1.5">
-                            <DetailRow icon={Globe} label="IP" value={active.ip} />
-                            <DetailRow icon={Globe} label="时区" value={active.timezone} />
-                            <DetailRow icon={Building2} label="运营商" value={active.organization} />
-                            <DetailRow icon={Clock} label="最近登录" value={active.created_at ? formatTime(active.created_at) : undefined} />
-                        </div>
-                    )}
-
-                    <div className="mt-4">
-                        <div className="mb-2 text-xs font-bold text-slate-500">登录位置历史（{locations.length}）</div>
-                        {locations.length === 0 ? (
-                            <div className="text-xs text-slate-400">暂无历史记录</div>
+                        ) : hasCoordinates ? (
+                            <>
+                                <div className="relative">
+                                    {isOverseas(active) ? <div className="relative h-64 overflow-hidden rounded-xl border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-900"><iframe title="海外地图（OpenStreetMap）" src={overseasMapUrl(active.latitude, active.longitude)} className="h-full w-full border-0" loading="eager" referrerPolicy="no-referrer-when-downgrade" /></div> : <DynamicAMap active={active} label={locationLabel(active)} />}
+                                    <a
+                                        href={isOverseas(active) ? googleMapUrl(active.latitude, active.longitude) : amapUrl(Number(active.latitude), Number(active.longitude), locationLabel(active))}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-lg bg-white/90 px-2 py-1 text-[10px] font-bold text-slate-600 shadow-sm backdrop-blur transition-colors hover:bg-white dark:bg-slate-800/90 dark:text-slate-300"
+                                        title={isOverseas(active) ? '在新窗口打开 Google 地图' : '在新窗口打开高德地图'}
+                                    >
+                                        <ExternalLink className="h-3 w-3" /> {isOverseas(active) ? 'Google 地图' : '新窗口'}
+                                    </a>
+                                </div>
+                                <div className="mt-1.5 flex items-center justify-between px-0.5 text-[11px]">
+                                    <span className="flex items-center gap-1 font-bold text-slate-600 dark:text-slate-300">
+                                        <MapPin className="h-3 w-3 text-indigo-500" /> {locationLabel(active)}
+                                    </span>
+                                    <span className="font-mono text-slate-400">
+                                        {Number(active.latitude).toFixed(4)}, {Number(active.longitude).toFixed(4)}
+                                    </span>
+                                </div>
+                            </>
                         ) : (
-                            <ul className="max-h-48 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
-                                {locations.map((item) => {
-                                    const clickable = item.latitude != null && item.longitude != null;
-                                    const isActive = active && active.id === item.id;
-                                    return (
-                                        <li key={item.id}>
-                                            <button
-                                                type="button"
-                                                disabled={!clickable}
-                                                onClick={() => setSelected(item)}
-                                                className={`w-full px-2 py-2 text-left text-xs transition-colors ${
-                                                    isActive ? 'bg-indigo-50 dark:bg-slate-800' : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                                                } ${clickable ? 'cursor-pointer' : 'cursor-default'}`}
-                                            >
-                                                <div className="flex items-center gap-2">
-                                                    <span className="font-bold text-slate-700 dark:text-slate-200">{locationLabel(item)}</span>
-                                                    {item.ip && <span className="ml-auto font-mono text-slate-400">{item.ip}</span>}
-                                                </div>
-                                                <div className="mt-0.5 text-[10px] text-slate-400">
-                                                    {formatTime(item.created_at)}{item.organization ? ` · ${item.organization}` : ''}
-                                                </div>
-                                            </button>
-                                        </li>
-                                    );
-                                })}
-                            </ul>
+                            <div className="flex h-24 items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50 text-sm text-slate-400 dark:border-slate-700 dark:bg-slate-800/50">
+                                <LocateFixed className="mr-2 h-5 w-5" /> 暂无可用坐标（IP 无法定位或本地开发）
+                            </div>
                         )}
-                    </div>
 
-                    {loadError && <div className="mt-3 text-xs text-red-500">{loadError}</div>}
+                        {active && (
+                            <div className="mt-3 grid grid-cols-2 gap-1.5">
+                                <DetailRow icon={Globe} label="IP" value={active.ip} />
+                                <DetailRow icon={Globe} label="时区" value={active.timezone} />
+                                <DetailRow icon={Building2} label="运营商" value={active.organization} />
+                                <DetailRow icon={Clock} label="最近登录" value={active.created_at ? formatTime(active.created_at) : undefined} />
+                            </div>
+                        )}
+
+                        <div className="mt-4">
+                            <div className="mb-2 text-xs font-bold text-slate-500">登录位置历史（{locations.length}）</div>
+                            {locations.length === 0 ? (
+                                <div className="text-xs text-slate-400">暂无历史记录</div>
+                            ) : (
+                                <ul className="max-h-48 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
+                                    {locations.map((item) => {
+                                        const clickable = item.latitude != null && item.longitude != null;
+                                        const isActive = active && active.id === item.id;
+                                        return (
+                                            <li key={item.id}>
+                                                <button
+                                                    type="button"
+                                                    disabled={!clickable}
+                                                    onClick={() => setSelected(item)}
+                                                    className={`w-full px-2 py-2 text-left text-xs transition-colors ${
+                                                        isActive ? 'bg-indigo-50 dark:bg-slate-800' : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                                                    } ${clickable ? 'cursor-pointer' : 'cursor-default'}`}
+                                                >
+                                                    <div className="flex items-center gap-2">
+                                                        <span className="font-bold text-slate-700 dark:text-slate-200">{locationLabel(item)}</span>
+                                                        {item.ip && <span className="ml-auto font-mono text-slate-400">{item.ip}</span>}
+                                                    </div>
+                                                    <div className="mt-0.5 text-[10px] text-slate-400">
+                                                        {formatTime(item.created_at)}{item.organization ? ` · ${item.organization}` : ''}
+                                                    </div>
+                                                </button>
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                            )}
+                        </div>
+
+                        {loadError && <div className="mt-3 text-xs text-red-500">{loadError}</div>}
+                    </div>
                 </div>
             </section>
         </div>

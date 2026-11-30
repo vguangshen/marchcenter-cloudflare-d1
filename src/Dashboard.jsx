@@ -16,6 +16,7 @@ import { api } from './utils/api';
 import { confirmAction, notify } from './utils/uiFeedback';
 import LoadErrorNotice from './components/feedback/LoadErrorNotice';
 import ModalLoadingNotice from './components/feedback/ModalLoadingNotice';
+import WindowTransition from './components/feedback/WindowTransition';
 import DeleteUserModal from './components/modals/DeleteUserModal';
 
 // --- 配置 ---
@@ -1212,20 +1213,20 @@ export default function Dashboard({ auth, site, appearance }) {
                 </Suspense>
             )}
 
-            <Suspense fallback={<ModalLoadingNotice />}>
-                {canManageCompetitionEvents && isCompetitionEventsOpen && (
+            <Suspense key={`windows:${currentUserId}:${currentUserRole}`} fallback={<ModalLoadingNotice />}>
+                <WindowTransition>{canManageCompetitionEvents && isCompetitionEventsOpen && (
                     <CompetitionEventsManager key={currentUserId} onClose={() => setIsCompetitionEventsOpen(false)}
                         onEnterTeacher={event => handleOpenCompetition(
                             { id: event.competitionId, title: event.title }, 'teacher', null, { competitionEventId: event.id }
                         )} />
-                )}
-                {isModalOpen && <EditModal isOpen onClose={() => setIsModalOpen(false)} onSave={handleSave} initialData={editingLink} existingCategories={competitionFieldHistory.categories} existingTitles={competitionFieldHistory.titles} ssoConfigs={ssoConfigs} authToken={token} />}
-                {isTaskAppModalOpen && <TaskAppModal isOpen onClose={() => { setIsTaskAppModalOpen(false); setPlatformToEdit(''); }} onSave={async () => { setEditingLink(null); await fetchLinks(); }} onCatalogRefreshed={fetchLinks} onPlatformsChange={async () => { const platforms = await loadAgentPlatforms(); await fetchLinks({ animate: false }); return platforms; }} platforms={agentPlatforms} initialData={editingLink} initialSoftwareUnique={taskAppSoftwareUnique} initialPlatformSoftwareUnique={platformToEdit} ssoConfigs={ssoConfigs} existingLinks={links} />}
-                {isAiModalOpen && <AiGuideModal isOpen onClose={() => setIsAiModalOpen(false)} link={currentAiLink} aiConfig={aiConfig} />}
-                {isPermissionModalOpen && <PermissionModal isOpen onClose={() => setIsPermissionModalOpen(false)} user={targetUserForPermission} allLinks={links} agentPlatforms={agentPlatforms} currentPermissions={targetUserForPermission?.permissions || []} currentUserTimeRules={targetUserForPermission?.timeRules || {}} onSave={handleSavePermissions} />}
-                {isProfileModalOpen && <ProfileModal isOpen user={currentUser} onClose={() => setIsProfileModalOpen(false)} onSaved={handleProfileSaved} />}
+                )}</WindowTransition>
+                <WindowTransition>{isModalOpen && <EditModal isOpen onClose={() => setIsModalOpen(false)} onSave={handleSave} initialData={editingLink} existingCategories={competitionFieldHistory.categories} existingTitles={competitionFieldHistory.titles} ssoConfigs={ssoConfigs} authToken={token} />}</WindowTransition>
+                <WindowTransition>{isTaskAppModalOpen && <TaskAppModal isOpen onClose={() => { setIsTaskAppModalOpen(false); setPlatformToEdit(''); }} onSave={async () => { setEditingLink(null); await fetchLinks(); }} onCatalogRefreshed={fetchLinks} onPlatformsChange={async () => { const platforms = await loadAgentPlatforms(); await fetchLinks({ animate: false }); return platforms; }} platforms={agentPlatforms} initialData={editingLink} initialSoftwareUnique={taskAppSoftwareUnique} initialPlatformSoftwareUnique={platformToEdit} ssoConfigs={ssoConfigs} existingLinks={links} />}</WindowTransition>
+                <WindowTransition>{isAiModalOpen && <AiGuideModal isOpen onClose={() => setIsAiModalOpen(false)} link={currentAiLink} aiConfig={aiConfig} />}</WindowTransition>
+                <WindowTransition>{isPermissionModalOpen && <PermissionModal isOpen onClose={() => setIsPermissionModalOpen(false)} user={targetUserForPermission} allLinks={links} agentPlatforms={agentPlatforms} currentPermissions={targetUserForPermission?.permissions || []} currentUserTimeRules={targetUserForPermission?.timeRules || {}} onSave={handleSavePermissions} />}</WindowTransition>
+                <WindowTransition>{isProfileModalOpen && <ProfileModal isOpen user={currentUser} onClose={() => setIsProfileModalOpen(false)} onSaved={handleProfileSaved} />}</WindowTransition>
                 {isTicketCenterOpen && <TicketCenter isOpen isStaff={isTicketStaff} currentUserId={currentUserId} cards={links} onClose={() => { setIsTicketCenterOpen(false); refreshTicketUnread(); }} onUnreadChange={refreshTicketUnread} />}
-                {activeGift && !isGiftMinimized && <GiftModal isOpen gift={activeGift} onClose={() => setIsGiftMinimized(true)} onOpenLink={markGiftAsRead} />}
+                <WindowTransition>{activeGift && !isGiftMinimized && <GiftModal isOpen gift={activeGift} onClose={() => setIsGiftMinimized(true)} onOpenLink={markGiftAsRead} />}</WindowTransition>
             </Suspense>
 
             {/* Minimized gift shortcut */}
@@ -1243,9 +1244,9 @@ export default function Dashboard({ auth, site, appearance }) {
                 </button>
             )}
 
-            <Suspense fallback={<ModalLoadingNotice />}>
-                {isEditGiftModalOpen && <EditGiftModal isOpen onClose={() => setIsEditGiftModalOpen(false)} gift={editingGift} onSave={handleUpdateGift} />}
-                {isAddUserModalOpen && (
+            <Suspense key={`admin-windows:${currentUserId}:${currentUserRole}`} fallback={<ModalLoadingNotice />}>
+                <WindowTransition>{isEditGiftModalOpen && <EditGiftModal isOpen onClose={() => setIsEditGiftModalOpen(false)} gift={editingGift} onSave={handleUpdateGift} />}</WindowTransition>
+                <WindowTransition>{isAddUserModalOpen && (
                     <AddUserModal
                         isOpen
                         onClose={() => setIsAddUserModalOpen(false)}
@@ -1255,8 +1256,8 @@ export default function Dashboard({ auth, site, appearance }) {
                         allLinks={links}
                         agentPlatforms={agentPlatforms}
                     />
-                )}
-                {isDeleteUserModalOpen && <DeleteUserModal isOpen onClose={() => setIsDeleteUserModalOpen(false)} onDelete={handleAdminDeleteUser} />}
+                )}</WindowTransition>
+                <WindowTransition>{isDeleteUserModalOpen && <DeleteUserModal isOpen onClose={() => setIsDeleteUserModalOpen(false)} onDelete={handleAdminDeleteUser} />}</WindowTransition>
             </Suspense>
         </div>
     );

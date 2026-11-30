@@ -93,7 +93,7 @@ export default function ClassActionOverlay({
                     onCancel(true);
                 }
             }}
-            className="glass-motion-surface absolute inset-0 z-30 overflow-visible rounded-3xl border border-red-200/50 bg-white/92 shadow-2xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-200 dark:border-red-900/30 dark:bg-slate-900/92">
+            className="mc-window-surface glass-motion-surface absolute inset-0 z-30 overflow-visible rounded-3xl border border-red-200/50 bg-white/92 shadow-2xl backdrop-blur-md dark:border-red-900/30 dark:bg-slate-900/92">
             <div className="flex min-h-full flex-col items-center justify-center gap-2 px-3 py-3 text-center">
                 <div className={`mb-0.5 flex h-9 w-9 items-center justify-center rounded-full shadow-sm ${running ? 'bg-amber-100 text-amber-600 dark:bg-amber-950/60' : 'bg-indigo-100 text-indigo-600 dark:bg-indigo-950/60'}`}>
                     {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wrench className="h-4 w-4" />}
@@ -102,9 +102,9 @@ export default function ClassActionOverlay({
                     {title}
                 </span>
                 {running ? (
-                    <span role="status" className="max-w-[210px] text-[10px] leading-4 text-slate-500 dark:text-slate-400">{progressDescription}</span>
+                    <span role="status" className="mc-modal__pane--enter max-w-[210px] text-[10px] leading-4 text-slate-500 dark:text-slate-400">{progressDescription}</span>
                 ) : (
-                    <div className="mt-2 grid w-full max-w-54 grid-cols-2 gap-2">
+                    <div className="mc-modal__pane--enter mt-2 grid w-full max-w-54 grid-cols-2 gap-2">
                         {canRepair && (
                             <MaintenanceButton icon={ShieldCheck} label={repairFailureCount ? '重试失败账号' : '修复登录'} hint={repairHint} {...tooltipProps('repair')}
                                 disabled={busy || actions?.repair !== null} tone="from-indigo-600 to-violet-600 shadow-indigo-500/25" onClick={onRepair} />

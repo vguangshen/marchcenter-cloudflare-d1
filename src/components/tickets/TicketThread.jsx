@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { Loader2, Lock, RefreshCw, RotateCcw, Send, ShieldCheck, X } from 'lucide-react';
 import { api } from '../../utils/api';
 import { notify } from '../../utils/uiFeedback';
+import WindowTransition, { useWindowActive } from '../feedback/WindowTransition';
 import { DraftAttachments, DraftFileList, MessageAttachments } from './TicketAttachments';
 import {
     CATEGORY_LABELS, MAX_BODY_LENGTH, STATUS_META, UPLOAD_TIMEOUT_MS,
@@ -15,7 +16,9 @@ export function StatusPill({ status }) {
 
 function ImageLightbox({ image, onClose }) {
     const closeButtonRef = useRef(null);
+    const active = useWindowActive();
     useEffect(() => {
+        if (!active) return undefined;
         const trigger = document.activeElement;
         closeButtonRef.current?.focus();
         const onKey = event => {
@@ -29,11 +32,11 @@ function ImageLightbox({ image, onClose }) {
             window.removeEventListener('keydown', onKey, true);
             trigger?.focus();
         };
-    }, [onClose]);
+    }, [active, onClose]);
     return (
-        <div className="ticket-lightbox" role="dialog" aria-modal="true" aria-label={image.name} onClick={onClose}>
-            <img src={image.src} alt={image.name} className="max-h-full max-w-full rounded-xl object-contain shadow-2xl" onClick={event => event.stopPropagation()} />
-            <button ref={closeButtonRef} type="button" onClick={onClose} className="absolute right-4 top-4 rounded-full bg-white/15 p-2 text-white backdrop-blur hover:bg-white/25" aria-label="关闭图片"><X className="h-5 w-5" /></button>
+        <div className="mc-window-backdrop ticket-lightbox" role="dialog" aria-modal="true" aria-label={image.name} onClick={onClose}>
+            <img src={image.src} alt={image.name} className="mc-window-surface max-h-full max-w-full rounded-xl object-contain shadow-2xl" onClick={event => event.stopPropagation()} />
+            <button ref={closeButtonRef} type="button" onClick={onClose} className="mc-window-surface absolute right-4 top-4 rounded-full bg-white/15 p-2 text-white backdrop-blur hover:bg-white/25" aria-label="关闭图片"><X className="h-5 w-5" /></button>
         </div>
     );
 }
@@ -251,7 +254,7 @@ export default function TicketThread({ ticketId, onLoaded, onBusyChange }) {
                     </div>
                 </form>
             )}
-            {image && <ImageLightbox image={image} onClose={closeImage} />}
+            <WindowTransition>{image && <ImageLightbox image={image} onClose={closeImage} />}</WindowTransition>
         </div>
     );
 }
