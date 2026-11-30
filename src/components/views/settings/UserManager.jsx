@@ -191,37 +191,37 @@ const UserManager = ({
                 </label>
                 {showsGroups && <UserGroupPicker groups={groups} selected={group} onSelect={onGroupChange} isSuperAdmin={isSuperAdmin} />}
                 {isSuperAdmin && (
-                    <button type="button" onClick={() => setCreatingGroup(true)} className={SECONDARY_BUTTON}>
+                    <button type="button" onClick={() => setCreatingGroup(true)} className="user-toolbar-btn border border-slate-200 bg-white text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600">
                         <FolderPlus className="h-4 w-4" aria-hidden="true" />新建用户组
                     </button>
                 )}
                 {selectedCustomGroup && (
-                    <button type="button" onClick={deleteCustomGroup} className={SECONDARY_BUTTON} title="只能删除没有教师的用户组">
+                    <button type="button" onClick={deleteCustomGroup} className="user-toolbar-btn border border-slate-200 bg-white text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600" title="只能删除没有教师的用户组">
                         <Trash2 className="h-4 w-4" aria-hidden="true" />删除此组
                     </button>
                 )}
                 <p role="status" className="ml-auto text-xs font-semibold text-slate-500">{loading ? '正在读取账号…' : `${appliedSearch ? '匹配' : '共'} ${total} 个账号`}</p>
                 <div className="flex flex-wrap items-center gap-2">
                     <button type="button" onClick={onAdd} disabled={bulkDeleting}
-                        className={`inline-flex min-h-10 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-3.5 text-sm font-bold disabled:opacity-50 ${PRIMARY_BTN}`}><UserPlus className="h-4 w-4" />新增账号</button>
+                        className={`user-toolbar-btn disabled:opacity-50 ${PRIMARY_BTN}`}><UserPlus className="h-4 w-4" />新增账号</button>
                     {!selecting ? (
                         <button type="button" onClick={() => setSelecting(true)}
-                            className="bulk-delete-button inline-flex min-h-10 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-bold text-red-600 transition-colors hover:border-red-200 hover:bg-red-50 dark:text-red-300">
+                            className="bulk-delete-button user-toolbar-btn border border-slate-200 bg-white text-red-600 transition-colors hover:border-red-200 hover:bg-red-50 dark:text-red-300">
                             <Trash2 className="h-4 w-4" />批量删除
                         </button>
                     ) : selectedIds.size > 0 ? (
                         <>
                             <button type="button" onClick={confirmBulkDelete} disabled={bulkDeleting}
-                                className="bulk-delete-button inline-flex min-h-10 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-red-600 px-3.5 text-sm font-bold text-white shadow-lg shadow-red-500/30 transition-colors hover:bg-red-700 disabled:opacity-60">
+                                className="bulk-delete-button user-toolbar-btn bg-red-600 text-white shadow-lg shadow-red-500/30 transition-colors hover:bg-red-700 disabled:opacity-60">
                                 {bulkDeleting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />}
                                 {bulkDeleting ? '正在删除…' : `确认删除 (${selectedIds.size})`}
                             </button>
                             <button type="button" onClick={stopSelecting} disabled={bulkDeleting}
-                                className="inline-flex min-h-10 items-center justify-center whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-bold text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-50">取消</button>
+                                className="user-toolbar-btn border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-50">取消</button>
                         </>
                     ) : (
                         <button type="button" onClick={stopSelecting}
-                            className="bulk-delete-button inline-flex min-h-10 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-red-200 bg-red-50 px-3.5 text-sm font-bold text-red-600 transition-colors hover:bg-red-100 dark:text-red-300">
+                            className="bulk-delete-button user-toolbar-btn border border-red-200 bg-red-50 text-red-600 transition-colors hover:bg-red-100 dark:text-red-300">
                             <X className="h-4 w-4" aria-hidden="true" />取消批量删除
                         </button>
                     )}

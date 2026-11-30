@@ -10,6 +10,8 @@
 }
 
 .user-directory input[type="search"] { padding-inline-start: 2.25rem; }
+/* Same 2.5rem height as the toolbar buttons beside it. */
+.user-directory-toolbar input[type="search"] { height: 2.5rem; min-height: 2.5rem; }
 
 .user-account-grid {
     display: grid;
@@ -76,6 +78,19 @@
     background: rgb(255 255 255 / .85);
     padding: 0 0.75rem;
     color: #475569;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+/* Every toolbar button shares the group picker's box so the row lines up. */
+.user-toolbar-btn {
+    display: inline-flex;
+    min-height: 2.5rem;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 0.75rem;
+    padding: 0 0.75rem;
     font-size: 0.8125rem;
     font-weight: 700;
     white-space: nowrap;
