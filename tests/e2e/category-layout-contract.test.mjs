@@ -210,8 +210,6 @@ test('card theme picker supports transparent and white surfaces', () => {
 });
 
 test('stale hashed chunks recover without leaving a permanently stuck tab', () => {
-    assert.match(app, /import DeleteUserModal from ['"]\.\/components\/modals\/DeleteUserModal['"]/);
-    assert.doesNotMatch(app, /const DeleteUserModal = lazy\(\(\) => import\(['"]\.\/components\/modals\/DeleteUserModal/);
     assert.match(mainSource, /unhandledrejection/);
     assert.match(mainSource, /__mc_chunk_reload/);
     assert.match(mainSource, /attempts >= 2/);

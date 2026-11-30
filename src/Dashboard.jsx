@@ -18,7 +18,6 @@ import { confirmAction, notify } from './utils/uiFeedback';
 import LoadErrorNotice from './components/feedback/LoadErrorNotice';
 import ModalLoadingNotice from './components/feedback/ModalLoadingNotice';
 import WindowTransition from './components/feedback/WindowTransition';
-import DeleteUserModal from './components/modals/DeleteUserModal';
 
 // --- 配置 ---
 import {
@@ -236,7 +235,6 @@ export default function Dashboard({ auth, site, appearance }) {
     const [isPermissionModalOpen, setIsPermissionModalOpen] = useState(false);
     const [isEditGiftModalOpen, setIsEditGiftModalOpen] = useState(false);
     const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
-    const [isDeleteUserModalOpen, setIsDeleteUserModalOpen] = useState(false);
     const [deletingAccountId, setDeletingAccountId] = useState(null);
     const [deletedAccountIds, setDeletedAccountIds] = useState(() => new Set());
 
@@ -551,7 +549,7 @@ export default function Dashboard({ auth, site, appearance }) {
         setUsersTotal(0); setUsersTotalPages(1); setUsersAppliedSearch('');
         setUsersLoadError(''); setUsersLoading(false); setUsersPage(1); setUsersGroup('all');
         setSsoConfigs([]); setSsoConfigsLoadError(''); setIsProfileModalOpen(false); setIsTicketCenterOpen(false);
-        setIsModalOpen(false); setIsTaskAppModalOpen(false); setIsPermissionModalOpen(false); setIsAddUserModalOpen(false); setIsDeleteUserModalOpen(false);
+        setIsModalOpen(false); setIsTaskAppModalOpen(false); setIsPermissionModalOpen(false); setIsAddUserModalOpen(false);
         setAnnouncements([]); setGifts([]);
         setAiConfig(DEFAULT_AI_CONFIG);
         if (token && currentUserId) {
@@ -1062,7 +1060,7 @@ export default function Dashboard({ auth, site, appearance }) {
                                         }}
                                         onRoleSwitched={() => { fetchUsers(); fetchClasses(); }}
                                         onAdd={() => setIsAddUserModalOpen(true)}
-                                        onDelete={() => setIsDeleteUserModalOpen(true)}
+                                        onBatchDelete={handleAdminDeleteUser}
                                         onDeleteAccount={handleDeleteAccount}
                                         deletingAccountId={deletingAccountId}
                                         deletedAccountIds={deletedAccountIds}
@@ -1323,7 +1321,6 @@ export default function Dashboard({ auth, site, appearance }) {
                         defaultGroup={usersGroup}
                     />
                 )}</WindowTransition>
-                <WindowTransition>{isDeleteUserModalOpen && <DeleteUserModal isOpen currentUser={currentUser} listRevision={usersListRevision} onClose={() => setIsDeleteUserModalOpen(false)} onDelete={handleAdminDeleteUser} />}</WindowTransition>
             </Suspense>
         </div>
     );

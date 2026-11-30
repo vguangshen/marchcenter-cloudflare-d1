@@ -175,3 +175,39 @@
     .dark .user-student-list { box-shadow: inset 3px 0 #4b5391; }
     .user-student-list .user-account-identity { padding-inline-start: 1.25rem; }
 }
+
+/* Batch delete: a checkbox in the top-right corner of every selectable account row. */
+.user-account-row--selecting { padding-inline-end: 3rem; }
+.user-account-row--selected { background-color: rgba(254, 226, 226, 0.55); }
+.dark .user-account-row--selected { background-color: rgba(127, 29, 29, 0.28); }
+
+.user-select-box {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    cursor: pointer;
+    z-index: 1;
+}
+.user-select-box__mark {
+    display: grid;
+    place-items: center;
+    width: 1.375rem;
+    height: 1.375rem;
+    border: 2px solid #cbd5e1;
+    border-radius: 0.5rem;
+    background: #fff;
+    color: #fff;
+    transition: background-color 0.15s, border-color 0.15s, transform 0.15s;
+}
+.user-select-box:hover .user-select-box__mark { border-color: #f87171; transform: scale(1.06); }
+.user-select-box__mark[data-checked] { border-color: #dc2626; background: #dc2626; }
+.user-select-box .peer:focus-visible + .user-select-box__mark { outline: 2px solid #ef4444; outline-offset: 2px; }
+.dark .user-select-box__mark { border-color: #475569; background: #0f172a; }
+.dark .user-select-box__mark[data-checked] { border-color: #ef4444; background: #ef4444; }
+@media (prefers-reduced-motion: reduce) {
+    .user-select-box__mark { transition: none; }
+}

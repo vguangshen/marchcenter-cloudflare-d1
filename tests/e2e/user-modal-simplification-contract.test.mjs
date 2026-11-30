@@ -17,10 +17,14 @@ test('add account modal defaults to single creation and contains no text-import 
     assert.doesNotMatch(source, /结束编号|编号位数|genPreview\.map/);
 });
 
-test('delete account modal only supports searchable visual selection', async () => {
-    const source = await readSource('src/components/modals/DeleteUserModal.jsx');
+test('batch delete selects accounts with row checkboxes and a confirm button', async () => {
+    const manager = await readSource('src/components/views/settings/UserManager.jsx');
+    const row = await readSource('src/components/views/settings/UserAccountRow.jsx');
 
-    assert.match(source, /搜索用户名或邮箱/);
-    assert.match(source, /selectedIds/);
-    assert.doesNotMatch(source, /输入用户名|inputText|setMode|mode\s*===\s*['"]input['"]|<textarea/);
+    assert.match(manager, /确认删除 \(/);
+    assert.match(manager, /selectedIds/);
+    assert.match(manager, /onBatchDelete\(ids\)/);
+    assert.match(row, /user-select-box/);
+    assert.match(row, /selectable = selectMode && canManage/);
+    assert.doesNotMatch(manager + row, /DeleteUserModal|<textarea/);
 });

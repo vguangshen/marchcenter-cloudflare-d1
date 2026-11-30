@@ -1,5 +1,5 @@
 import React, { useId, useState } from 'react';
-import { Ban, CalendarPlus, CheckCircle2, ChevronDown, Clock3, KeyRound, MapPin, Monitor, ShieldCheck, Trash2, UserCog, UsersRound } from 'lucide-react';
+import { Ban, CalendarPlus, Check, CheckCircle2, ChevronDown, Clock3, KeyRound, MapPin, Monitor, ShieldCheck, Trash2, UserCog, UsersRound } from 'lucide-react';
 import ClassPicker from './ClassPicker';
 import { formatDay, formatFullTime, formatRelativeTime, parseServerTime } from './userTime';
 
@@ -23,7 +23,7 @@ function readDevice(info) {
     return { name: [os, browser].filter(Boolean).join(' · ') || (ua ? '其他设备' : ''), resolution: data?.screenResolution };
 }
 
-export default function UserAccountRow({ user, currentUser, classes, onLocation, onReset, onCorrectEmail, onPermission, onToggleStatus, onClassChange, onDeleteAccount, onSwitchRole, showGroup = false, deletingAccountId, children, nested = false }) {
+export default function UserAccountRow({ user, currentUser, classes, onLocation, onReset, onCorrectEmail, onPermission, onToggleStatus, onClassChange, onDeleteAccount, onSwitchRole, showGroup = false, deletingAccountId, children, nested = false, selectMode = false, selectedIds, onToggleSelect }) {
     const [actionsOpen, setActionsOpen] = useState(false);
     const actionsId = useId();
     const role = ROLE_META[user.role] || ROLE_META.student;
@@ -40,9 +40,18 @@ export default function UserAccountRow({ user, currentUser, classes, onLocation,
     // Only the super administrator switches roles, and never another super administrator.
     const canSwitchRole = canManage && currentUser?.role === 'super_admin' && user.role !== 'super_admin' && onSwitchRole;
 
+    const selectable = selectMode && canManage && typeof onToggleSelect === 'function';
+    const selected = selectable && Boolean(selectedIds?.has(user.id));
+
     return (
         <>
-            <div className="user-account-grid user-account-row px-3 py-4 sm:px-4">
+            <div className={`user-account-grid user-account-row relative px-3 py-4 transition-colors sm:px-4 ${selectMode ? 'user-account-row--selecting' : ''} ${selected ? 'user-account-row--selected' : ''}`}>
+                {selectable && (
+                    <label className="user-select-box" title={selected ? '取消勾选' : '勾选以批量删除'}>
+                        <input type="checkbox" className="peer sr-only" checked={selected} onChange={() => onToggleSelect(user.id)} aria-label={`选择 ${user.username}`} />
+                        <span className="user-select-box__mark" data-checked={selected || undefined}>{selected && <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden="true" />}</span>
+                    </label>
+                )}
                 <div className="user-account-identity flex min-w-0 items-start gap-2.5">
                     <span aria-hidden="true" className={`grid shrink-0 place-items-center rounded-full bg-gradient-to-br font-black text-white ${nested ? 'mt-0.5 h-8 w-8 text-xs' : 'h-9 w-9 text-sm'} ${role.avatar}`}>
                         {user.username?.slice(0, 2).toUpperCase() || '？'}
