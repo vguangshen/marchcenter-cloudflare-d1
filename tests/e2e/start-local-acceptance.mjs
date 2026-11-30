@@ -1,7 +1,10 @@
 import { createProductionHarness } from './helpers/productionHarness.mjs';
 
 const ADMIN_PASSWORD = 'E2E-Admin-Password-2026!';
-const harness = await createProductionHarness({ port: 4000, adminPassword: ADMIN_PASSWORD });
+// The browser signs in from this server's own origin.
+const harness = await createProductionHarness({
+    port: 4000, adminPassword: ADMIN_PASSWORD, corsOrigins: 'http://localhost:4000,http://127.0.0.1:4000'
+});
 await harness.seedConfig({
     method: 'direct',
     serviceName: 'jump',

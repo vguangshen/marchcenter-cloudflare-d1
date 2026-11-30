@@ -31,6 +31,7 @@ import { useCompetitionActions } from './hooks/useCompetitionActions';
 import { useCompetitionCatalog } from './hooks/useCompetitionCatalog';
 import { useAgentTaskResults } from './hooks/useAgentTaskResults';
 import { useTicketUnread } from './hooks/useTicketUnread';
+import { useModalSizeTransition } from './hooks/useModalSizeTransition';
 import {
     DEFAULT_AGENT_PLATFORMS, normalizeAgentPlatforms, normalizePlatformKey,
     normalizeAgentPlatformTheme, agentPlatformThemeStyle, platformLabel,
@@ -38,16 +39,30 @@ import {
 } from './utils/paasV2Platforms';
 
 // 后台、节日特效和大型弹窗仅在真正使用时下载，避免占用登录页首包。
-const ApiEngine = lazy(() => import('./components/views/settings/ApiEngine'));
-const SsoManager = lazy(() => import('./components/views/settings/SsoManager'));
-const UserManager = lazy(() => import('./components/views/settings/UserManager'));
-const GiftManager = lazy(() => import('./components/views/settings/GiftManager'));
-const SiteSettings = lazy(() => import('./components/views/settings/SiteSettings'));
-const AnnouncementManager = lazy(() => import('./components/views/settings/AnnouncementManager'));
-const DatabaseManager = lazy(() => import('./components/views/settings/DatabaseManager'));
-const AccountManagementApiManager = lazy(() => import('./components/views/settings/AccountManagementApiManager'));
-const EmailServiceManager = lazy(() => import('./components/views/settings/EmailServiceManager'));
-const SupportChatManager = lazy(() => import('./components/views/settings/SupportChatManager'));
+// Each settings tab is its own chunk; opening System Management fetches them all
+// in the background so switching tabs never waits for a download.
+const SETTINGS_TAB_MODULES = {
+    api: () => import('./components/views/settings/ApiEngine'),
+    sso: () => import('./components/views/settings/SsoManager'),
+    users: () => import('./components/views/settings/UserManager'),
+    gifts: () => import('./components/views/settings/GiftManager'),
+    site: () => import('./components/views/settings/SiteSettings'),
+    announcements: () => import('./components/views/settings/AnnouncementManager'),
+    database: () => import('./components/views/settings/DatabaseManager'),
+    'account-api': () => import('./components/views/settings/AccountManagementApiManager'),
+    email: () => import('./components/views/settings/EmailServiceManager'),
+    support: () => import('./components/views/settings/SupportChatManager')
+};
+const ApiEngine = lazy(SETTINGS_TAB_MODULES.api);
+const SsoManager = lazy(SETTINGS_TAB_MODULES.sso);
+const UserManager = lazy(SETTINGS_TAB_MODULES.users);
+const GiftManager = lazy(SETTINGS_TAB_MODULES.gifts);
+const SiteSettings = lazy(SETTINGS_TAB_MODULES.site);
+const AnnouncementManager = lazy(SETTINGS_TAB_MODULES.announcements);
+const DatabaseManager = lazy(SETTINGS_TAB_MODULES.database);
+const AccountManagementApiManager = lazy(SETTINGS_TAB_MODULES['account-api']);
+const EmailServiceManager = lazy(SETTINGS_TAB_MODULES.email);
+const SupportChatManager = lazy(SETTINGS_TAB_MODULES.support);
 const CompetitionEventsManager = lazy(() => import('./components/competition-events/CompetitionEventsManager'));
 const TeacherCompetitionNotice = lazy(() => import('./components/competition-events/TeacherCompetitionNotice'));
 
@@ -352,6 +367,51 @@ export default function Dashboard({ auth, site, appearance }) {
     ] : [
         { id: 'users', label: '用户管理', icon: Users }
     ];
+    const settingsTabIds = ADMIN_TABS.map(tab => tab.id).join(',');
+    const ssoTabSelected = settingsTab === 'sso';
+    const [settingsPanels, setSettingsPanels] = useState(() => new Set());
+    const settingsSectionRef = useRef(null);
+    const settingsContentRef = useRef(null);
+    useModalSizeTransition(settingsSectionRef, settingsContentRef, { open: settingsMounted });
+
+    // Visited tabs stay mounted (hidden) so switching back keeps their data and
+    // edits. Once the browser is idle the remaining tabs download and mount
+    // hidden as well, so the first visit to each is ready too.
+    useEffect(() => {
+        if (!settingsMounted) {
+            setSettingsPanels(current => (current.size ? new Set() : current));
+            return;
+        }
+        setSettingsPanels(current => (current.has(settingsTab) ? current : new Set(current).add(settingsTab)));
+    }, [settingsMounted, settingsTab]);
+    useEffect(() => {
+        if (!settingsMounted) return undefined;
+        const ids = settingsTabIds.split(',');
+        const warm = () => {
+            void Promise.allSettled(ids.map(id => SETTINGS_TAB_MODULES[id]?.()));
+            setSettingsPanels(current => new Set([...current, ...ids]));
+        };
+        if (typeof window.requestIdleCallback === 'function') {
+            const handle = window.requestIdleCallback(warm, { timeout: 1500 });
+            return () => window.cancelIdleCallback(handle);
+        }
+        const timer = window.setTimeout(warm, 600);
+        return () => window.clearTimeout(timer);
+    }, [settingsMounted, settingsTabIds]);
+    const settingsPanel = (id, element) => {
+        const shown = settingsTab === id;
+        if (!shown && !settingsPanels.has(id)) return null;
+        return (
+            <div key={id} className="settings-panel" hidden={!shown}>
+                {/* One boundary per tab: a tab still downloading never blanks the visible one. */}
+                <Suspense fallback={shown ? (
+                    <div className="flex min-h-[420px] items-center justify-center">
+                        <Loader2 className="h-6 w-6 animate-spin text-indigo-500" />
+                    </div>
+                ) : null}>{element}</Suspense>
+            </div>
+        );
+    };
 
     // Effects
     useEffect(() => {
@@ -476,8 +536,10 @@ export default function Dashboard({ auth, site, appearance }) {
     }, [token]);
 
     useEffect(() => {
-        if (token && isAdmin && (isModalOpen || isTaskAppModalOpen || (activePage === 'settings' && settingsTab === 'sso'))) fetchSsoConfigs();
-    }, [activePage, fetchSsoConfigs, isAdmin, isModalOpen, isTaskAppModalOpen, settingsTab, token]);
+        // The SSO tab is mounted ahead of time, so load its list when settings
+        // opens and refresh it again whenever the tab is selected.
+        if (token && isAdmin && (isModalOpen || isTaskAppModalOpen || activePage === 'settings')) fetchSsoConfigs();
+    }, [activePage, fetchSsoConfigs, isAdmin, isModalOpen, isTaskAppModalOpen, ssoTabSelected, token]);
 
     useEffect(() => {
         setContentLoadError('');
@@ -971,17 +1033,13 @@ export default function Dashboard({ auth, site, appearance }) {
                                 </nav>
                             </aside>
 
-                            <section className="settings-surface min-w-0 flex-1 overflow-hidden rounded-3xl p-4 sm:p-8 min-h-[600px]">
-                                <Suspense fallback={(
-                                    <div className="flex min-h-[420px] items-center justify-center">
-                                        <Loader2 className="h-6 w-6 animate-spin text-indigo-500" />
-                                    </div>
-                                )}>
-                                {settingsTab === 'api' && <ApiEngine aiConfig={aiConfig} setAiConfig={setAiConfig} onSave={saveAiConfig} onTest={testAiConfig} onDiscoverModels={discoverAiModels} />}
-                                {settingsTab === 'sso' && <SsoManager configs={ssoConfigs} token={token} fetchConfigs={fetchSsoConfigs} onBindingsChange={refreshCompetitionBindings} loadError={ssoConfigsLoadError} onRetry={fetchSsoConfigs} />}
-                                {settingsTab === 'email' && <EmailServiceManager />}
-                                {settingsTab === 'support' && canManageSupport && <SupportChatManager active={settingsActive} canConfigure={isAdmin} onOpenAiSettings={() => setSettingsTab('api')} />}
-                                {settingsTab === 'users' && (
+                            <section ref={settingsSectionRef} className="settings-surface min-w-0 flex-1 overflow-hidden rounded-3xl p-4 sm:p-8 min-h-[600px]">
+                                <div ref={settingsContentRef} className="settings-panels">
+                                {settingsPanel('api', <ApiEngine aiConfig={aiConfig} setAiConfig={setAiConfig} onSave={saveAiConfig} onTest={testAiConfig} onDiscoverModels={discoverAiModels} />)}
+                                {settingsPanel('sso', <SsoManager configs={ssoConfigs} token={token} fetchConfigs={fetchSsoConfigs} onBindingsChange={refreshCompetitionBindings} loadError={ssoConfigsLoadError} onRetry={fetchSsoConfigs} />)}
+                                {settingsPanel('email', <EmailServiceManager />)}
+                                {canManageSupport && settingsPanel('support', <SupportChatManager active={settingsActive && settingsTab === 'support'} canConfigure={isAdmin} onOpenAiSettings={() => setSettingsTab('api')} />)}
+                                {settingsPanel('users', (
                                     <UserManager
                                         users={users}
                                         currentUser={currentUser}
@@ -1020,17 +1078,17 @@ export default function Dashboard({ auth, site, appearance }) {
                                         loadError={usersLoadError}
                                         onRetry={fetchUsers}
                                     />
-                                )}
-                                {settingsTab === 'announcements' && (
+                                ))}
+                                {settingsPanel('announcements', (
                                     <AnnouncementManager
                                         announcements={announcements}
                                         onUpdate={handleUpdateAnnouncements}
                                         loadError={contentLoadError}
                                         onRetry={fetchSharedContent}
                                     />
-                                )}
-                                {settingsTab === 'gifts' && <GiftManager giftForm={giftForm} setGiftForm={setGiftForm} onSend={handleSendGift} sentGifts={sentGiftsWithUser} onEdit={(g) => { setEditingGift(g); setIsEditGiftModalOpen(true); }} onDelete={handleDeleteGift} users={giftUsers} onSearchUsers={searchUsersForGift} loadError={contentLoadError} onRetry={fetchSharedContent} />}
-                                {settingsTab === 'site' && (
+                                ))}
+                                {settingsPanel('gifts', <GiftManager giftForm={giftForm} setGiftForm={setGiftForm} onSend={handleSendGift} sentGifts={sentGiftsWithUser} onEdit={(g) => { setEditingGift(g); setIsEditGiftModalOpen(true); }} onDelete={handleDeleteGift} users={giftUsers} onSearchUsers={searchUsersForGift} loadError={contentLoadError} onRetry={fetchSharedContent} />)}
+                                {settingsPanel('site', (
                                     <SiteSettings
                                         config={siteConfig}
                                         onSaveContent={persistSiteConfig}
@@ -1039,10 +1097,10 @@ export default function Dashboard({ auth, site, appearance }) {
                                         onSaveAppearance={saveUiThemeSettings}
                                         token={token}
                                     />
-                                )}
-                                {settingsTab === 'database' && <DatabaseManager token={token} />}
-                                {settingsTab === 'account-api' && <AccountManagementApiManager token={token} onBindingsChange={refreshCompetitionBindings} />}
-                                </Suspense>
+                                ))}
+                                {settingsPanel('database', <DatabaseManager token={token} />)}
+                                {settingsPanel('account-api', <AccountManagementApiManager token={token} onBindingsChange={refreshCompetitionBindings} />)}
+                                </div>
                             </section>
                         </div>
                     )}</div>

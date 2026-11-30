@@ -255,6 +255,7 @@ export async function createProductionHarness(options = {}) {
             NODE_ENV: 'production', JWT_SECRET, SSO_CONFIG_ENCRYPTION_KEY: CONFIG_SECRET,
             INITIAL_ADMIN_BOOTSTRAP_SECRET: options.bootstrapSecret || 'e2e-bootstrap-secret',
             ALLOW_HTTP_PLATFORMS: 'true', SSO_OUTBOUND_TIMEOUT_MS: '2000',
+            ...(options.corsOrigins ? { CORS_ORIGINS: options.corsOrigins } : {}),
             SSO_MAX_RESPONSE_BYTES: '1048576', SOAP_TICKET_TYPE: 'itmc',
             // 调试缓存头默认开启，供 HIT/MISS 断言；关闭用 wallpaperCacheDebug: '0'。
             WALLPAPER_CACHE_DEBUG: options.wallpaperCacheDebug === '0' ? '0' : '1',

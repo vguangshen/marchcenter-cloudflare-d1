@@ -515,6 +515,18 @@
   outline:2px solid var(--mc-color-accent);
   outline-offset:2px
 }
+/* Settings tabs stay mounted; un-hiding a tab restarts this entrance while the
+   surface height eases to the new content, like the competition window. */
+@media (prefers-reduced-motion:no-preference) {
+  .settings-panel {
+    animation:settings-panel-in 280ms cubic-bezier(.22,1,.36,1);
+    transform-origin:50% 0
+  }
+}
+@keyframes settings-panel-in {
+  from { opacity:.2; transform:translateY(6px) scale(.985) }
+  to { opacity:1; transform:none }
+}
 .settings-surface {
   background:var(--mc-color-surface);
   border:1px solid var(--mc-color-border);
