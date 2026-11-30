@@ -11,6 +11,7 @@ import Navbar from './components/layouts/Navbar';
 import SupportChatWidget from './components/layouts/SupportChatWidget';
 import AnnouncementBanner from './components/views/dashboard/AnnouncementBanner';
 import AgentTaskGroups from './components/views/dashboard/AgentTaskGroups';
+import GiftNotice from './components/views/dashboard/GiftNotice';
 import FeedbackCenter from './components/feedback/FeedbackCenter';
 import { api } from './utils/api';
 import { confirmAction, notify } from './utils/uiFeedback';
@@ -55,7 +56,6 @@ const EditModal = lazy(() => import('./components/modals/EditModal'));
 const TaskAppModal = lazy(() => import('./components/modals/TaskAppModal'));
 const PermissionModal = lazy(() => import('./components/modals/PermissionModal'));
 const AiGuideModal = lazy(() => import('./components/modals/AiGuideModal'));
-const GiftModal = lazy(() => import('./components/modals/GiftModal'));
 const EditGiftModal = lazy(() => import('./components/modals/EditGiftModal'));
 const ProfileModal = lazy(() => import('./components/modals/ProfileModal'));
 const TicketCenter = lazy(() => import('./components/tickets/TicketCenter'));
@@ -255,10 +255,6 @@ export default function Dashboard({ auth, site, appearance }) {
         });
         return () => controller.abort();
     }, [token, loadAgentPlatforms]);
-
-    // 🎁 礼物状态管理
-    const [isGiftMinimized, setIsGiftMinimized] = useState(false);
-    const [activeGift, setActiveGift] = useState(null);
 
     // 📢 公告状态管理
     const [isAnnouncementVisible, setIsAnnouncementVisible] = useState(true);
@@ -487,7 +483,7 @@ export default function Dashboard({ auth, site, appearance }) {
         setUsersLoadError(''); setUsersLoading(false); setUsersPage(1);
         setSsoConfigs([]); setSsoConfigsLoadError(''); setIsProfileModalOpen(false); setIsTicketCenterOpen(false);
         setIsModalOpen(false); setIsTaskAppModalOpen(false); setIsPermissionModalOpen(false); setIsAddUserModalOpen(false); setIsDeleteUserModalOpen(false);
-        setAnnouncements([]); setGifts([]); setActiveGift(null);
+        setAnnouncements([]); setGifts([]);
         setAiConfig(DEFAULT_AI_CONFIG);
         if (token && currentUserId) {
             fetchLinks({ animate: true });
@@ -537,19 +533,7 @@ export default function Dashboard({ auth, site, appearance }) {
         return () => controller.abort();
     }, [activePage, canManageUsers, debouncedUsersSearch, fetchClasses, fetchUsers, settingsTab, token, usersPage]);
 
-    useEffect(() => {
-        if (currentUser && !isAdmin) {
-            const gift = gifts.find(g => !g.read && g.targetUserId === currentUser.id);
-            if (gift) {
-                if (!activeGift || activeGift.id !== gift.id) {
-                    setActiveGift(gift);
-                    if (!activeGift) setIsGiftMinimized(false);
-                }
-            } else {
-                setActiveGift(null);
-            }
-        }
-    }, [gifts, currentUser, isAdmin, activeGift]);
+    const receivedGifts = useMemo(() => gifts.filter(gift => gift.targetUserId === currentUserId), [currentUserId, gifts]);
 
     const sentGiftsWithUser = useMemo(() => {
         if (!isAdmin) return [];
@@ -860,13 +844,17 @@ export default function Dashboard({ auth, site, appearance }) {
         } catch (e) { notify(e.message, 'error'); }
     };
     const markGiftAsRead = async (giftId) => {
+        if (localStorage.getItem('authToken') !== token) return;
         try {
-            const result = await api.patch(`/content/gifts/${giftId}/read`, {}, { fallback: '状态更新失败' });
-            const list = gifts.map(g => g.id === giftId ? { ...g, read: true } : g);
-            if (result.revision !== undefined) contentRevisionRef.current.gifts = String(result.revision);
-            setGifts(list);
-            setActiveGift(null); setIsGiftMinimized(false);
-        } catch (e) { notify(e.message, 'error'); }
+            await api.patch(`/content/gifts/${giftId}/read`, {}, { fallback: '状态更新失败' });
+            // Apply after any in-flight snapshot and let the next poll reconcile the full revision.
+            await contentRequestRef.current;
+            if (localStorage.getItem('authToken') === token) {
+                setGifts(previous => previous.map(gift => gift.id === giftId ? { ...gift, read: true } : gift));
+            }
+        } catch (e) {
+            if (localStorage.getItem('authToken') === token) notify(e.message, 'error');
+        }
     };
 
     const dashboardAlignClass = {
@@ -1221,6 +1209,9 @@ export default function Dashboard({ auth, site, appearance }) {
                     )} />
                 </Suspense>
             )}
+            {authStatus === 'authenticated' && token && !isAdmin && (
+                <GiftNotice key={currentUserId} gifts={receivedGifts} onRead={markGiftAsRead} />
+            )}
 
             <Suspense key={`windows:${currentUserId}:${currentUserRole}`} fallback={<ModalLoadingNotice />}>
                 <WindowTransition>{canManageCompetitionEvents && isCompetitionEventsOpen && (
@@ -1235,23 +1226,7 @@ export default function Dashboard({ auth, site, appearance }) {
                 <WindowTransition>{isPermissionModalOpen && <PermissionModal isOpen onClose={() => setIsPermissionModalOpen(false)} user={targetUserForPermission} allLinks={links} agentPlatforms={agentPlatforms} currentPermissions={targetUserForPermission?.permissions || []} currentUserTimeRules={targetUserForPermission?.timeRules || {}} onSave={handleSavePermissions} />}</WindowTransition>
                 <WindowTransition>{isProfileModalOpen && <ProfileModal isOpen user={currentUser} onClose={() => setIsProfileModalOpen(false)} onSaved={handleProfileSaved} />}</WindowTransition>
                 {isTicketCenterOpen && <TicketCenter isOpen isStaff={isTicketStaff} currentUserId={currentUserId} cards={links} onClose={() => { setIsTicketCenterOpen(false); refreshTicketUnread(); }} onUnreadChange={refreshTicketUnread} />}
-                <WindowTransition>{activeGift && !isGiftMinimized && <GiftModal isOpen gift={activeGift} onClose={() => setIsGiftMinimized(true)} onOpenLink={markGiftAsRead} />}</WindowTransition>
             </Suspense>
-
-            {/* Minimized gift shortcut */}
-            {activeGift && isGiftMinimized && (
-                <button
-                    onClick={() => setIsGiftMinimized(false)}
-                    className="fixed bottom-24 right-6 z-50 p-3 bg-white rounded-full shadow-2xl border-4 border-red-100 animate-bounce cursor-pointer hover:scale-110 transition-transform"
-                    title="您有一份未拆开的礼物"
-                >
-                    <Gift className="w-6 h-6 text-red-500 fill-red-100" />
-                    <span className="absolute top-0 right-0 -mt-1 -mr-1 flex h-3 w-3">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500"></span>
-                    </span>
-                </button>
-            )}
 
             <Suspense key={`admin-windows:${currentUserId}:${currentUserRole}`} fallback={<ModalLoadingNotice />}>
                 <WindowTransition>{isEditGiftModalOpen && <EditGiftModal isOpen onClose={() => setIsEditGiftModalOpen(false)} gift={editingGift} onSave={handleUpdateGift} />}</WindowTransition>

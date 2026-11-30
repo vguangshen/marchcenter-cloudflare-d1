@@ -1,5 +1,4 @@
-/* Frosted glass and window-edge tabs shared by the bottom-right docks
-   (customer service and competition notices), so both read as one system.
+/* Frosted glass and window-edge tabs shared by the bottom-right docks.
 
    The blur lives on a ::before layer, never on the moving element itself
    (Chromium shows seams on animated backdrop blur). A glass element must not
@@ -9,6 +8,8 @@
    the content. */
 :root {
     --mc-dock-tab-height: 3rem;
+    --mc-dock-tab-gap: .5rem;
+    --mc-dock-secondary-bottom: calc(max(var(--support-chat-gap, .75rem), env(safe-area-inset-bottom)) + var(--mc-dock-tab-height) + var(--mc-dock-tab-gap));
     --mc-glass-fill: rgb(255 255 255 / .55);
     --mc-glass-card: rgb(255 255 255 / .5);
     --mc-glass-line: rgb(255 255 255 / .62);
@@ -140,4 +141,18 @@
     .mc-edge-tab,
     .mc-edge-tab[data-attention] .mc-edge-tab__icon::after { animation: none; }
     .mc-edge-tab { transition: none; }
+}
+
+@media (width < 53rem) {
+    body:has(.competition-notice-dock, .gift-notice-dock:not([data-state="empty"])) .account-reminder-dock > section {
+        max-height: min(10rem, 27dvh);
+    }
+
+    body:has(.account-reminder-dock > button) :is(.competition-notice-dock, .gift-notice-dock) {
+        --mc-dock-account-offset: 2.75rem;
+    }
+
+    body:has(.account-reminder-dock > section) :is(.competition-notice-dock, .gift-notice-dock) {
+        --mc-dock-account-offset: calc(min(10rem, 27dvh) + .65rem);
+    }
 }

@@ -146,7 +146,7 @@
 .competition-notice-dock {
     --competition-gap: var(--support-chat-gap, .75rem);
     --competition-right: max(var(--competition-gap), env(safe-area-inset-right));
-    --competition-bottom: calc(max(var(--competition-gap), env(safe-area-inset-bottom)) + var(--support-chat-launcher-size, 3rem) + .5rem + var(--competition-account-offset, 0px));
+    --competition-bottom: calc(var(--mc-dock-secondary-bottom) + var(--mc-dock-account-offset, 0px));
     position: fixed;
     z-index: 85;
     right: var(--competition-right);
@@ -250,11 +250,6 @@
 
 @media (width < 53rem) {
     body:has(.support-chat-dock > #support-chat-panel:not([hidden])) .competition-notice-dock { visibility: hidden; }
-    body:has(.competition-notice-dock) .account-reminder-dock > section { max-height: min(10rem, 27dvh); }
-    body:has(.account-reminder-dock > button) .competition-notice-dock { --competition-account-offset: 2.75rem; }
-    body:has(.account-reminder-dock > section) .competition-notice-dock {
-        --competition-account-offset: calc(min(10rem, 27dvh) + .65rem);
-    }
 }
 
 @media (width <= 767px) {

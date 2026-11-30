@@ -15,6 +15,7 @@ import { prepareLogoDataUrl } from '../../../src/utils/logoUpload.js';
 
 const scenario = new URLSearchParams(window.location.search);
 const mode = scenario.get('mode');
+const incomingGifts = scenario.has('incomingGifts');
 if (mode === 'logo-upload') {
     window.__prepareLogoDataUrl = prepareLogoDataUrl;
     window.__getBrandImageCenterOffset = getBrandImageCenterOffset;
@@ -62,7 +63,7 @@ window.__maxCoverRequests = 0;
 window.__agentResult = mode === 'agent-modules' ? { status: 'completed', score: 86.5 } : null;
 window.__failRefresh = scenario.get('rejectRefresh') === '1';
 window.__profileUser = {
-    id: 7, username: 'fixture-user', role: mode === 'maintenance' ? 'super_admin' : 'student',
+    id: 7, username: 'fixture-user', role: mode === 'maintenance' ? 'super_admin' : incomingGifts ? 'teacher' : 'student',
     avatarDataUrl: avatar,
     // remind=1: an administrator-created account inside its 7-day reminder
     // period, without an email. mustChange=1: the period has already ended.
@@ -163,7 +164,20 @@ window.__testApi = async (method, url, body, requestToken) => {
     if (url.startsWith('/paas-v2/catalog')) return { tasks: scenario.get('largeCatalog') === '1'
         ? Array.from({ length: 500 }, (_, index) => ({ title: `Fixture task ${index}`, plugFlag: `task-${index}`, answerType: '1', cover: `https://covers.example/${index}.png` }))
         : [{ title: 'Fixture task', plugFlag: 'task-1', answerType: '1' }] };
-    if (url.startsWith('/content/updates')) return { announcements: { changed: false, revision: '1' }, gifts: { changed: false, revision: '1' }, serverTime: new Date().toISOString() };
+    if (incomingGifts && url === '/competition-events/mine') return { events: [{
+        id: 'fixture-contest', title: '受邀竞赛', cardTitle: '受邀竞赛', expiresAt: new Date(Date.now() + 60_000).toISOString()
+    }] };
+    if (incomingGifts && url === '/competition-events/fixture-contest/seen') return { event: { id: 'fixture-contest', seenAt: new Date().toISOString() } };
+    if (incomingGifts && method === 'PATCH' && url.startsWith('/content/gifts/')) return { revision: '2' };
+    if (url.startsWith('/content/updates')) return {
+        announcements: { changed: false, revision: '1' },
+        gifts: incomingGifts ? { changed: true, revision: '1', items: [
+            { id: 'note', title: '学习笔记', content: '这是礼物正文。', type: 'text', targetUserId: 7 },
+            { id: 'link', title: '练习链接', content: 'https://gifts.example/lesson', type: 'link', targetUserId: 7 },
+            { id: 'unrelated', title: '其他人的礼物', content: '不应显示', type: 'text', targetUserId: 99 }
+        ] } : { changed: false, revision: '1' },
+        serverTime: new Date().toISOString()
+    };
     return {};
 };
 

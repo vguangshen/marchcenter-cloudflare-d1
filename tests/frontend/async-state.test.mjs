@@ -1070,6 +1070,62 @@ test('sending a page of gifts produces one distinct, compact gift per recipient'
     } finally { await page.close(); }
 });
 
+test('received gifts use a separate glass dock and keep text readable after acknowledging it', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    try {
+        await page.goto(`${origin}/?mode=app&incomingGifts=1&remind=1`);
+        for (const file of [
+            'src/styles/cloudflare-components.css', 'src/styles/glass-dock.css', 'src/styles/support-chat.css',
+            'src/styles/gift-notice.css', 'src/styles/window-motion.css', 'src/components/competition-events/competitionEvents.css'
+        ]) await page.addStyleTag({ path: path.resolve(file) });
+
+        const gift = page.getByRole('region', { name: '礼物', exact: true });
+        const competition = page.getByRole('region', { name: '竞赛通知', exact: true });
+        await gift.getByRole('heading', { name: '学习笔记' }).waitFor();
+        await competition.waitFor();
+        const bounds = await gift.boundingBox();
+        assert.ok(bounds.x + bounds.width < (await competition.boundingBox()).x);
+        assert.equal(await page.getByRole('dialog', { name: '礼物' }).count(), 0);
+        await competition.getByRole('button', { name: '收起竞赛通知到右侧边缘' }).click();
+        await gift.getByRole('button', { name: '稍后查看' }).click();
+
+        await page.setViewportSize({ width: 320, height: 700 });
+        const launcher = page.getByRole('button', { name: '打开礼物，2 份未读' });
+        const competitionTab = page.getByRole('button', { name: /^竞赛通知：/ });
+        const supportTab = page.getByRole('button', { name: '打开客服' });
+        const [giftBounds, competitionBounds, supportBounds] = await Promise.all([
+            launcher.boundingBox(), competitionTab.boundingBox(), supportTab.boundingBox()
+        ]);
+        assert.ok(giftBounds.y + giftBounds.height < competitionBounds.y);
+        assert.ok(competitionBounds.y + competitionBounds.height < supportBounds.y);
+        assert.equal(await page.evaluate(() => window.__calls.filter(call => call.url.endsWith('/read')).length), 0);
+
+        await launcher.click();
+        await gift.getByRole('button', { name: '收起礼物到右侧边缘' }).waitFor();
+        const mobilePanel = await gift.boundingBox();
+        assert.ok(mobilePanel.x >= 0 && mobilePanel.x + mobilePanel.width <= 320);
+        await supportTab.click();
+        await page.getByRole('button', { name: '收起客服' }).waitFor();
+        await gift.waitFor({ state: 'hidden' });
+        await page.getByRole('button', { name: '收起客服' }).click();
+        await gift.getByRole('button', { name: '查看详情' }).click();
+        await gift.getByText('这是礼物正文。').waitFor();
+        await page.waitForFunction(() => window.__calls.some(call => call.url === '/content/gifts/note/read'));
+        await gift.getByRole('button', { name: '完成' }).click();
+        const link = gift.getByRole('link', { name: '立即打开' });
+        assert.equal(await link.getAttribute('target'), '_blank');
+        assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
+        await page.context().route('https://gifts.example/lesson', route => route.fulfill({ body: 'Lesson' }));
+        const [popup] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+        await popup.waitForURL('https://gifts.example/lesson');
+        await popup.close();
+        await gift.waitFor({ state: 'detached' });
+        assert.deepEqual(await page.evaluate(() => window.__calls.filter(call => call.url.endsWith('/read')).map(call => call.url)), [
+            '/content/gifts/note/read', '/content/gifts/link/read'
+        ]);
+    } finally { await page.close(); }
+});
+
 test('site settings keeps a copy draft while appearance is saved and preserves both changes', async () => {
     const page = await browser.newPage();
     try {

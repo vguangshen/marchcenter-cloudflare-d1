@@ -1,0 +1,97 @@
+.gift-notice-dock {
+    --gift-gap: var(--support-chat-gap, .75rem);
+    --gift-right: max(var(--gift-gap), env(safe-area-inset-right));
+    --gift-bottom: calc(var(--mc-dock-secondary-bottom) + var(--mc-dock-account-offset, 0px) + var(--gift-competition-tab, 0px));
+    position: fixed;
+    z-index: 80;
+    left: max(var(--gift-gap), env(safe-area-inset-left));
+    right: calc(var(--gift-right) + var(--gift-support-panel, 0px) + var(--gift-competition-panel, 0px));
+    bottom: var(--gift-bottom);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: end;
+    justify-items: end;
+    color: var(--mc-color-text);
+    pointer-events: none;
+}
+
+.gift-notice-dock:empty { display: none; }
+
+.gift-notice-dock :is(.gift-notice, .gift-notice-launcher) {
+    grid-area: 1 / 1;
+    pointer-events: auto;
+}
+.gift-notice-launcher { margin-right: calc(-1 * var(--gift-right)); }
+
+body:has(.competition-notice-dock) .gift-notice-dock {
+    --gift-competition-tab: calc(var(--mc-dock-tab-height) + var(--mc-dock-tab-gap));
+}
+
+.gift-notice {
+    --mc-glass-clip: inset(0 round 1.25rem);
+    display: flex;
+    width: min(20rem, 100%);
+    max-height: min(22rem, calc(100dvh - var(--gift-bottom) - max(var(--gift-gap), env(safe-area-inset-top))));
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: 1.25rem;
+    background: radial-gradient(110% 60% at 0% 0%, rgb(var(--system-accent-rgb, 59 130 246) / .14), transparent 62%);
+}
+
+.gift-notice__header,
+.gift-notice__footer {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: .5rem;
+    padding: .55rem .75rem;
+}
+
+.gift-notice__header { border-bottom: 1px solid var(--mc-glass-divider); }
+.gift-notice__footer { justify-content: flex-end; border-top: 1px solid var(--mc-glass-divider); }
+
+.gift-notice__body {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: .55rem .65rem;
+}
+
+.gift-notice__card {
+    padding: .65rem .7rem;
+    border: 1px solid var(--mc-glass-line);
+    border-radius: .75rem;
+    background: var(--mc-glass-card);
+    box-shadow: var(--mc-glass-highlight);
+}
+
+.gift-notice__content {
+    margin-top: .6rem;
+    padding-top: .6rem;
+    border-top: 1px solid var(--mc-glass-divider);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    font-size: .8125rem;
+    line-height: 1.55;
+}
+
+@media (width >= 53rem) {
+    body:has(.support-chat-dock > #support-chat-panel:not([hidden])) .gift-notice-dock { --gift-support-panel: 24.75rem; }
+    body:has(.competition-notice-dock[data-state="open"]) .gift-notice-dock { --gift-competition-panel: 22.75rem; }
+
+    body:has(.support-chat-dock > #support-chat-panel:not([hidden]), .competition-notice-dock[data-state="open"]) .gift-notice-dock[data-state="edge"] {
+        visibility: hidden;
+    }
+}
+
+@media (53rem <= width < 72rem) {
+    body:has(.support-chat-dock > #support-chat-panel:not([hidden])):has(.competition-notice-dock[data-state="open"]) .gift-notice-dock {
+        visibility: hidden;
+    }
+}
+
+@media (width < 53rem) {
+    body:has(.support-chat-dock > #support-chat-panel:not([hidden]), .competition-notice-dock[data-state="open"]) .gift-notice-dock {
+        visibility: hidden;
+    }
+}
