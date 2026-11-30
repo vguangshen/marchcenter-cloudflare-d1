@@ -1082,9 +1082,12 @@ export default function Dashboard({ auth, site, appearance }) {
                                         <button type="button" onClick={() => fetchLinks({ animate: true })} className="mt-5 flex h-10 items-center gap-2 rounded-xl bg-indigo-600 px-5 text-xs font-black text-white shadow-lg shadow-indigo-200/50"><RefreshCw className="h-4 w-4" />重新加载</button>
                                     </div>
                                 ) : linksPhase !== 'loading' && (
+                                    // Cards and agent tasks share the loader's grid cell, so they appear in
+                                    // their final place while the loader fades out instead of jumping up after it.
+                                    <div className="dashboard-content-layer col-start-1 row-start-1 min-w-0">
                                     <div
                                         ref={categoryGridRef}
-                                        className={`col-start-1 row-start-1 competition-flow-grid ${categoryArrangeEnabled ? 'competition-flow-grid--categorized' : 'competition-flow-grid--flat'} ${linksPhase === 'revealing' ? 'competition-content-reveal' : ''}`}
+                                        className={`competition-flow-grid ${categoryArrangeEnabled ? 'competition-flow-grid--categorized' : 'competition-flow-grid--flat'} ${linksPhase === 'revealing' ? 'competition-content-reveal' : ''}`}
                                         onAnimationEnd={(event) => {
                                             if (event.target === event.currentTarget && event.animationName === 'competition-content-reveal') completeLinksReveal();
                                         }}
@@ -1145,10 +1148,9 @@ export default function Dashboard({ auth, site, appearance }) {
                                             </div>
                                         )}
                                     </div>
-                                )}
 
                                 {agentPlatformGroups.length > 0 && (
-                                    <div className={`agent-task-modules space-y-6 ${orderedCompetitionCards.length ? 'mt-8' : ''}`}>
+                                    <div className={`agent-task-modules space-y-6 ${orderedCompetitionCards.length ? 'mt-8' : ''} ${linksPhase === 'revealing' ? 'competition-content-reveal agent-task-modules--reveal' : ''}`}>
                                         <LoadErrorNotice message={agentPlatformsLoadError} onRetry={() => loadAgentPlatforms().catch(error => setAgentPlatformsLoadError(error.message))} compact />
                                         <div className="flex items-center justify-between">
                                             <h2 className="text-lg font-black text-slate-800 dark:text-white">智能体任务</h2>
@@ -1190,6 +1192,8 @@ export default function Dashboard({ auth, site, appearance }) {
                                                 )} />
                                             </section>
                                         ))}
+                                    </div>
+                                )}
                                     </div>
                                 )}
                             </div>

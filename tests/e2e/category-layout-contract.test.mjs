@@ -37,6 +37,17 @@ test('the empty state appears only when neither competition cards nor agent task
     assert.match(app, /agent-task-modules space-y-6 \$\{orderedCompetitionCards\.length \? 'mt-8' : ''\}/);
 });
 
+test('agent tasks reveal in place with the cards instead of jumping up after the loader', () => {
+    // Both share the loader's grid cell; a separate row would sit below the
+    // 360px loader until it unmounts and then jump up.
+    const layer = app.match(/<div className="dashboard-content-layer col-start-1 row-start-1 min-w-0">([\s\S]*?)<\/main>/)?.[1];
+    assert.ok(layer, 'cards and agent tasks share one content layer in the loader cell');
+    assert.match(layer, /ref=\{categoryGridRef\}/);
+    assert.match(layer, /agentPlatformGroups\.length > 0 && \(/);
+    assert.match(app, /linksPhase === 'revealing' \? 'competition-content-reveal agent-task-modules--reveal' : ''/);
+    assert.match(styles, /\.agent-task-modules--reveal \{[^}]*animation-delay/);
+});
+
 test('category switching glides live cards and keeps the page clickable', () => {
     // A View Transition snapshot swallowed clicks until it finished, and
     // re-parenting cards into per-category sections remounted every card.
