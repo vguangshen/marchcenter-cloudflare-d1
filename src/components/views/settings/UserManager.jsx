@@ -10,7 +10,7 @@ import LoginLocationModal from './LoginLocationModal';
 import WindowTransition from '../../feedback/WindowTransition';
 import UserAccountRow from './UserAccountRow';
 import RoleSwitchDialog from './RoleSwitchDialog';
-import UserGroupBar from './UserGroupBar';
+import UserGroupPicker from './UserGroupPicker';
 
 const SECONDARY_BUTTON = 'inline-flex min-h-9 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-40';
 
@@ -71,18 +71,18 @@ const UserManager = ({
 }) => {
     const [locationUser, setLocationUser] = useState(null);
     const [roleSwitchUser, setRoleSwitchUser] = useState(null);
-    const [groups, setGroups] = useState({ items: [], loading: false });
+    const [groups, setGroups] = useState([]);
     const isSuperAdmin = currentUser?.role === 'super_admin';
     const showsGroups = isSuperAdmin || currentUser?.role === 'admin';
 
     // Group counts follow the list: reload whenever the directory refreshes.
+    // A failed refresh keeps the last counts.
     useEffect(() => {
         if (!showsGroups) return undefined;
         const controller = new AbortController();
-        setGroups(previous => ({ ...previous, loading: true }));
         api.get('/users/groups', { signal: controller.signal, retry: 0, fallback: '读取用户组失败' })
-            .then(data => setGroups({ items: data.groups || [], loading: false }))
-            .catch(() => { if (!controller.signal.aborted) setGroups(previous => ({ ...previous, loading: false })); });
+            .then(data => setGroups(data.groups || []))
+            .catch(() => {});
         return () => controller.abort();
     }, [showsGroups, listRevision]);
     const [resetCredential, setResetCredential] = useState(null);
@@ -129,15 +129,14 @@ const UserManager = ({
                 </div>
             </div>
 
-            {showsGroups && <UserGroupBar groups={groups.items} selected={group} onSelect={onGroupChange} isSuperAdmin={isSuperAdmin} loading={groups.loading} />}
-
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-                <label className="relative w-full max-w-md">
+            <div className="user-directory-toolbar mb-3 flex flex-wrap items-center gap-2">
+                <label className="relative w-full sm:w-72">
                     <span className="sr-only">搜索用户名、邮箱或 IP</span>
                     <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-400" />
                     <input type="search" placeholder="搜索用户名、邮箱或 IP" className={`h-10 w-full rounded-xl pl-9 pr-3 text-sm ${GLASS_INPUT}`} value={searchTerm} onChange={e => onSearchChange(e.target.value)} />
                 </label>
-                <p role="status" className="text-xs font-semibold text-slate-500">{loading ? '正在读取账号…' : `${appliedSearch ? '匹配' : '共'} ${total} 个账号`}</p>
+                {showsGroups && <UserGroupPicker groups={groups} selected={group} onSelect={onGroupChange} isSuperAdmin={isSuperAdmin} />}
+                <p role="status" className="ml-auto text-xs font-semibold text-slate-500">{loading ? '正在读取账号…' : `${appliedSearch ? '匹配' : '共'} ${total} 个账号`}</p>
             </div>
             {loadError && <div className="mb-3"><LoadErrorNotice message={loadError} onRetry={onRetry} /></div>}
 
@@ -169,7 +168,7 @@ const UserManager = ({
                 <LoginLocationModal user={locationUser} onClose={() => setLocationUser(null)} />
             )}</WindowTransition>
             <WindowTransition>{roleSwitchUser && (
-                <RoleSwitchDialog user={roleSwitchUser} classes={classes} groups={groups.items}
+                <RoleSwitchDialog user={roleSwitchUser} classes={classes} groups={groups}
                     onClose={() => setRoleSwitchUser(null)} onSwitched={() => onRoleSwitched?.()} />
             )}</WindowTransition>
             <WindowTransition>{resetCredential && (
