@@ -12,7 +12,7 @@ let harness;
 
 before(async () => {
     harness = await createProductionHarness();
-    for (const [id, role] of [[90, 'student'], [91, 'teacher'], [92, 'admin']]) {
+    for (const [id, role] of [[90, 'student'], [91, 'teacher'], [92, 'admin'], [93, 'super_admin']]) {
         const user = { id, username: `knowledge-${role}`, role };
         await harness.seedUser(user);
         roles[role] = { Authorization: `Bearer ${await harness.issueToken(user)}` };
@@ -26,13 +26,13 @@ const template = (question, example, answer) => ({
 });
 
 async function addEntry(payload) {
-    const created = await harness.api(KNOWLEDGE, { headers: roles.admin, body: payload });
+    const created = await harness.api(KNOWLEDGE, { headers: roles.super_admin, body: payload });
     assert.equal(created.status, 201, created.text);
     return created.data.entry;
 }
 
 async function recognize(text, contextIntentId) {
-    const result = await harness.api(`${KNOWLEDGE}/test`, { headers: roles.admin, body: { text, contextIntentId } });
+    const result = await harness.api(`${KNOWLEDGE}/test`, { headers: roles.super_admin, body: { text, contextIntentId } });
     assert.equal(result.status, 200, result.text);
     return result.data;
 }
@@ -59,11 +59,11 @@ async function waitForAnswer(sent) {
 
 test('staff can list, filter and revise live knowledge without exposing the editor to other roles', async () => {
     assert.equal((await harness.api(KNOWLEDGE, { headers: { Authorization: '' } })).status, 401);
-    for (const role of ['student', 'teacher']) {
+    for (const role of ['student', 'teacher', 'admin']) {
         assert.equal((await harness.api(KNOWLEDGE, { headers: roles[role] })).status, 403);
         assert.equal((await harness.api(`${KNOWLEDGE}/test`, { headers: roles[role], body: { text: '测试' } })).status, 403);
     }
-    const first = await harness.api(KNOWLEDGE, { headers: roles.admin });
+    const first = await harness.api(KNOWLEDGE, { headers: roles.super_admin });
     assert.equal(first.status, 200, first.text);
     assert.equal(first.data.entries.length, 24);
     assert.ok(first.data.summary.intents >= 80);
@@ -73,18 +73,18 @@ test('staff can list, filter and revise live knowledge without exposing the edit
 
     const entry = await addEntry(template('银杉演练如何登记', '银杉演练在哪里登记', '打开演练台，再选择登记。'));
     assert.equal(entry.builtin, false);
-    const duplicate = await harness.api(KNOWLEDGE, { headers: roles.admin, body: { ...entry, question: `${entry.question}？` } });
+    const duplicate = await harness.api(KNOWLEDGE, { headers: roles.super_admin, body: { ...entry, question: `${entry.question}？` } });
     assert.equal(duplicate.status, 409);
-    const found = await harness.api(`${KNOWLEDGE}?category=${encodeURIComponent(category)}&state=enabled&q=${encodeURIComponent('银杉演练在哪里')}`, { headers: roles.admin });
+    const found = await harness.api(`${KNOWLEDGE}?category=${encodeURIComponent(category)}&state=enabled&q=${encodeURIComponent('银杉演练在哪里')}`, { headers: roles.super_admin });
     assert.deepEqual(found.data.entries.map(item => item.id), [entry.id]);
     assert.equal((await recognize('银杉演练在哪里登记')).entry.id, entry.id);
 
-    const saved = await harness.api(`${KNOWLEDGE}/${entry.id}`, { method: 'PUT', headers: roles.admin, body: { ...entry, answer: '在银杉演练台选择登记。' } });
+    const saved = await harness.api(`${KNOWLEDGE}/${entry.id}`, { method: 'PUT', headers: roles.super_admin, body: { ...entry, answer: '在银杉演练台选择登记。' } });
     assert.equal(saved.status, 200, saved.text);
     assert.notEqual(saved.data.entry.revision, entry.revision);
-    const stale = await harness.api(`${KNOWLEDGE}/${entry.id}`, { method: 'PATCH', headers: roles.admin, body: { enabled: false, revision: entry.revision } });
+    const stale = await harness.api(`${KNOWLEDGE}/${entry.id}`, { method: 'PATCH', headers: roles.super_admin, body: { enabled: false, revision: entry.revision } });
     assert.equal(stale.status, 409);
-    const disabled = await harness.api(`${KNOWLEDGE}/${entry.id}`, { method: 'PATCH', headers: roles.admin, body: { enabled: false, revision: saved.data.entry.revision } });
+    const disabled = await harness.api(`${KNOWLEDGE}/${entry.id}`, { method: 'PATCH', headers: roles.super_admin, body: { enabled: false, revision: saved.data.entry.revision } });
     assert.equal(disabled.status, 200, disabled.text);
     assert.equal(disabled.data.entry.enabled, false);
     assert.equal((await recognize('银杉演练在哪里登记')).kind, 'none');
@@ -133,7 +133,7 @@ test('existing quick questions use the built-in corpus and administrators can up
     const text = '如何找回账号密码？';
     const { entry } = await recognize(text);
     const answer = '用已绑定的邮箱完成验证，再设置新的密码。';
-    const edited = await harness.api(`${KNOWLEDGE}/${entry.id}`, { method: 'PUT', headers: roles.admin, body: { ...entry, answer } });
+    const edited = await harness.api(`${KNOWLEDGE}/${entry.id}`, { method: 'PUT', headers: roles.super_admin, body: { ...entry, answer } });
     assert.equal(edited.status, 200, edited.text);
     assert.equal(edited.data.entry.builtin, true);
     assert.equal((await recognize(text)).entry.answer, answer);

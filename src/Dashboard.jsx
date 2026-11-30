@@ -211,7 +211,8 @@ export default function Dashboard({ auth, site, appearance }) {
     const [isTicketCenterOpen, setIsTicketCenterOpen] = useState(false);
     const { count: ticketUnread, refresh: refreshTicketUnread } = useTicketUnread(authStatus === 'authenticated' ? token : null);
     const isTicketStaff = currentUserRole === 'super_admin' || currentUserRole === 'admin';
-    const canManageSupport = isAdmin || currentUserRole === 'admin';
+    // Only the super administrator answers support conversations; administrators chat like any user.
+    const canManageSupport = isAdmin;
     const canManageCompetitionEvents = isAdmin || currentUserRole === 'admin';
     const platformRequestRef = useRef(0);
     const [isAiModalOpen, setIsAiModalOpen] = useState(false);
@@ -347,8 +348,7 @@ export default function Dashboard({ auth, site, appearance }) {
         { id: 'gifts', label: '赠送礼物', icon: Gift },
         { id: 'site', label: '站点设置', icon: Palette }
     ] : [
-        { id: 'users', label: '用户管理', icon: Users },
-        ...(canManageSupport ? [{ id: 'support', label: '客服管理', icon: Headset }] : [])
+        { id: 'users', label: '用户管理', icon: Users }
     ];
 
     // Effects

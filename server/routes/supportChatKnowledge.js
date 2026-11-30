@@ -71,8 +71,9 @@ async function saveEntry(entry, user, revision) {
     return saved;
 }
 
+// Support staff (and so the knowledge base behind it) is the super administrator only.
 router.use((req, res, next) => {
-    if (req.user?.role !== ROLES.ADMIN && req.user?.role !== ROLES.SUPER_ADMIN) {
+    if (req.user?.role !== ROLES.SUPER_ADMIN) {
         return res.status(403).json({ error: '需要客服管理权限' });
     }
     next();

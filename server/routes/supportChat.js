@@ -20,7 +20,9 @@ const CONVERSATION_SQL = `SELECT c.*, u.username AS owner_username,
         SELECT id FROM support_chat_messages WHERE conversation_id = c.id ORDER BY id DESC LIMIT 1
     )`;
 
-const isStaff = user => user.role === ROLES.ADMIN || user.role === ROLES.SUPER_ADMIN;
+// Only a super administrator answers other people's conversations. Administrators,
+// like teachers and students, only use their own conversation with support.
+const isStaff = user => user.role === ROLES.SUPER_ADMIN;
 
 function httpError(status, message) {
     return Object.assign(new Error(message), { status });
