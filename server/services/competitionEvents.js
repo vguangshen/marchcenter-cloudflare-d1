@@ -22,7 +22,7 @@ const CARD_FIELDS = `card.url, card.sso_method, card.sso_config_id, card.class_t
 const CONFIG_JOIN = 'LEFT JOIN sso_configs config ON config.id = card.sso_config_id';
 const EVENT_FIELDS = `event.id, event.competition_id, event.card_binding, event.title, event.class_name, event.duration_hours,
     event.created_by, event.created_at, event.opened_at, event.expires_at, event.closed_at, event.preparation_failed_at,
-    event.platform_sso_config_id, event.platform_sso_method, event_config.name AS platform_sso_name,
+    event.platform_identity_at, event.platform_sso_config_id, event.platform_sso_method, event_config.name AS platform_sso_name,
     CASE WHEN json_valid(event_config.config_data) THEN json_extract(event_config.config_data, '$.method') END AS saved_platform_sso_method,
     CASE WHEN json_valid(event_config.config_data) THEN json_extract(event_config.config_data, '$.canaryOnly') END AS platform_sso_canary_only,
     card.title AS card_title, ${CARD_FIELDS}`;
@@ -33,7 +33,11 @@ const MANAGER_ROLES = "('admin', 'super_admin')";
 const TEACHER_PAGE_SIZE = 30;
 const PREPARE_TIMEOUT_MS = 90_000;
 const EVENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const PLATFORM_IDENTITY = /^ev[cts][0-9a-f]{22}$/i;
+const PLATFORM_IDENTITY = /^(?:ev[cts][0-9a-f]{22}|MCBS[0-9]{17})$/i;
+const platformClock = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+});
 const PREPARATION_STEPS = new Map([
     ['IsGroupExisted', '检查班级'],
     ['AddTrainGroup', '创建班级'],
@@ -101,13 +105,23 @@ function currentBinding(row) {
     return row.platform_sso_method === row.saved_platform_sso_method && row.platform_sso_canary_only !== 1;
 }
 
-function isolatedIdentity(eventId, teacherId) {
-    const suffix = eventId.replaceAll('-', '').slice(0, 22);
-    return {
-        className: `evc${suffix}`,
-        teacherUserName: `evt${suffix}`,
-        ...(teacherId == null ? {} : { studentLoginName: `evs${fingerprint([eventId, teacherId]).slice(0, 22)}` })
-    };
+function platformIdentityTime(now) {
+    const parts = Object.fromEntries(platformClock.formatToParts(now).map(({ type, value }) => [type, Number(value)]));
+    // Encode Beijing wall time as an integer so D1 can reserve each millisecond atomically.
+    return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second, now % 1000);
+}
+
+function isolatedIdentity(row) {
+    if (row.platform_identity_at != null) {
+        const name = `MCBS${new Date(row.platform_identity_at).toISOString().replace(/\D/g, '')}`;
+        return { className: name, teacherUserName: name };
+    }
+    const suffix = row.id.replaceAll('-', '').slice(0, 22);
+    return { className: `evc${suffix}`, teacherUserName: `evt${suffix}` };
+}
+
+function isolatedStudentName(eventId, teacherId) {
+    return `evs${fingerprint([eventId, teacherId]).slice(0, 22)}`;
 }
 
 function dateString(value) {
@@ -194,7 +208,7 @@ export async function readManagedCompetitionEvents(user, { eventId, now = Date.n
     return rows.map(row => {
         const event = eventDto(row, now);
         const teacherNames = JSON.parse(row.teachers);
-        const identity = event.className ? isolatedIdentity(event.id) : null;
+        const identity = event.className ? isolatedIdentity(row) : null;
         return {
             ...event,
             teacherCount: teacherNames.length,
@@ -275,11 +289,11 @@ async function resolveEventPlatform(row, context) {
 }
 
 function eventContext(row, role, startTime, endTime, user) {
-    const identity = isolatedIdentity(row.id, role === 'student' ? user.id : null);
+    const identity = isolatedIdentity(row);
     return {
         cardUrl: row.url,
         loginRole: role,
-        loginName: role === 'teacher' ? identity.teacherUserName : identity.studentLoginName,
+        loginName: role === 'teacher' ? identity.teacherUserName : isolatedStudentName(row.id, user.id),
         className: identity.className,
         teacherUserName: identity.teacherUserName,
         startTime,
@@ -354,7 +368,7 @@ export async function prepareCompetitionEvent(user, eventId, requestSignal) {
             const context = {
                 ...eventContext(row, 'teacher', now, expiresAt),
                 userId: row.created_by,
-                studentList: recipients.map(recipient => isolatedIdentity(eventId, recipient.id).studentLoginName)
+                studentList: recipients.map(recipient => isolatedStudentName(eventId, recipient.id))
             };
             try {
                 if (!recipients.length) throw competitionError(409, '目前没有可用的受邀教师账号');
@@ -426,13 +440,19 @@ export async function createCompetitionEvent(user, input, requestSignal) {
 
     const eventId = crypto.randomUUID();
     const now = Date.now();
+    const identityTime = platformIdentityTime(now);
     const [event] = await pool.batch([
         [
             `INSERT INTO competition_events (id, competition_id, card_binding, title, class_name, duration_hours,
-                 platform_sso_config_id, platform_sso_method,
+                 platform_sso_config_id, platform_sso_method, platform_identity_at,
                  created_by, request_id, request_fingerprint, created_at, expires_at)
              SELECT ?, card.id, ?, COALESCE(NULLIF(?, ''), NULLIF(substr(trim(card.title), 1, 120), ''), '竞赛'),
-                 ?, ?, ?, ?, actor.id, ?, ?, ?, ?
+                 ?, ?, ?, ?, CASE WHEN EXISTS (SELECT 1 FROM competition_events WHERE platform_identity_at = ?)
+                     THEN (SELECT used.platform_identity_at + 1 FROM competition_events used
+                           WHERE used.platform_identity_at >= ? AND NOT EXISTS (
+                               SELECT 1 FROM competition_events next WHERE next.platform_identity_at = used.platform_identity_at + 1
+                           ) ORDER BY used.platform_identity_at LIMIT 1)
+                     ELSE ? END, actor.id, ?, ?, ?, ?
              FROM competitions card ${CONFIG_JOIN} JOIN users actor ON actor.id = ?
              WHERE card.id = ? AND card.url = ? AND card.sso_method IS ? AND card.sso_config_id IS ? AND card.class_type IS ?
                AND (${LEGACY_METHOD}) IS ? AND (${LEGACY_CANARY}) IS ?
@@ -447,7 +467,7 @@ export async function createCompetitionEvent(user, input, requestSignal) {
                     WHERE teacher.role = 'teacher' AND teacher.is_disabled = 0) = ?
              ON CONFLICT(created_by, request_id) DO NOTHING`,
             [eventId, storedCardBinding(card), input.title, input.className, input.durationHours,
-                selectedProfile.id, selectedProfile.method, input.requestId,
+                selectedProfile.id, selectedProfile.method, identityTime, identityTime, identityTime, input.requestId,
                 requestFingerprint, now, now + input.durationHours * 3_600_000, user.id, input.competitionId,
                 card.url, card.sso_method, card.sso_config_id, card.class_type, card.fallback_sso_method, card.fallback_canary_only,
                 user.role, selectedProfile.id, selectedProfile.method, teacherIds, input.teacherIds.length]

@@ -109,8 +109,12 @@ test('competition events are limited to management roles and inactive or non-tea
     const superEvent = await openEvent('superAdmin', card, [accounts.teacher.id], '超级管理员发起');
     assert.equal(managed.teacherCount, 2);
     assert.equal(managed.className, CLASS_NAME);
-    assert.match(managed.platformClassName, /^[a-zA-Z0-9_-]+$/);
-    assert.ok(managed.teacherAccountName);
+    const created = new Date(managed.createdAt);
+    const beijingTime = new Intl.DateTimeFormat('sv-SE', {
+        timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium'
+    }).format(created).replace(/\D/g, '');
+    assert.equal(managed.platformClassName, `MCBS${beijingTime}${String(created.getUTCMilliseconds()).padStart(3, '0')}`);
+    assert.equal(managed.teacherAccountName, managed.platformClassName);
     assert.equal(managed.canEnterTeacher, true);
     assert.equal(managed.canRetry, false);
     assert.deepEqual(new Set(managed.teacherNames), new Set([accounts.teacher.username, accounts.otherTeacher.username]));
@@ -250,6 +254,9 @@ test('a failed competition created before profile pinning retries through its ca
     assert.equal(retry.status, 200, retry.text);
     assert.equal(retry.data.event.status, 'open');
     assert.equal(retry.data.event.id, eventId);
+    const legacySuffix = eventId.replaceAll('-', '').slice(0, 22);
+    assert.equal(retry.data.event.platformClassName, `evc${legacySuffix}`);
+    assert.equal(retry.data.event.teacherAccountName, `evt${legacySuffix}`);
     assert.ok(harness.platform.state.requests.length > 0);
     assert.ok(harness.platform.state.requests.every(request => /<Uname>current-contest-credential<\/Uname>/.test(request.body)));
     assert.equal((await launch('teacher', card, eventId)).status, 200);
