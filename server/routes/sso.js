@@ -259,7 +259,7 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
     }
     if (ACCOUNT_CAPABLE_METHODS.has(config.method)) {
         const identity = mapMarchCenterToOfficialParameters(effectiveConfig, trustedContext, selectOfficialBaseUrl(effectiveConfig, trustedContext));
-        if (hasCompetitionPlatformIdentity(identity)) {
+        if (await hasCompetitionPlatformIdentity(identity)) {
             throw Object.assign(new Error('独立竞赛账号须通过对应的竞赛入口登录'), { status: 403 });
         }
     }

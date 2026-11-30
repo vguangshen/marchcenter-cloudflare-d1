@@ -1,4 +1,5 @@
 import { createOfficialAdapter } from './adapterRegistry.js';
+import { isNamedCompetitionStudentAccount } from '../competitionStudentAccounts.js';
 import { OfficialJumpExecutionError } from './errors.js';
 import {
     mapMarchCenterToOfficialParameters,
@@ -37,8 +38,11 @@ export async function prepareOfficialCompetition(config, context, dependencies) 
     const parameters = mapMarchCenterToOfficialParameters(config, context, baseUrl);
     const { className, loginName, teacherUserName, studentList } = parameters;
     const participants = Array.isArray(studentList) ? studentList : [];
+    const namedStudentAccounts = context.namedStudentAccounts === true;
+    const validStudentName = namedStudentAccounts ? isNamedCompetitionStudentAccount : name => PLATFORM_ACCOUNT.test(name);
     if (context.loginRole !== 'teacher' || loginName !== teacherUserName || participants.length === 0
-        || [className, loginName, ...participants].some(name => typeof name !== 'string' || !PLATFORM_ACCOUNT.test(name))
+        || [className, loginName].some(name => typeof name !== 'string' || !PLATFORM_ACCOUNT.test(name))
+        || participants.some(name => typeof name !== 'string' || !validStudentName(name))
         || new Set([loginName, ...participants]).size !== participants.length + 1) {
         throw new OfficialJumpExecutionError('独立竞赛班级或账号配置无效', {
             code: 'OFFICIAL_COMPETITION_CLASS_INVALID'
@@ -48,7 +52,7 @@ export async function prepareOfficialCompetition(config, context, dependencies) 
     const adapter = await classAdapter(config, method, serviceName, baseUrl, dependencies);
     let result;
     for (let attempt = 0; attempt < MAX_TOKEN_ATTEMPTS; attempt += 1) {
-        result = await adapter.prepareCompetitionClass(parameters);
+        result = await adapter.prepareCompetitionClass(parameters, { requireNewStudentAccounts: namedStudentAccounts });
         if (result?.code === SUCCESS && result.succ === true) return;
         if (method !== 'java' || result?.code !== TOKEN_INVALID) break;
         dependencies.tokenStore.delete(`${baseUrl}/open`);

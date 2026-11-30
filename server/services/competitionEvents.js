@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import pool from '../config/db.js';
 import { assertCompetitionAccess } from '../utils/accessControl.js';
 import { ACCOUNT_CAPABLE_METHODS } from '../utils/competitionMaintenance.js';
+import { COMPETITION_STUDENT_SUFFIX, isNamedCompetitionStudentAccount } from '../utils/competitionStudentAccounts.js';
 import { withD1Lock } from '../utils/d1Lock.js';
 import { validateOfficialDirectUrl } from '../utils/officialCompat/officialJumpConfig.js';
 import { executePlatformCompetitionEntry, preparePlatformCompetition } from '../utils/platformJumpDispatcher.js';
@@ -22,13 +23,19 @@ const CARD_FIELDS = `card.url, card.sso_method, card.sso_config_id, card.class_t
 const CONFIG_JOIN = 'LEFT JOIN sso_configs config ON config.id = card.sso_config_id';
 const EVENT_FIELDS = `event.id, event.competition_id, event.card_binding, event.title, event.class_name, event.duration_hours,
     event.created_by, event.created_at, event.opened_at, event.expires_at, event.closed_at, event.preparation_failed_at,
-    event.platform_identity_at, event.platform_sso_config_id, event.platform_sso_method, event_config.name AS platform_sso_name,
+    event.platform_identity_at, event.student_account_scope, event.platform_sso_config_id, event.platform_sso_method,
+    event_config.name AS platform_sso_name,
     CASE WHEN json_valid(event_config.config_data) THEN json_extract(event_config.config_data, '$.method') END AS saved_platform_sso_method,
     CASE WHEN json_valid(event_config.config_data) THEN json_extract(event_config.config_data, '$.canaryOnly') END AS platform_sso_canary_only,
     card.title AS card_title, ${CARD_FIELDS}`;
 const EVENT_JOINS = `FROM competition_events event JOIN competitions card ON card.id = event.competition_id
     ${CONFIG_JOIN} LEFT JOIN sso_configs event_config ON event_config.id = event.platform_sso_config_id`;
 const ACTIVE_EVENT = 'event.closed_at IS NULL AND event.opened_at <= ? AND event.expires_at > ?';
+const STUDENT_ACCOUNT_CONFLICT = `SELECT 1 FROM competition_events existing
+    JOIN competition_event_teachers reserved ON reserved.event_id = existing.id
+    WHERE existing.student_account_scope = ? AND existing.closed_at IS NULL
+      AND (existing.opened_at IS NULL OR existing.expires_at > ?)
+      AND reserved.platform_student_key IN (SELECT value FROM json_each(?))`;
 const MANAGER_ROLES = "('admin', 'super_admin')";
 const TEACHER_PAGE_SIZE = 30;
 const PREPARE_TIMEOUT_MS = 90_000;
@@ -48,6 +55,7 @@ const PREPARATION_STEPS = new Map([
     ['AddTeacher', '创建教师账号'],
     ['getLoginTeacherName', '创建教师账号'],
     ['IsStuExisted', '检查学生账号'],
+    ['VerifyCompetitionStudentGroup', '确认学生账号班级'],
     ['AddStudent', '创建学生账号'],
     ['getUserName', '准备班级和学生账号']
 ]);
@@ -56,9 +64,16 @@ export function isCompetitionEventId(value) {
     return typeof value === 'string' && EVENT_ID.test(value);
 }
 
-export function hasCompetitionPlatformIdentity({ loginName, className, teacherUserName, studentList }) {
-    return [loginName, className, teacherUserName, ...(Array.isArray(studentList) ? studentList : [])]
-        .some(name => typeof name === 'string' && PLATFORM_IDENTITY.test(name.normalize('NFKC').trim()));
+export async function hasCompetitionPlatformIdentity({ loginName, className, teacherUserName, studentList }) {
+    const names = [loginName, className, teacherUserName, ...(Array.isArray(studentList) ? studentList : [])]
+        .filter(name => typeof name === 'string');
+    if (names.some(name => PLATFORM_IDENTITY.test(name.normalize('NFKC').trim()))) return true;
+    const keys = names.map(studentAccountKey).filter(name => name.endsWith(COMPETITION_STUDENT_SUFFIX.toLowerCase()));
+    if (!keys.length) return false;
+    const [[{ reserved }]] = await pool.query(`SELECT EXISTS (
+        SELECT 1 FROM competition_event_teachers WHERE platform_student_key IN (SELECT value FROM json_each(?))
+    ) AS reserved`, [JSON.stringify(keys)]);
+    return Boolean(reserved);
 }
 
 function competitionError(status, message) {
@@ -74,6 +89,7 @@ function describePreparationFailure(row, error, startedAt) {
         eventId: row.id, competitionId: row.competition_id, method: isolatedMethod(row),
         operation: step ? operation : null, resultCode, code, elapsedMs: Date.now() - startedAt
     });
+    if (operation === 'VerifyCompetitionStudentGroup') return '平台已有同名学生账号，无法确认它属于本场竞赛班级';
     if (!step) return '平台未能完成竞赛班级或账号准备，可从竞赛记录重试';
     const resultHint = resultCode === null ? '' : `（平台返回码 ${resultCode}）`;
     return `竞赛平台未确认「${step}」成功${resultHint}，可从竞赛记录重试`;
@@ -120,8 +136,16 @@ function isolatedIdentity(row) {
     return { className: `evc${suffix}`, teacherUserName: `evt${suffix}` };
 }
 
-function isolatedStudentName(eventId, teacherId) {
-    return `evs${fingerprint([eventId, teacherId]).slice(0, 22)}`;
+function studentAccountKey(name) {
+    return name.normalize('NFKC').trim().toLowerCase();
+}
+
+function isolatedStudentName(eventId, teacherId, savedName) {
+    return savedName ?? `evs${fingerprint([eventId, teacherId]).slice(0, 22)}`;
+}
+
+function studentAccountLock(scope, key) {
+    return `mc-event-student:${fingerprint([scope, key])}`;
 }
 
 function dateString(value) {
@@ -240,7 +264,7 @@ export async function readTeacherCompetitionEvents(user, now = Date.now()) {
 
 async function readEntry(user, eventId, competitionId, now = Date.now()) {
     const [[row]] = await pool.query(`
-        SELECT ${EVENT_FIELDS}, recipient.seen_at, recipient.entered_at,
+        SELECT ${EVENT_FIELDS}, recipient.seen_at, recipient.entered_at, recipient.platform_student_name, recipient.platform_student_key,
             CASE WHEN actor.role = 'teacher' THEN 'student' ELSE 'teacher' END AS entry_role
         ${EVENT_JOINS}
         JOIN users actor ON actor.id = ? AND actor.role = ? AND actor.is_disabled = 0
@@ -293,7 +317,7 @@ function eventContext(row, role, startTime, endTime, user) {
     return {
         cardUrl: row.url,
         loginRole: role,
-        loginName: role === 'teacher' ? identity.teacherUserName : isolatedStudentName(row.id, user.id),
+        loginName: role === 'teacher' ? identity.teacherUserName : isolatedStudentName(row.id, user.id, row.platform_student_name),
         className: identity.className,
         teacherUserName: identity.teacherUserName,
         startTime,
@@ -332,9 +356,11 @@ export async function launchCompetitionEvent(user, eventId, competitionId, { onS
         }
         return { success: true, redirectUrl, postForm: null, adapter: effectiveConfig.method };
     };
-    return event.entry_role === 'student' && isolatedMethod(event) === 'java'
-        ? withD1Lock(`mc-event-student:${eventId}:${user.id}`, open, { signal, waitMs: 10_000, leaseMs: 180_000 })
-        : open();
+    if (event.entry_role !== 'student' || isolatedMethod(event) !== 'java') return open();
+    const lock = event.platform_student_key
+        ? studentAccountLock(event.student_account_scope, event.platform_student_key)
+        : `mc-event-student:${eventId}:${user.id}`;
+    return withD1Lock(lock, open, { signal, waitMs: 10_000, leaseMs: 180_000 });
 }
 
 async function readManagedEventRow(user, eventId) {
@@ -360,7 +386,8 @@ export async function prepareCompetitionEvent(user, eventId, requestSignal) {
                 throw competitionError(409, '竞赛卡片配置已更新，请重新开启竞赛');
             }
             const [recipients] = await pool.query(`
-                SELECT teacher.id FROM competition_event_teachers recipient
+                SELECT teacher.id, recipient.platform_student_name, recipient.platform_student_key
+                FROM competition_event_teachers recipient
                 JOIN users teacher ON teacher.id = recipient.teacher_id AND teacher.role = 'teacher' AND teacher.is_disabled = 0
                 WHERE recipient.event_id = ? ORDER BY teacher.id`, [eventId]);
             const now = Date.now();
@@ -368,15 +395,28 @@ export async function prepareCompetitionEvent(user, eventId, requestSignal) {
             const context = {
                 ...eventContext(row, 'teacher', now, expiresAt),
                 userId: row.created_by,
-                studentList: recipients.map(recipient => isolatedStudentName(eventId, recipient.id))
+                studentList: recipients.map(recipient => isolatedStudentName(eventId, recipient.id, recipient.platform_student_name)),
+                namedStudentAccounts: Boolean(row.student_account_scope)
             };
             try {
                 if (!recipients.length) throw competitionError(409, '目前没有可用的受邀教师账号');
                 const { effectiveConfig, dependencies } = await resolveEventPlatform(row, context);
                 deadline.signal.throwIfAborted();
-                await preparePlatformCompetition(effectiveConfig, context, {
+                const prepare = () => preparePlatformCompetition(effectiveConfig, context, {
                     ...dependencies, official: { signal: deadline.signal }
                 });
+                const firstStudentKey = recipients[0].platform_student_key;
+                if (firstStudentKey && effectiveConfig.method === 'java') {
+                    await withD1Lock(studentAccountLock(row.student_account_scope, firstStudentKey), async () => {
+                        const latest = await readManagedEventRow(user, eventId);
+                        if (!latest || latest.closed_at != null || !currentBinding(latest)) {
+                            throw competitionError(409, '竞赛或卡片已更新，请重新查看竞赛记录');
+                        }
+                        await prepare();
+                    }, { waitMs: 10_000, leaseMs: 120_000, signal: deadline.signal });
+                } else {
+                    await prepare();
+                }
                 deadline.signal.throwIfAborted();
                 const latest = await readManagedEventRow(user, eventId);
                 if (!latest || latest.closed_at != null || !currentBinding(latest)) {
@@ -423,14 +463,14 @@ export async function createCompetitionEvent(user, input, requestSignal) {
     const previous = await readMatchingRequest(user, input.requestId, requestFingerprint);
     if (previous) return prepareCompetitionEvent(user, previous, requestSignal);
 
-    const [{ rows, profiles }, [[{ eligible }]]] = await Promise.all([
+    const [{ rows, profiles }, [teachers]] = await Promise.all([
         readCompetitionCardCatalog(),
-        pool.query(`SELECT COUNT(*) AS eligible FROM json_each(?) requested JOIN users teacher ON teacher.id = requested.value
+        pool.query(`SELECT teacher.id, teacher.username FROM json_each(?) requested JOIN users teacher ON teacher.id = requested.value
                     WHERE teacher.role = 'teacher' AND teacher.is_disabled = 0`, [teacherIds])
     ]);
     const card = rows.find(row => row.id === input.competitionId);
     if (!card) throw competitionError(404, '竞赛卡片不存在');
-    if (eligible !== input.teacherIds.length) throw competitionError(400, '只能选择未被禁用的教师账号');
+    if (teachers.length !== input.teacherIds.length) throw competitionError(400, '只能选择未被禁用的教师账号');
     const selection = competitionSsoSelector(user, profiles, rows)(card);
     if (!selection) throw competitionError(400, '该卡片没有可用于建班的免密配置，请在系统设置中检查卡片绑定');
     const selectedProfile = selection.mode === 'auto'
@@ -438,13 +478,24 @@ export async function createCompetitionEvent(user, input, requestSignal) {
         : selection.profiles.find(profile => profile.id === input.ssoConfigId);
     if (!selectedProfile) throw competitionError(400, '请选择该卡片可用的系统免密配置');
 
+    const roster = teachers.map(({ id, username }) => {
+        const name = `${username}${COMPETITION_STUDENT_SUFFIX}`;
+        if (!isNamedCompetitionStudentAccount(name)) throw competitionError(400, `教师「${username}」的登录名无法用于生成竞赛学生账号`);
+        return { id, username, name, key: studentAccountKey(name) };
+    });
+    const keys = new Set(roster.map(teacher => teacher.key));
+    if (keys.size !== roster.length) throw competitionError(400, '所选教师生成了相同的竞赛学生账号');
+    const provider = new URL(card.url);
+    const scope = fingerprint([provider.host, provider.pathname]);
     const eventId = crypto.randomUUID();
     const now = Date.now();
     const identityTime = platformIdentityTime(now);
+    const conflictParams = [scope, now, JSON.stringify([...keys])];
+    const rosterJson = JSON.stringify(roster);
     const [event] = await pool.batch([
         [
             `INSERT INTO competition_events (id, competition_id, card_binding, title, class_name, duration_hours,
-                 platform_sso_config_id, platform_sso_method, platform_identity_at,
+                 platform_sso_config_id, platform_sso_method, platform_identity_at, student_account_scope,
                  created_by, request_id, request_fingerprint, created_at, expires_at)
              SELECT ?, card.id, ?, COALESCE(NULLIF(?, ''), NULLIF(substr(trim(card.title), 1, 120), ''), '竞赛'),
                  ?, ?, ?, ?, CASE WHEN EXISTS (SELECT 1 FROM competition_events WHERE platform_identity_at = ?)
@@ -452,7 +503,7 @@ export async function createCompetitionEvent(user, input, requestSignal) {
                            WHERE used.platform_identity_at >= ? AND NOT EXISTS (
                                SELECT 1 FROM competition_events next WHERE next.platform_identity_at = used.platform_identity_at + 1
                            ) ORDER BY used.platform_identity_at LIMIT 1)
-                     ELSE ? END, actor.id, ?, ?, ?, ?
+                     ELSE ? END, ?, actor.id, ?, ?, ?, ?
              FROM competitions card ${CONFIG_JOIN} JOIN users actor ON actor.id = ?
              WHERE card.id = ? AND card.url = ? AND card.sso_method IS ? AND card.sso_config_id IS ? AND card.class_type IS ?
                AND (${LEGACY_METHOD}) IS ? AND (${LEGACY_CANARY}) IS ?
@@ -463,23 +514,30 @@ export async function createCompetitionEvent(user, input, requestSignal) {
                        THEN json_extract(selected.config_data, '$.method') = ?
                            AND json_extract(selected.config_data, '$.canaryOnly') IS NOT 1 ELSE 0 END
                )
-               AND (SELECT COUNT(*) FROM json_each(?) requested JOIN users teacher ON teacher.id = requested.value
-                    WHERE teacher.role = 'teacher' AND teacher.is_disabled = 0) = ?
+               AND (SELECT COUNT(*) FROM json_each(?) requested JOIN users teacher ON teacher.id = json_extract(requested.value, '$.id')
+                    WHERE teacher.role = 'teacher' AND teacher.is_disabled = 0
+                      AND teacher.username = json_extract(requested.value, '$.username')) = ?
+               AND NOT EXISTS (${STUDENT_ACCOUNT_CONFLICT})
              ON CONFLICT(created_by, request_id) DO NOTHING`,
             [eventId, storedCardBinding(card), input.title, input.className, input.durationHours,
-                selectedProfile.id, selectedProfile.method, identityTime, identityTime, identityTime, input.requestId,
+                selectedProfile.id, selectedProfile.method, identityTime, identityTime, identityTime, scope, input.requestId,
                 requestFingerprint, now, now + input.durationHours * 3_600_000, user.id, input.competitionId,
                 card.url, card.sso_method, card.sso_config_id, card.class_type, card.fallback_sso_method, card.fallback_canary_only,
-                user.role, selectedProfile.id, selectedProfile.method, teacherIds, input.teacherIds.length]
+                user.role, selectedProfile.id, selectedProfile.method, rosterJson, roster.length, ...conflictParams]
         ],
         [
-            `INSERT INTO competition_event_teachers (event_id, teacher_id)
-             SELECT event.id, requested.value FROM competition_events event CROSS JOIN json_each(?) requested
+            `INSERT INTO competition_event_teachers (event_id, teacher_id, platform_student_name, platform_student_key)
+             SELECT event.id, json_extract(requested.value, '$.id'), json_extract(requested.value, '$.name'), json_extract(requested.value, '$.key')
+             FROM competition_events event CROSS JOIN json_each(?) requested
              WHERE event.id = ?`,
-            [teacherIds, eventId]
+            [rosterJson, eventId]
         ]
     ]);
     const savedEventId = event.affectedRows ? eventId : await readMatchingRequest(user, input.requestId, requestFingerprint);
+    if (!savedEventId) {
+        const [[{ reserved }]] = await pool.query(`SELECT EXISTS (${STUDENT_ACCOUNT_CONFLICT}) AS reserved`, conflictParams);
+        if (reserved) throw competitionError(409, '所选教师的学生账号已用于同一平台的另一场竞赛，请先结束或取消那场竞赛');
+    }
     return savedEventId ? prepareCompetitionEvent(user, savedEventId, requestSignal) : null;
 }
 
