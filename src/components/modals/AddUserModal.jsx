@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarClock, Calculator, CheckCheck, Eraser, Eye, EyeOff, Loader2, ShieldCheck, UserPlus, X, Search } from 'lucide-react';
 import { notify } from '../../utils/uiFeedback';
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
+import { useModalSizeTransition } from '../../hooks/useModalSizeTransition';
 import ModulePermissionSelector, { BatchPermissionTimeEditor } from './ModulePermissionSelector';
 import { applySelectedTimeRules, clearSelectedTimeRules, getPermissionCounts } from '../../utils/permissionTime';
 
@@ -42,6 +43,8 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
     const [singleForm, setSingleForm] = useState(EMPTY_SINGLE_FORM);
     const [batchForm, setBatchForm] = useState(DEFAULT_BATCH_FORM);
     const dialogRef = useModalAccessibility(isOpen, onClose);
+    const modeContentRef = useRef(null);
+    useModalSizeTransition(dialogRef, modeContentRef, { open: isOpen });
 
     useEffect(() => {
         if (!isOpen) return;
@@ -182,8 +185,8 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
 
 
     return (
-        <div className="mc-modal-backdrop mc-modal-backdrop--critical animate-in zoom-in-95">
-            <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="add-user-title" tabIndex={-1} className="mc-modal mc-modal--wide max-h-[84vh]">
+        <div className="mc-modal-backdrop mc-modal-backdrop--critical motion-safe:animate-in motion-safe:zoom-in-95">
+            <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="add-user-title" tabIndex={-1} className="mc-modal mc-modal--wide mc-modal--resizable max-h-[84vh]">
                 <div className="mc-modal__header">
                     <div className="flex items-center gap-2">
                         <div className="rounded-lg bg-indigo-100 p-1.5 text-indigo-600"><UserPlus className="h-4 w-4" /></div>
@@ -230,7 +233,7 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
                     )}
 
                     {mode === 'single' ? (
-                        <div className="space-y-4 animate-in slide-in-from-left-3 duration-300">
+                        <div ref={modeContentRef} className="space-y-4 motion-safe:animate-in motion-safe:slide-in-from-left-3 duration-300">
                             <div className="grid gap-4 sm:grid-cols-2">
                                 <div>
                                     <label className="mb-1.5 ml-1 block text-xs font-bold text-slate-500">用户名</label>
@@ -250,7 +253,7 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
                             </div>
                         </div>
                     ) : (
-                        <div className="space-y-4 animate-in slide-in-from-right-3 duration-300">
+                        <div ref={modeContentRef} className="space-y-4 motion-safe:animate-in motion-safe:slide-in-from-right-3 duration-300">
                             <div className="grid gap-4 sm:grid-cols-2">
                                 <div>
                                     <label className="mb-1.5 ml-1 block text-xs font-bold text-slate-500">账号前缀</label>

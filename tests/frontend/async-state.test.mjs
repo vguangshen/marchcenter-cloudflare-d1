@@ -62,6 +62,74 @@ after(async () => {
     await new Promise(resolve => server?.close(resolve));
 });
 
+test('competition tabs resize the dialog from its current height and hold it while records load', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'no-preference' });
+    try {
+        await page.addInitScript(() => {
+            window.__testApiOverride = async (_method, path) => {
+                if (path === '/competition-events/cards') return { cards: [{ id: 1, title: '竞赛卡片测试' }] };
+                if (path.startsWith('/competition-events/teachers?')) return { teachers: [{ id: 1, username: 'teacher-a' }] };
+                if (path === '/competition-events/manage') {
+                    await new Promise(resolve => { window.__releaseRecords = resolve; });
+                    return { events: [] };
+                }
+                return {};
+            };
+        });
+        await page.goto(`${origin}/?mode=competition-events`);
+        await page.addStyleTag({ path: path.resolve('src/styles/cloudflare-components.css') });
+        await page.addStyleTag({ path: path.resolve('src/components/competition-events/competitionEvents.css') });
+        const dialog = page.getByRole('dialog');
+        const className = dialog.getByPlaceholder('例如春季技能赛 A 班');
+        await dialog.getByText('teacher-a', { exact: true }).waitFor();
+        await className.fill('竞赛动画测试班');
+        await page.waitForFunction(() => document.querySelector('[role="dialog"]').getAnimations().length === 0);
+        const initialHeight = await dialog.evaluate(element => element.offsetHeight);
+        await dialog.getByRole('button', { name: '竞赛记录', exact: true }).click();
+        await page.waitForFunction(() => typeof window.__releaseRecords === 'function');
+        assert.equal(await dialog.evaluate(element => element.offsetHeight), initialHeight);
+        assert.equal(await className.isVisible(), false);
+
+        const sizes = await dialog.evaluate(async element => {
+            window.__releaseRecords();
+            async function nextHeightAnimation(previous) {
+                const end = performance.now() + 1500;
+                while (performance.now() < end) {
+                    await new Promise(requestAnimationFrame);
+                    const animation = element.getAnimations().find(candidate => (
+                        candidate !== previous && candidate.effect.getKeyframes()[0].height
+                    ));
+                    if (animation) return animation;
+                }
+                throw new Error('Dialog did not start a height animation');
+            }
+            const shrink = await nextHeightAnimation();
+            shrink.pause();
+            shrink.currentTime = 100;
+            const mid = element.offsetHeight;
+            const target = Number.parseFloat(shrink.effect.getKeyframes()[1].height);
+            const footer = element.querySelector('footer');
+            const midFooter = footer.getBoundingClientRect().top;
+            element.querySelector('.competition-event-tabs button').click();
+            const grow = await nextHeightAnimation(shrink);
+            grow.pause();
+            grow.currentTime = 0;
+            const reversedFrom = element.offsetHeight;
+            grow.currentTime = 100;
+            const reversedMid = element.offsetHeight;
+            const reversedFooter = footer.getBoundingClientRect().top;
+            grow.finish();
+            return { target, mid, midFooter, reversedFrom, reversedMid, reversedFooter, final: element.offsetHeight };
+        });
+        assert.ok(sizes.mid < initialHeight && sizes.mid > sizes.target);
+        assert.ok(Math.abs(sizes.reversedFrom - sizes.mid) <= 2);
+        assert.ok(sizes.reversedMid > sizes.reversedFrom && sizes.reversedMid < sizes.final);
+        assert.ok(sizes.reversedFooter > sizes.midFooter);
+        assert.equal(sizes.final, initialHeight);
+        assert.equal(await className.inputValue(), '竞赛动画测试班');
+    } finally { await page.close(); }
+});
+
 test('refreshing page two of a teacher’s students keeps the open action panel and reconciles transfers', async () => {
     const page = await browser.newPage();
     try {

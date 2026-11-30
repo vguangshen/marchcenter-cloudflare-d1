@@ -1,6 +1,7 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Check, Flag, GraduationCap, Loader2, RefreshCw, Search, Timer, Trophy, Users, X } from 'lucide-react';
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
+import { useModalSizeTransition } from '../../hooks/useModalSizeTransition';
 import { api } from '../../utils/api';
 import LoadErrorNotice from '../feedback/LoadErrorNotice';
 import { SSO_METHOD_OPTIONS } from '../modals/competitionEditConfig';
@@ -116,6 +117,7 @@ export default function CompetitionEventsManager({ onClose, onEnterTeacher }) {
     const cardSearchRef = useRef(null);
     const recordsTabRef = useRef(null);
     const bodyRef = useRef(null);
+    const contentRef = useRef(null);
     const [tab, setTab] = useState('publish');
     const [cardsResult, setCardsResult] = useState(null);
     const [eventsResult, setEventsResult] = useState(null);
@@ -138,6 +140,8 @@ export default function CompetitionEventsManager({ onClose, onEnterTeacher }) {
     const teacherLauncher = useRef(null);
     const close = () => { if (!writer.current) onClose(); };
     const dialogRef = useModalAccessibility(true, close, { initialFocusRef: cardSearchRef });
+    const publishActive = tab === 'publish';
+    useModalSizeTransition(dialogRef, contentRef, { holdHeight: !publishActive && !eventsResult });
     const cards = cardsResult?.items || [];
     const events = eventsResult?.items || [];
     const pending = Boolean(writing);
@@ -178,7 +182,7 @@ export default function CompetitionEventsManager({ onClose, onEnterTeacher }) {
     }, [eventsRevision, tab]);
 
     useEffect(() => () => writer.current?.abort(), []);
-    useEffect(() => { bodyRef.current?.scrollTo({ top: 0 }); }, [tab]);
+    useLayoutEffect(() => { bodyRef.current?.scrollTo({ top: 0 }); }, [tab]);
 
     function selectCard(cardId) {
         setCompetitionId(cardId);
@@ -288,11 +292,10 @@ export default function CompetitionEventsManager({ onClose, onEnterTeacher }) {
         }
     }
 
-    const publishActive = tab === 'publish';
     return (
         <div className="mc-modal-backdrop mc-modal-backdrop--top" onMouseDown={event => { if (event.target === event.currentTarget) close(); }}>
             <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
-                className="mc-modal mc-modal--medium competition-event-modal">
+                className="mc-modal mc-modal--medium mc-modal--resizable competition-event-modal">
                 <header className="mc-modal__header">
                     <div className="flex min-w-0 items-center gap-3">
                         <span className="competition-event-mark"><Trophy aria-hidden="true" className="h-5 w-5" /></span>
@@ -310,11 +313,11 @@ export default function CompetitionEventsManager({ onClose, onEnterTeacher }) {
                     <button ref={recordsTabRef} type="button" aria-pressed={!publishActive} disabled={pending}
                         onClick={() => switchTab('manage')}>竞赛记录</button>
                 </div>
-                <div ref={bodyRef} className="mc-modal__body space-y-3">
-                    {status && <p className="mc-alert mc-alert--success" role="status">{status}</p>}
-                    <LoadErrorNotice compact message={actionError} />
-                    {publishActive ? (
-                        <form id={formId} onSubmit={publish} className="space-y-4">
+                <div ref={bodyRef} className="mc-modal__body">
+                    <div ref={contentRef} className="mc-modal__content space-y-3">
+                        {status && <p className="mc-alert mc-alert--success" role="status">{status}</p>}
+                        <LoadErrorNotice compact message={actionError} />
+                        <form id={formId} onSubmit={publish} hidden={!publishActive} className="mc-modal__pane--enter space-y-4">
                             <div className="grid items-start gap-3 sm:grid-cols-2">
                                 <section className="competition-event-picker" aria-label="选择竞赛卡片">
                                     <div className="competition-event-picker__heading">
@@ -389,111 +392,112 @@ export default function CompetitionEventsManager({ onClose, onEnterTeacher }) {
                                 <span>管理员使用专用教师账号管理该班，受邀的 mcgo 教师使用该班的学生账号参赛。</span>
                             </p>
                         </form>
-                    ) : (
-                        <div className="space-y-2" aria-busy={!eventsResult}>
-                            {!eventsResult && <p className="competition-event-empty" role="status">正在读取竞赛记录…</p>}
-                            {eventsResult?.error && <LoadErrorNotice compact message={eventsResult.error}
-                                onRetry={() => { setEventsResult(null); setEventsRevision(count => count + 1); }} />}
-                            {eventsResult?.items && events.length === 0 && <p className="competition-event-empty">还没有已开启的竞赛。</p>}
-                            {events.map(event => {
-                                const active = event.status === 'open';
-                                const failed = event.status === 'failed';
-                                const canEnd = active || failed || event.status === 'inactive';
-                                const hasStarted = Boolean(event.startedAt || event.expiresAt);
-                                const canEnterTeacher = active && event.className && event.canEnterTeacher !== false && onEnterTeacher;
-                                const teacherLaunchPending = teacherLaunch?.id === event.id && teacherLaunch.pending;
-                                const isPreparing = writing === `${ROOT}/${event.id}/prepare`;
-                                const label = {
-                                    open: '进行中', expired: '已到期', inactive: '入口已变更', closed: '已结束',
-                                    preparing: '创建中', failed: '创建失败'
-                                }[event.status];
-                                return (
-                                    <article key={event.id} className="competition-event-record">
-                                        <div className="flex flex-wrap items-start gap-2">
-                                            <div className="min-w-0 flex-1">
-                                                <h3 className="break-words font-extrabold">{event.title}</h3>
-                                                <p className="mt-1 break-words text-xs text-[var(--mc-color-muted)]">{event.cardTitle} · {event.teacherCount} 位参赛教师</p>
-                                                {event.className && (
-                                                    <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-                                                        <div className="flex min-w-0 gap-1.5">
-                                                            <dt className="shrink-0 text-[var(--mc-color-muted)]">班级</dt>
-                                                            <dd className="wrap-anywhere font-semibold">{event.className}</dd>
-                                                        </div>
-                                                        {event.platformClassName && event.platformClassName !== event.className && (
+                        {!publishActive && (
+                            <div className={eventsResult ? 'mc-modal__pane--enter space-y-2' : 'space-y-2'} aria-busy={!eventsResult}>
+                                {!eventsResult && <p className="competition-event-empty" role="status">正在读取竞赛记录…</p>}
+                                {eventsResult?.error && <LoadErrorNotice compact message={eventsResult.error}
+                                    onRetry={() => { setEventsResult(null); setEventsRevision(count => count + 1); }} />}
+                                {eventsResult?.items && events.length === 0 && <p className="competition-event-empty">还没有已开启的竞赛。</p>}
+                                {events.map(event => {
+                                    const active = event.status === 'open';
+                                    const failed = event.status === 'failed';
+                                    const canEnd = active || failed || event.status === 'inactive';
+                                    const hasStarted = Boolean(event.startedAt || event.expiresAt);
+                                    const canEnterTeacher = active && event.className && event.canEnterTeacher !== false && onEnterTeacher;
+                                    const teacherLaunchPending = teacherLaunch?.id === event.id && teacherLaunch.pending;
+                                    const isPreparing = writing === `${ROOT}/${event.id}/prepare`;
+                                    const label = {
+                                        open: '进行中', expired: '已到期', inactive: '入口已变更', closed: '已结束',
+                                        preparing: '创建中', failed: '创建失败'
+                                    }[event.status];
+                                    return (
+                                        <article key={event.id} className="competition-event-record">
+                                            <div className="flex flex-wrap items-start gap-2">
+                                                <div className="min-w-0 flex-1">
+                                                    <h3 className="break-words font-extrabold">{event.title}</h3>
+                                                    <p className="mt-1 break-words text-xs text-[var(--mc-color-muted)]">{event.cardTitle} · {event.teacherCount} 位参赛教师</p>
+                                                    {event.className && (
+                                                        <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
                                                             <div className="flex min-w-0 gap-1.5">
-                                                                <dt className="shrink-0 text-[var(--mc-color-muted)]">平台班级</dt>
-                                                                <dd className="wrap-anywhere font-mono">{event.platformClassName}</dd>
+                                                                <dt className="shrink-0 text-[var(--mc-color-muted)]">班级</dt>
+                                                                <dd className="wrap-anywhere font-semibold">{event.className}</dd>
                                                             </div>
+                                                            {event.platformClassName && event.platformClassName !== event.className && (
+                                                                <div className="flex min-w-0 gap-1.5">
+                                                                    <dt className="shrink-0 text-[var(--mc-color-muted)]">平台班级</dt>
+                                                                    <dd className="wrap-anywhere font-mono">{event.platformClassName}</dd>
+                                                                </div>
+                                                            )}
+                                                            {event.teacherAccountName && (
+                                                                <div className="flex min-w-0 gap-1.5">
+                                                                    <dt className="shrink-0 text-[var(--mc-color-muted)]">教师账号</dt>
+                                                                    <dd className="wrap-anywhere font-mono">{event.teacherAccountName}</dd>
+                                                                </div>
+                                                            )}
+                                                            {event.ssoConfiguration && (
+                                                                <div className="flex min-w-0 gap-1.5">
+                                                                    <dt className="shrink-0 text-[var(--mc-color-muted)]">免密配置</dt>
+                                                                    <dd className="wrap-anywhere">{ssoProfileLabel(event.ssoConfiguration)}</dd>
+                                                                </div>
+                                                            )}
+                                                        </dl>
+                                                    )}
+                                                </div>
+                                                <span className="competition-event-status" data-active={active}>{label}</span>
+                                            </div>
+                                            {event.teacherNames?.length > 0 && (
+                                                <details className="mt-2 text-xs text-[var(--mc-color-muted)]">
+                                                    <summary className="w-fit cursor-pointer font-semibold">查看参赛名单</summary>
+                                                    <p className="mt-1 break-words leading-5">{event.teacherNames.join('、')}</p>
+                                                </details>
+                                            )}
+                                            {active && event.className && event.canEnterTeacher === false && (
+                                                <p className="mt-2 text-xs text-[var(--mc-color-muted)]">由创建者进入教师端。</p>
+                                            )}
+                                            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                                                <p className="flex items-center gap-1.5 text-xs text-[var(--mc-color-muted)]">
+                                                    <Timer className="h-3.5 w-3.5" aria-hidden="true" />
+                                                    {hasStarted ? `${dateLabel(event.startedAt || event.createdAt)} 开启 · ${dateLabel(event.expiresAt)} 截止` : `${dateLabel(event.createdAt)} 提交`}
+                                                </p>
+                                                {confirmId !== event.id && (canEnterTeacher || canEnd || event.canRetry) && (
+                                                    <div className="ml-auto flex flex-wrap justify-end gap-2">
+                                                        {event.canRetry && (
+                                                            <button type="button" className="mc-button mc-button--accent mc-button--compact"
+                                                                disabled={pending} onClick={() => retryPreparation(event)}>
+                                                                {isPreparing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
+                                                                {isPreparing ? '正在创建…' : '重试创建'}
+                                                            </button>
                                                         )}
-                                                        {event.teacherAccountName && (
-                                                            <div className="flex min-w-0 gap-1.5">
-                                                                <dt className="shrink-0 text-[var(--mc-color-muted)]">教师账号</dt>
-                                                                <dd className="wrap-anywhere font-mono">{event.teacherAccountName}</dd>
-                                                            </div>
+                                                        {canEnterTeacher && (
+                                                            <button type="button" className="mc-button mc-button--accent mc-button--compact"
+                                                                disabled={pending || Boolean(teacherLaunch?.pending)} onClick={() => { void enterTeacher(event); }}>
+                                                                {teacherLaunchPending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ArrowUpRight className="h-4 w-4" aria-hidden="true" />}
+                                                                {teacherLaunchPending ? '正在打开…' : '进入教师端'}
+                                                            </button>
                                                         )}
-                                                        {event.ssoConfiguration && (
-                                                            <div className="flex min-w-0 gap-1.5">
-                                                                <dt className="shrink-0 text-[var(--mc-color-muted)]">免密配置</dt>
-                                                                <dd className="wrap-anywhere">{ssoProfileLabel(event.ssoConfiguration)}</dd>
-                                                            </div>
-                                                        )}
-                                                    </dl>
+                                                        {canEnd && <button type="button" className="mc-button mc-button--secondary mc-button--compact"
+                                                            disabled={pending || Boolean(teacherLaunchPending)} onClick={() => setConfirmId(event.id)}>{failed ? '取消创建' : '结束竞赛'}</button>}
+                                                    </div>
                                                 )}
                                             </div>
-                                            <span className="competition-event-status" data-active={active}>{label}</span>
-                                        </div>
-                                        {event.teacherNames?.length > 0 && (
-                                            <details className="mt-2 text-xs text-[var(--mc-color-muted)]">
-                                                <summary className="w-fit cursor-pointer font-semibold">查看参赛名单</summary>
-                                                <p className="mt-1 break-words leading-5">{event.teacherNames.join('、')}</p>
-                                            </details>
-                                        )}
-                                        {active && event.className && event.canEnterTeacher === false && (
-                                            <p className="mt-2 text-xs text-[var(--mc-color-muted)]">由创建者进入教师端。</p>
-                                        )}
-                                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                                            <p className="flex items-center gap-1.5 text-xs text-[var(--mc-color-muted)]">
-                                                <Timer className="h-3.5 w-3.5" aria-hidden="true" />
-                                                {hasStarted ? `${dateLabel(event.startedAt || event.createdAt)} 开启 · ${dateLabel(event.expiresAt)} 截止` : `${dateLabel(event.createdAt)} 提交`}
-                                            </p>
-                                            {confirmId !== event.id && (canEnterTeacher || canEnd || event.canRetry) && (
-                                                <div className="ml-auto flex flex-wrap justify-end gap-2">
-                                                    {event.canRetry && (
-                                                        <button type="button" className="mc-button mc-button--accent mc-button--compact"
-                                                            disabled={pending} onClick={() => retryPreparation(event)}>
-                                                            {isPreparing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
-                                                            {isPreparing ? '正在创建…' : '重试创建'}
-                                                        </button>
-                                                    )}
-                                                    {canEnterTeacher && (
-                                                        <button type="button" className="mc-button mc-button--accent mc-button--compact"
-                                                            disabled={pending || Boolean(teacherLaunch?.pending)} onClick={() => { void enterTeacher(event); }}>
-                                                            {teacherLaunchPending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ArrowUpRight className="h-4 w-4" aria-hidden="true" />}
-                                                            {teacherLaunchPending ? '正在打开…' : '进入教师端'}
-                                                        </button>
-                                                    )}
-                                                    {canEnd && <button type="button" className="mc-button mc-button--secondary mc-button--compact"
-                                                        disabled={pending || Boolean(teacherLaunchPending)} onClick={() => setConfirmId(event.id)}>{failed ? '取消创建' : '结束竞赛'}</button>}
+                                            {teacherLaunch?.id === event.id && teacherLaunch.error && (
+                                                <div className="mt-2"><LoadErrorNotice compact message={teacherLaunch.error} /></div>
+                                            )}
+                                            {confirmId === event.id && canEnd && (
+                                                <div className="mt-2 flex flex-wrap items-center justify-end gap-2 border-t border-[var(--mc-color-border)] pt-2">
+                                                    <p className="mr-auto text-xs text-[var(--mc-color-muted)]">{failed ? '取消后，这条记录将无法继续创建班级。' : '结束后将关闭本场竞赛的教师端和学生端入口。'}</p>
+                                                    <button type="button" className="mc-button mc-button--secondary mc-button--compact" disabled={pending}
+                                                        onClick={() => setConfirmId(null)}>取消</button>
+                                                    <button type="button" className="mc-button mc-button--danger mc-button--compact" disabled={pending}
+                                                        onClick={() => endEvent(event)}>{failed ? '确认取消' : '确认结束'}</button>
                                                 </div>
                                             )}
-                                        </div>
-                                        {teacherLaunch?.id === event.id && teacherLaunch.error && (
-                                            <div className="mt-2"><LoadErrorNotice compact message={teacherLaunch.error} /></div>
-                                        )}
-                                        {confirmId === event.id && canEnd && (
-                                            <div className="mt-2 flex flex-wrap items-center justify-end gap-2 border-t border-[var(--mc-color-border)] pt-2">
-                                                <p className="mr-auto text-xs text-[var(--mc-color-muted)]">{failed ? '取消后，这条记录将无法继续创建班级。' : '结束后将关闭本场竞赛的教师端和学生端入口。'}</p>
-                                                <button type="button" className="mc-button mc-button--secondary mc-button--compact" disabled={pending}
-                                                    onClick={() => setConfirmId(null)}>取消</button>
-                                                <button type="button" className="mc-button mc-button--danger mc-button--compact" disabled={pending}
-                                                    onClick={() => endEvent(event)}>{failed ? '确认取消' : '确认结束'}</button>
-                                            </div>
-                                        )}
-                                    </article>
-                                );
-                            })}
-                        </div>
-                    )}
+                                        </article>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
                 </div>
                 <footer className="mc-modal__footer">
                     <button type="button" className="mc-button mc-button--secondary" disabled={pending} onClick={close}>关闭</button>

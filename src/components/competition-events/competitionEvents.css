@@ -34,6 +34,16 @@
     color: var(--mc-color-accent);
 }
 
+.competition-event-modal .mc-modal__body {
+    scrollbar-gutter: stable;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .competition-event-tabs > button {
+        transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
+    }
+}
+
 .competition-event-tabs > button:focus-visible,
 .competition-event-tag:focus-visible {
     outline: 2px solid var(--mc-color-accent);

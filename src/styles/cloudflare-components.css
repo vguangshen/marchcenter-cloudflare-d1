@@ -359,6 +359,21 @@
 .mc-modal--wide {
   max-width:64rem
 }
+.mc-modal--resizable {
+  height:var(--mc-modal-held-height,auto)
+}
+.mc-modal__content {
+  display:flow-root
+}
+@media (prefers-reduced-motion:no-preference) {
+  .mc-modal__pane--enter {
+    animation:mc-modal-pane-in 220ms cubic-bezier(.22,1,.36,1)
+  }
+}
+@keyframes mc-modal-pane-in {
+  from { opacity:.35; transform:translateY(4px) }
+  to { opacity:1; transform:translateY(0) }
+}
 .mc-modal__header {
   border-bottom:1px solid var(--mc-color-border);
   background:var(--mc-color-surface-muted);
