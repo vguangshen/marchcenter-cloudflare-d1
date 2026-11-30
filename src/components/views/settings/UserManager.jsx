@@ -181,6 +181,7 @@ const UserManager = ({
                     <Users aria-hidden="true" className="h-6 w-6 text-indigo-600 dark:text-indigo-400" />
                     <h2 className="text-2xl font-black text-slate-900">用户管理</h2>
                 </div>
+                <p role="status" className="text-xs font-semibold text-slate-500">{loading ? '正在读取账号…' : `${appliedSearch ? '匹配' : '共'} ${total} 个账号`}</p>
             </div>
 
             <div className="user-directory-toolbar mb-3 flex flex-wrap items-center gap-2">
@@ -200,8 +201,7 @@ const UserManager = ({
                         <Trash2 className="h-4 w-4" aria-hidden="true" />删除此组
                     </button>
                 )}
-                <p role="status" className="ml-auto text-xs font-semibold text-slate-500">{loading ? '正在读取账号…' : `${appliedSearch ? '匹配' : '共'} ${total} 个账号`}</p>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="ml-auto flex flex-wrap items-center gap-2">
                     <button type="button" onClick={onAdd} disabled={bulkDeleting}
                         className={`user-toolbar-btn disabled:opacity-50 ${PRIMARY_BTN}`}><UserPlus className="h-4 w-4" />新增账号</button>
                     {!selecting ? (
