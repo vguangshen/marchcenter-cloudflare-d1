@@ -594,7 +594,9 @@ export default function Dashboard({ auth, site, appearance }) {
         return Object.entries(groups).sort((a, b) => a[0].localeCompare(b[0]));
     }, [competitionLinks]);
 
-    const showCategoryArrange = links.length > 1;
+    // Arranging only reorders competition cards; agent tasks have their own modules.
+    const showCategoryArrange = useMemo(
+        () => links.filter(link => link.ssoMethod !== 'paasV2').length > 1, [links]);
     // Category switching is a FLIP glide on the live cards rather than a
     // full-page View Transition: a View Transition freezes the page into a
     // snapshot that swallows clicks until it ends, so a quick second click
@@ -1087,9 +1089,12 @@ export default function Dashboard({ auth, site, appearance }) {
                                             if (event.target === event.currentTarget && event.animationName === 'competition-content-reveal') completeLinksReveal();
                                         }}
                                     >
-                                        {orderedCompetitionCards.length === 0 ? (
-                                            <div className="flex min-h-[300px] items-center justify-center rounded-[2rem] border border-dashed border-slate-300 bg-white/30 text-sm font-bold text-slate-500 dark:border-slate-700 dark:bg-slate-900/30">暂无可显示的竞赛卡片</div>
-                                        ) : (
+                                        {/* The container stays mounted even when empty: its reveal animation ends the loading phase. */}
+                                        {orderedCompetitionCards.length === 0 ? (agentPlatformGroups.length === 0 && (
+                                            <div className="flex min-h-[300px] items-center justify-center rounded-[2rem] border border-dashed border-slate-300 bg-white/30 px-6 text-center text-sm font-bold text-slate-500 dark:border-slate-700 dark:bg-slate-900/30">
+                                                {searchTerm.trim() ? `没有找到与「${searchTerm.trim()}」匹配的竞赛卡片或智能体任务` : '暂无可显示的竞赛卡片或智能体任务'}
+                                            </div>
+                                        )) : (
                                             <div className="competition-flow-items grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
                                                 {orderedCompetitionCards.map(({ link, section, index, breakBefore }) => (
                                                     <React.Fragment key={link.id}>
@@ -1143,7 +1148,7 @@ export default function Dashboard({ auth, site, appearance }) {
                                 )}
 
                                 {agentPlatformGroups.length > 0 && (
-                                    <div className="agent-task-modules mt-8 space-y-6">
+                                    <div className={`agent-task-modules space-y-6 ${orderedCompetitionCards.length ? 'mt-8' : ''}`}>
                                         <LoadErrorNotice message={agentPlatformsLoadError} onRetry={() => loadAgentPlatforms().catch(error => setAgentPlatformsLoadError(error.message))} compact />
                                         <div className="flex items-center justify-between">
                                             <h2 className="text-lg font-black text-slate-800 dark:text-white">智能体任务</h2>

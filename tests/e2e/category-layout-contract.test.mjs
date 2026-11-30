@@ -13,7 +13,8 @@ const styles = await readFile(new URL('../../src/index.css', import.meta.url), '
 
 test('category arrangement defaults flat and groups every card count only after the user enables it', () => {
     assert.match(app, /const \[categoryArrangeEnabled, setCategoryArrangeEnabled\] = useState\(false\)/);
-    assert.match(app, /const showCategoryArrange = links\.length > 1/);
+    // Arranging only reorders competition cards, so agent tasks never count toward it.
+    assert.match(app, /const showCategoryArrange = useMemo\(\s*\(\) => links\.filter\(link => link\.ssoMethod !== 'paasV2'\)\.length > 1/);
     assert.match(app, /if \(!categoryArrangeEnabled\) return competitionLinks\.map/);
     assert.match(app, /groupedLinks\.flatMap/);
     assert.doesNotMatch(app, /marchcenter_category_arrange/);
@@ -25,6 +26,15 @@ test('category arrangement defaults flat and groups every card count only after 
     assert.match(app, /breakBefore && <div className="competition-category-break"/);
     assert.match(styles, /\.competition-category-break \{[^}]*grid-column: 1 \/ -1/);
     assert.match(styles, /\.competition-flow-card \{[\s\S]*width: 280px/);
+});
+
+test('the empty state appears only when neither competition cards nor agent tasks are visible', () => {
+    assert.match(app, /orderedCompetitionCards\.length === 0 \? \(agentPlatformGroups\.length === 0 && \(/);
+    assert.match(app, /匹配的竞赛卡片或智能体任务/);
+    assert.match(app, /'暂无可显示的竞赛卡片或智能体任务'/);
+    assert.doesNotMatch(app, />暂无可显示的竞赛卡片</);
+    // Without competition cards the agent modules sit at the top of the content.
+    assert.match(app, /agent-task-modules space-y-6 \$\{orderedCompetitionCards\.length \? 'mt-8' : ''\}/);
 });
 
 test('category switching glides live cards and keeps the page clickable', () => {
