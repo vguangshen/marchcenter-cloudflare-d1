@@ -1,4 +1,5 @@
 import { getEnv } from '../config/runtime.js';
+import pool from '../config/db.js';
 
 const MAX_FILES_PER_MESSAGE = 5;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -111,6 +112,51 @@ function attachmentBucket() {
     const bucket = getEnv('TICKET_FILES', null);
     if (!bucket || typeof bucket.put !== 'function') throw httpError(503, '附件存储暂不可用，请稍后再试');
     return bucket;
+}
+
+// These statements run in the same D1 batch as deleting the user. Only
+// records owned by the affected user cascade away; staff replies elsewhere
+// retain their files even if the uploader's account is deleted.
+export function queueDeletedUserAttachments(ids) {
+    const retention = Number(getEnv('ATTACHMENT_RETENTION_DAYS', '30'));
+    const days = Number.isSafeInteger(retention) && retention >= 0 ? retention : 30;
+    const dueAt = Date.now() + days * 86_400_000;
+    return [
+        [`INSERT OR REPLACE INTO private_attachment_cleanup (object_key, generation, due_at)
+          SELECT a.object_key, hex(randomblob(16)), ? FROM support_ticket_attachments a
+          JOIN support_tickets t ON t.id = a.ticket_id
+          WHERE t.user_id IN (SELECT value FROM json_each(?))`, [dueAt, JSON.stringify(ids)]],
+        [`INSERT OR REPLACE INTO private_attachment_cleanup (object_key, generation, due_at)
+          SELECT a.object_key, hex(randomblob(16)), ? FROM support_chat_attachments a
+          JOIN support_chat_messages m ON m.id = a.message_id
+          JOIN support_chat_conversations c ON c.id = m.conversation_id
+          WHERE c.user_id IN (SELECT value FROM json_each(?))`, [dueAt, JSON.stringify(ids)]]
+    ];
+}
+
+export async function cleanDeletedUserAttachments(now = Date.now()) {
+    // Bound each run. The R2 API accepts up to 1,000 keys in one call.
+    const [due] = await pool.query(`SELECT q.object_key, q.generation,
+        (EXISTS (SELECT 1 FROM support_ticket_attachments t WHERE t.object_key = q.object_key)
+        OR EXISTS (SELECT 1 FROM support_chat_attachments c WHERE c.object_key = q.object_key)) AS referenced
+        FROM private_attachment_cleanup q WHERE q.due_at <= ? ORDER BY q.due_at, q.object_key LIMIT 500`, [now]);
+    if (!due.length) return 0;
+    const orphaned = due.filter(row => !row.referenced);
+    if (orphaned.length) {
+        try {
+            await attachmentBucket().delete(orphaned.map(row => row.object_key));
+        } catch (error) {
+            // Move this batch behind other ready entries; failed/partial R2
+            // deletions remain safe to retry because object keys are unique.
+            await pool.query(`UPDATE private_attachment_cleanup SET due_at = ?
+                WHERE generation IN (SELECT value FROM json_each(?))`,
+            [now + 3_600_000, JSON.stringify(orphaned.map(row => row.generation))]);
+            throw error;
+        }
+    }
+    await pool.query(`DELETE FROM private_attachment_cleanup
+        WHERE generation IN (SELECT value FROM json_each(?))`, [JSON.stringify(due.map(row => row.generation))]);
+    return orphaned.length;
 }
 
 export async function saveWithAttachments(prefix, files, save) {

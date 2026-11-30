@@ -85,7 +85,16 @@ window.__testApi = async (method, url, body, requestToken) => {
         window.__profileUser = { ...window.__profileUser, ...body };
         return { success: true, user: window.__profileUser };
     }
+    if (method === 'POST' && url === '/users/me/email/code') {
+        window.__emailCodeSentTo = body.email;
+        return { success: true, retryAfter: 60 };
+    }
     if (method === 'PATCH' && url === '/users/me/email') {
+        if (body.email !== window.__emailCodeSentTo || body.code !== '246810') {
+            const error = new Error('邮箱验证码无效或已过期');
+            error.status = 400;
+            throw error;
+        }
         window.__profileUser = { ...window.__profileUser, email: body.email.toLowerCase() };
         return { user: window.__profileUser };
     }

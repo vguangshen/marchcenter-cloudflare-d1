@@ -4,12 +4,12 @@ import { api } from '../../utils/api';
 import { prefersReducedMotion } from '../../utils/motionPreferences';
 import { getTabToken } from '../../utils/tabSession';
 import LoadErrorNotice from '../feedback/LoadErrorNotice';
+import { dateLabel } from './competitionEventDisplay';
 
 const ROOT = '/competition-events';
 const POLL_MS = 20_000;
 const AUTO_COLLAPSE_MS = 10_000;
 const COLLAPSE_ANIMATION_MS = 220;
-const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 
 /**
  * One clock drives both the seconds label and the bar, and it only advances
@@ -94,6 +94,7 @@ export default function TeacherCompetitionNotice({ token, onEnter }) {
         if (!token) return undefined;
         const controller = new AbortController();
         let pending = false;
+        let boundaryTimer;
         const refresh = async () => {
             if (pending || document.visibilityState !== 'visible' || getTabToken() !== token) return;
             pending = true;
@@ -101,6 +102,11 @@ export default function TeacherCompetitionNotice({ token, onEnter }) {
                 const data = await api.get(`${ROOT}/mine`, { signal: controller.signal, retry: 0 });
                 if (controller.signal.aborted || getTabToken() !== token) return;
                 const current = data.events || [];
+                window.clearTimeout(boundaryTimer);
+                const now = data.serverNow ?? Date.now();
+                const transitions = current.map(event => Date.parse(event.status === 'scheduled' ? event.startedAt : event.expiresAt) - now)
+                    .filter(ms => ms > 0 && ms < POLL_MS);
+                if (transitions.length) boundaryTimer = window.setTimeout(refresh, Math.min(...transitions) + 30);
                 if (handled.current.token !== token) handled.current = { token, ids: new Set(), introduced: false };
                 const incoming = current.filter(event => !event.seenAt && !handled.current.ids.has(event.id));
                 for (const event of incoming) handled.current.ids.add(event.id);
@@ -126,6 +132,7 @@ export default function TeacherCompetitionNotice({ token, onEnter }) {
         return () => {
             controller.abort();
             window.clearInterval(timer);
+            window.clearTimeout(boundaryTimer);
             document.removeEventListener('visibilitychange', refresh);
         };
     }, [token]);
@@ -161,7 +168,6 @@ export default function TeacherCompetitionNotice({ token, onEnter }) {
     }
 
     function dismiss() {
-        markSeen(events);
         collapse({ restoreFocus: true });
     }
 
@@ -170,7 +176,7 @@ export default function TeacherCompetitionNotice({ token, onEnter }) {
     }
 
     async function enter(event) {
-        if (launching.current?.token === token) return;
+        if (launching.current?.token === token || event.status === 'scheduled') return;
         const request = { token, id: event.id };
         launching.current = request;
         setLaunch({ ...request, pending: true });
@@ -216,6 +222,7 @@ export default function TeacherCompetitionNotice({ token, onEnter }) {
                         {events.map(event => {
                             const expiry = new Date(event.expiresAt);
                             const busy = activeLaunch?.id === event.id && activeLaunch.pending;
+                            const scheduled = event.status === 'scheduled';
                             return (
                                 <li key={event.id}>
                                     <div className="flex items-start justify-between gap-2">
@@ -231,19 +238,22 @@ export default function TeacherCompetitionNotice({ token, onEnter }) {
                                         </div>
                                     </div>
                                     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--mc-color-muted)]">
+                                        {event.scheduled && event.startedAt && <time dateTime={event.startedAt}>{dateLabel(event.startedAt)} 开始</time>}
                                         {event.expiresAt && Number.isFinite(expiry.getTime()) && (
                                             <span className="inline-flex items-center gap-1"><Timer className="h-3.5 w-3.5" aria-hidden="true" />
-                                                <time dateTime={expiry.toISOString()}>{dateFormat.format(expiry)} 截止</time></span>
+                                                <time dateTime={expiry.toISOString()}>{dateLabel(expiry)} 截止（北京时间）</time></span>
                                         )}
                                     </div>
                                     {activeLaunch?.id === event.id && activeLaunch.error && (
                                         <div className="mt-2"><LoadErrorNotice compact message={activeLaunch.error} /></div>
                                     )}
                                     <button type="button" className="mc-button mc-button--accent mc-button--compact mt-2 w-full"
-                                        disabled={Boolean(activeLaunch?.pending)} onClick={() => { void enter(event); }}>
+                                        disabled={Boolean(activeLaunch?.pending) || scheduled} onClick={() => { void enter(event); }}>
                                         {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ArrowUpRight className="h-4 w-4" aria-hidden="true" />}
-                                        {busy ? '正在打开…' : '进入学生端'}
+                                        {busy ? '正在打开…' : scheduled ? '尚未开赛' : '进入学生端'}
                                     </button>
+                                    {!event.seenAt && <button type="button" className="mc-button mc-button--ghost mc-button--compact mt-1 w-full"
+                                        onClick={() => markSeen([event])}>标记已读</button>}
                                 </li>
                             );
                         })}
@@ -257,7 +267,7 @@ export default function TeacherCompetitionNotice({ token, onEnter }) {
                 </section>
             ) : (
                 <button ref={edgeTab} type="button" className="mc-edge-tab mc-glass" data-attention={unread > 0 || undefined}
-                    aria-expanded={false} aria-label={`竞赛通知：${events.length} 场可进入竞赛，点击展开`}
+                    aria-expanded={false} aria-label={`竞赛通知：${events.length} 场受邀竞赛，点击展开`}
                     onClick={expand}>
                     <span className="mc-edge-tab__icon">
                         <Bell className="h-4 w-4" aria-hidden="true" />

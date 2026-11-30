@@ -3,11 +3,11 @@ import { Loader2, Search, Trash2, X } from 'lucide-react';
 import { GLASS_INPUT } from '../../constants/config';
 import { confirmAction, notify } from '../../utils/uiFeedback';
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
-import { usePagedUsers } from '../../hooks/usePagedUsers';
+import { usePagedUsers, useUserDirectoryCache } from '../../hooks/usePagedUsers';
 
 const ROLE_LABELS = { admin: '管理员', teacher: '教师', student: '学生', user: '学生' };
 
-const DeleteUserModal = ({ isOpen, onClose, onDelete }) => {
+const DeleteUserModal = ({ isOpen, onClose, onDelete, currentUser, listRevision }) => {
     const [selectedIds, setSelectedIds] = useState([]);
     const [filterText, setFilterText] = useState('');
     const [search, setSearch] = useState('');
@@ -15,7 +15,8 @@ const DeleteUserModal = ({ isOpen, onClose, onDelete }) => {
     const dialogRef = useModalAccessibility(isOpen, onClose);
 
     const searchPending = search !== filterText.trim();
-    const page = usePagedUsers(new URLSearchParams({ view: 'candidates', search }).toString(), { enabled: isOpen && !searchPending });
+    const cache = useUserDirectoryCache(currentUser, listRevision);
+    const page = usePagedUsers(cache, new URLSearchParams({ view: 'candidates', search }).toString(), { enabled: isOpen && !searchPending });
     const filteredUsers = page.users;
     const filteredIds = useMemo(() => filteredUsers.map(user => user.id), [filteredUsers]);
     const allFilteredSelected = filteredIds.length > 0 && filteredIds.every(id => selectedIds.includes(id));
@@ -30,7 +31,7 @@ const DeleteUserModal = ({ isOpen, onClose, onDelete }) => {
         setSelectedIds([]);
         setFilterText('');
         setLoading(false);
-    }, [isOpen]);
+    }, [cache, isOpen]);
 
     const handleToggle = (id) => setSelectedIds(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
     const handleSelectAll = () => setSelectedIds(current => {

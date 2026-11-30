@@ -4,7 +4,7 @@ import { PRIMARY_BTN, GLASS_INPUT } from '../../../constants/config';
 import { api } from '../../../utils/api';
 import { confirmAction, notify } from '../../../utils/uiFeedback';
 import { useModalAccessibility } from '../../../hooks/useModalAccessibility';
-import { prefetchUsers, usePagedUsers } from '../../../hooks/usePagedUsers';
+import { prefetchUsers, usePagedUsers, useUserDirectoryCache } from '../../../hooks/usePagedUsers';
 import LoadErrorNotice from '../../feedback/LoadErrorNotice';
 import LoginLocationModal from './LoginLocationModal';
 import WindowTransition from '../../feedback/WindowTransition';
@@ -14,14 +14,14 @@ import UserGroupPicker from './UserGroupPicker';
 
 const SECONDARY_BUTTON = 'inline-flex min-h-9 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-40';
 
-function TeacherGroup({ teacher, appliedSearch, revision, rowProps, deletedAccountIds }) {
+function TeacherGroup({ cache, teacher, appliedSearch, revision, rowProps, deletedAccountIds }) {
     const groupId = useId();
     const [manualExpansion, setManualExpansion] = useState(null);
     const count = Number(teacher.studentCount) || 0;
     const matched = appliedSearch ? Number(teacher.matchingStudentCount) || 0 : 0;
     const expanded = count > 0 && (manualExpansion ?? (matched > 0));
     const queryString = new URLSearchParams({ teacherId: String(teacher.id), search: matched ? appliedSearch : '' }).toString();
-    const { users: members, loading, error, hasMore, loadMore, retry } = usePagedUsers(queryString, { enabled: expanded, revision });
+    const { users: members, loading, error, hasMore, loadMore, retry } = usePagedUsers(cache, queryString, { enabled: expanded, revision });
     const students = members.filter(account => !deletedAccountIds.has(account.id));
     const listRevision = revision ?? 0;
 
@@ -29,10 +29,10 @@ function TeacherGroup({ teacher, appliedSearch, revision, rowProps, deletedAccou
     // directory renders, so expanding shows the rows at once.
     useEffect(() => {
         if (!count) return undefined;
-        const timer = window.setTimeout(() => prefetchUsers(queryString, { revision: listRevision }), 400);
+        const timer = window.setTimeout(() => prefetchUsers(cache, queryString, { revision: listRevision }), 400);
         return () => window.clearTimeout(timer);
-    }, [count, queryString, listRevision]);
-    const prefetchNow = () => { if (count) prefetchUsers(queryString, { urgent: true, revision: listRevision }); };
+    }, [cache, count, queryString, listRevision]);
+    const prefetchNow = () => { if (count) prefetchUsers(cache, queryString, { urgent: true, revision: listRevision }); };
 
     return (
         <>
@@ -69,6 +69,7 @@ const UserManager = ({
     loading = false, loadError = '', onRetry, page = 1, total = 0, totalPages = 1, appliedSearch = '', listRevision,
     searchTerm = '', onSearchChange, onPageChange, group = 'all', onGroupChange, onRoleSwitched
 }) => {
+    const cache = useUserDirectoryCache(currentUser);
     const [locationUser, setLocationUser] = useState(null);
     const [roleSwitchUser, setRoleSwitchUser] = useState(null);
     const [groups, setGroups] = useState([]);
@@ -109,6 +110,16 @@ const UserManager = ({
 
     const rowProps = {
         currentUser, classes, onLocation: setLocationUser, onReset: handleResetPassword,
+        onCorrectEmail: ['super_admin', 'admin'].includes(currentUser?.role) ? async user => {
+            if (!await confirmAction({ title: '解绑错误邮箱',
+                message: `请先核实「${user.username}」的身份。确认后将解绑 ${user.email}，撤销该账号的旧登录和验证码。用户可重新登录后验证新邮箱。`,
+                confirmText: '确认解绑' })) return;
+            try {
+                await api.post(`/users/${user.id}/email-correction`, { expectedEmail: user.email }, { retry: 0 });
+                notify('邮箱已解绑，纠错记录已保存', 'success');
+                await onRefresh?.();
+            } catch (error) { notify(error.message || '邮箱解绑失败', 'error'); }
+        } : undefined,
         onPermission, onToggleStatus, onClassChange, onDeleteAccount, deletingAccountId,
         onSwitchRole: isSuperAdmin ? setRoleSwitchUser : undefined,
         // In the all-groups view, label each teacher with its administrator group.
@@ -147,7 +158,7 @@ const UserManager = ({
                 <ul aria-label="用户账号" aria-busy={loading} className="divide-y divide-slate-200/70 dark:divide-slate-800">
                     {visibleUsers.map(user => <li key={user.id}>
                         {user.role === 'teacher'
-                            ? <TeacherGroup key={appliedSearch} teacher={user} appliedSearch={appliedSearch} revision={listRevision} rowProps={rowProps} deletedAccountIds={deletedAccountIds} />
+                            ? <TeacherGroup key={appliedSearch} cache={cache} teacher={user} appliedSearch={appliedSearch} revision={listRevision} rowProps={rowProps} deletedAccountIds={deletedAccountIds} />
                             : <UserAccountRow user={user} {...rowProps} />}
                     </li>)}
                 </ul>

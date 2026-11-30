@@ -1,25 +1,56 @@
-import React, { useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { Eye, EyeOff, Loader2, Mail, ShieldCheck } from 'lucide-react';
-import { bindMyEmail, changePassword } from '../../utils/api';
+import { bindMyEmail, changePassword, requestEmailBindingCode } from '../../utils/api';
 import { validateEmail, validateNewPassword } from './accountSecurity';
 
 const LABEL = 'mb-1.5 block text-xs font-bold text-slate-600 dark:text-slate-300';
 const ERROR = 'min-h-4 text-[11px] font-bold text-red-600 dark:text-red-400';
 
 export function EmailBindForm({ onBound, autoFocus = false }) {
+    const emailId = useId();
+    const codeId = useId();
     const [email, setEmail] = useState('');
+    const [code, setCode] = useState('');
+    const [sentTo, setSentTo] = useState('');
+    const [retryAfter, setRetryAfter] = useState(0);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
+    const address = email.trim().toLowerCase();
+    const awaitingCode = Boolean(address && sentTo === address);
 
-    const submit = async event => {
-        event.preventDefault();
-        if (loading) return;
-        const problem = validateEmail(email);
+    useEffect(() => {
+        if (!retryAfter) return;
+        const timer = setTimeout(() => setRetryAfter(seconds => Math.max(0, seconds - 1)), 1000);
+        return () => clearTimeout(timer);
+    }, [retryAfter]);
+
+    const send = async () => {
+        if (loading || retryAfter) return;
+        const problem = validateEmail(address);
         if (problem) { setError(problem); return; }
         setLoading(true);
         setError('');
         try {
-            const user = await bindMyEmail(email.trim());
+            const result = await requestEmailBindingCode(address);
+            setSentTo(address);
+            setCode('');
+            setRetryAfter(Number(result.retryAfter) || 60);
+        } catch (requestError) {
+            setError(requestError.message || '验证码发送失败');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const submit = async event => {
+        event.preventDefault();
+        if (loading) return;
+        if (!awaitingCode) { await send(); return; }
+        if (!/^\d{6}$/.test(code)) { setError('请输入 6 位邮箱验证码'); return; }
+        setLoading(true);
+        setError('');
+        try {
+            const user = await bindMyEmail(address, code);
             await onBound?.(user);
         } catch (requestError) {
             setError(requestError.message || '邮箱绑定失败');
@@ -29,18 +60,27 @@ export function EmailBindForm({ onBound, autoFocus = false }) {
 
     return (
         <form onSubmit={submit} className="space-y-1.5" noValidate>
-            <label className={LABEL} htmlFor="account-security-email">绑定邮箱</label>
+            <label className={LABEL} htmlFor={emailId}>绑定邮箱</label>
             <div className="flex gap-2">
                 <div className="relative min-w-0 flex-1">
                     <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                    <input id="account-security-email" type="email" autoComplete="email" autoFocus={autoFocus}
-                        value={email} onChange={event => { setEmail(event.target.value); setError(''); }}
+                    <input id={emailId} type="email" autoComplete="email" autoFocus={autoFocus} disabled={loading}
+                        value={email} onChange={event => { setEmail(event.target.value); setCode(''); setError(''); }}
                         className="mc-input mc-input--compact !pl-9" placeholder="用于验证码登录和找回密码" />
                 </div>
-                <button type="submit" disabled={loading} className="mc-button mc-button--secondary mc-button--compact shrink-0">
-                    {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : '绑定'}
+                <button type="button" onClick={send} disabled={loading || retryAfter > 0} className="mc-button mc-button--secondary mc-button--compact shrink-0">
+                    {retryAfter ? `${retryAfter} 秒` : awaitingCode ? '重新发送' : '发送验证码'}
                 </button>
             </div>
+            {awaitingCode && <>
+                <label className={LABEL} htmlFor={codeId}>邮箱验证码</label>
+                <div className="flex gap-2">
+                    <input id={codeId} autoComplete="one-time-code" inputMode="numeric" maxLength={6}
+                        className="mc-input mc-input--compact min-w-0 flex-1" value={code} placeholder="输入邮件中的 6 位数字"
+                        onChange={event => { setCode(event.target.value); setError(''); }} />
+                    <button type="submit" disabled={loading} className="mc-button mc-button--secondary mc-button--compact shrink-0">确认绑定</button>
+                </div>
+            </>}
             <div className={ERROR} aria-live="polite">{error}</div>
         </form>
     );

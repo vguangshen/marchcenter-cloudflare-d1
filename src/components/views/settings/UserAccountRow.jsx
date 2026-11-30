@@ -23,7 +23,7 @@ function readDevice(info) {
     return { name: [os, browser].filter(Boolean).join(' · ') || (ua ? '其他设备' : ''), resolution: data?.screenResolution };
 }
 
-export default function UserAccountRow({ user, currentUser, classes, onLocation, onReset, onPermission, onToggleStatus, onClassChange, onDeleteAccount, onSwitchRole, showGroup = false, deletingAccountId, children, nested = false }) {
+export default function UserAccountRow({ user, currentUser, classes, onLocation, onReset, onCorrectEmail, onPermission, onToggleStatus, onClassChange, onDeleteAccount, onSwitchRole, showGroup = false, deletingAccountId, children, nested = false }) {
     const [actionsOpen, setActionsOpen] = useState(false);
     const actionsId = useId();
     const role = ROLE_META[user.role] || ROLE_META.student;
@@ -113,6 +113,8 @@ export default function UserAccountRow({ user, currentUser, classes, onLocation,
                         {(isStudent || user.role === 'teacher' || user.role === 'admin') && <button type="button" onClick={() => onPermission(user)} className={`${ACTION_BUTTON} border-slate-200 text-slate-700 hover:border-indigo-300 hover:text-indigo-600`}><ShieldCheck className="h-4 w-4" />权限配置</button>}
                         {canSwitchRole && <button type="button" onClick={() => onSwitchRole(user)} className={`${ACTION_BUTTON} border-indigo-200 text-indigo-700 hover:border-indigo-400 hover:bg-indigo-50 dark:text-indigo-300`}><UserCog className="h-4 w-4" />切换身份</button>}
                         <button type="button" onClick={() => onReset(user)} className={`${ACTION_BUTTON} border-slate-200 text-slate-700 hover:border-amber-300 hover:text-amber-700`}><KeyRound className="h-4 w-4" />重置密码</button>
+                        {onCorrectEmail && user.email && <button type="button" onClick={() => onCorrectEmail(user)}
+                            className={`${ACTION_BUTTON} border-slate-200 text-slate-700 hover:border-amber-300`}>解绑错误邮箱</button>}
                         <button type="button" onClick={() => onToggleStatus(user)} className={`${ACTION_BUTTON} ${user.is_disabled ? 'border-emerald-200 text-emerald-700 dark:text-emerald-300' : 'border-red-200 text-red-600 dark:text-red-300'}`}>
                             {user.is_disabled ? <CheckCircle2 className="h-4 w-4" /> : <Ban className="h-4 w-4" />}
                             {user.is_disabled ? '启用用户' : '禁用用户'}

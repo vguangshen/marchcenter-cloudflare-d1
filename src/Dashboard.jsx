@@ -437,10 +437,14 @@ export default function Dashboard({ auth, site, appearance }) {
                 });
                 const data = await api.get(`/content/updates?${query.toString()}`, { fallback: '公告和礼物读取失败' });
                 if (localStorage.getItem('authToken') !== requestToken) return false;
-                if (data.announcements?.changed) setAnnouncements(Array.isArray(data.announcements.items) ? data.announcements.items : []);
+                const announcementRevision = Number(data.announcements?.revision);
+                if (data.announcements?.changed && announcementRevision >= Number(contentRevisionRef.current.announcements)) {
+                    setAnnouncements(Array.isArray(data.announcements.items) ? data.announcements.items : []);
+                    contentRevisionRef.current.announcements = String(announcementRevision);
+                }
                 if (data.gifts?.changed) setGifts(Array.isArray(data.gifts.items) ? data.gifts.items : []);
                 contentRevisionRef.current = {
-                    announcements: String(data.announcements?.revision ?? revisions.announcements ?? ''),
+                    announcements: contentRevisionRef.current.announcements,
                     gifts: String(data.gifts?.revision ?? revisions.gifts ?? '')
                 };
                 const serverTime = Date.parse(data.serverTime);
@@ -706,12 +710,9 @@ export default function Dashboard({ auth, site, appearance }) {
     };
 
     const handleAdminAddUser = async (newUsers) => {
-        try {
-            const result = await api.post('/users/batch', { users: newUsers }, { fallback: '批量创建用户失败', timeoutMs: 60_000, retry: 0 });
-            notify(`已成功创建 ${result.count ?? newUsers.length} 个账号`, 'success');
-            await Promise.all([fetchUsers(), fetchClasses()]);
-            setIsAddUserModalOpen(false);
-        } catch (e) { notify(e.message, 'error'); }
+        const result = await api.post('/users/batch', { users: newUsers }, { fallback: '批量创建用户失败', timeoutMs: 60_000, retry: 0 });
+        notify(`已成功创建 ${result.count ?? newUsers.length} 个账号`, 'success');
+        await Promise.all([fetchUsers(), fetchClasses()]);
     };
     const handleAdminDeleteUser = async (userIds) => {
         const result = await api.delete('/users/batch', {
@@ -796,13 +797,26 @@ export default function Dashboard({ auth, site, appearance }) {
         }
     };
 
-    const handleUpdateAnnouncements = async (newList) => {
+    const handleUpdateAnnouncements = async (operation, item) => {
+        const path = `/content/announcements/${encodeURIComponent(item.id)}`;
+        const options = { fallback: '公告保存失败', retry: 0 };
         try {
-            const result = await api.put('/content/announcements', newList, { fallback: '公告保存失败' });
-            setAnnouncements(newList);
-            if (result.revision !== undefined) contentRevisionRef.current.announcements = String(result.revision);
+            let result;
+            if (operation === 'create') result = await api.post('/content/announcements', item, options);
+            else if (operation === 'edit') result = await api.patch(path, item, options);
+            else result = await api.delete(path, { ...options, body: JSON.stringify({ version: item.version }) });
+            if (localStorage.getItem('authToken') !== token) return false;
+            if (Number(result.revision) >= Number(contentRevisionRef.current.announcements)) {
+                setAnnouncements(result.announcements);
+                contentRevisionRef.current.announcements = String(result.revision);
+            }
             return true;
-        } catch (e) { notify(e.message, 'error'); return false; }
+        } catch (error) {
+            if (localStorage.getItem('authToken') !== token) return false;
+            notify(error.message, 'error');
+            if (error.status === 409) await fetchSharedContent();
+            return false;
+        }
     };
 
     const handleSendGift = async () => {
@@ -1251,7 +1265,7 @@ export default function Dashboard({ auth, site, appearance }) {
                         defaultGroup={usersGroup}
                     />
                 )}</WindowTransition>
-                <WindowTransition>{isDeleteUserModalOpen && <DeleteUserModal isOpen onClose={() => setIsDeleteUserModalOpen(false)} onDelete={handleAdminDeleteUser} />}</WindowTransition>
+                <WindowTransition>{isDeleteUserModalOpen && <DeleteUserModal isOpen currentUser={currentUser} listRevision={usersListRevision} onClose={() => setIsDeleteUserModalOpen(false)} onDelete={handleAdminDeleteUser} />}</WindowTransition>
             </Suspense>
         </div>
     );

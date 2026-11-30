@@ -26,7 +26,8 @@ before(async () => {
             if (previous && data?.token) window.dispatchEvent(new CustomEvent('fixture-token-rotated', { detail: { previous, token: data.token } }));
             return data;
         };
-        export const bindMyEmail = async email => (await request('PATCH', '/users/me/email', { email }))?.user;
+        export const requestEmailBindingCode = email => request('POST', '/users/me/email/code', { email });
+        export const bindMyEmail = async (email, code) => (await request('PATCH', '/users/me/email', { email, code }))?.user;
         export const onTokenRotated = listener => { window.addEventListener('fixture-token-rotated', listener); return () => window.removeEventListener('fixture-token-rotated', listener); };
         export const revokeSession = async token => { (window.__revokedSessions ||= []).push(token); };
     `;
@@ -722,10 +723,17 @@ test('during the reminder period the workbench keeps the security card clear of 
         assert.match(await card.getAttribute('class'), /acct-card--enter/, 'expanding grows the card back out');
 
         await card.getByLabel('绑定邮箱', { exact: true }).fill('bad');
-        await card.getByRole('button', { name: '绑定', exact: true }).click();
+        await card.getByRole('button', { name: '发送验证码', exact: true }).click();
         await card.getByText('请输入有效的邮箱地址', { exact: true }).waitFor();
         await card.getByLabel('绑定邮箱', { exact: true }).fill('Fixture@Example.invalid');
-        await card.getByRole('button', { name: '绑定', exact: true }).click();
+        await card.getByRole('button', { name: '发送验证码', exact: true }).click();
+        assert.equal(await page.evaluate(() => window.__emailCodeSentTo), 'fixture@example.invalid', 'the code goes to the normalised address');
+        await card.getByRole('button', { name: '60 秒', exact: true }).waitFor();
+        await card.getByLabel('邮箱验证码', { exact: true }).fill('111111');
+        await card.getByRole('button', { name: '确认绑定', exact: true }).click();
+        await card.getByText('邮箱验证码无效或已过期', { exact: true }).waitFor();
+        await card.getByLabel('邮箱验证码', { exact: true }).fill('246810');
+        await card.getByRole('button', { name: '确认绑定', exact: true }).click();
         await card.getByLabel('绑定邮箱', { exact: true }).waitFor({ state: 'detached' });
 
         await card.getByLabel('新密码', { exact: true }).fill('Chosen-Password-2026');

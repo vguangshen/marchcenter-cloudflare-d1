@@ -10,6 +10,7 @@ import { SYSTEM_ICONS } from '../../constants/icons';
 import { GLASS_INPUT, PRIMARY_BTN, DEFAULT_PROMPT_TEMPLATE } from '../../constants/config';
 import { api } from '../../utils/api';
 import { notify } from '../../utils/uiFeedback';
+import { getNowString, incrementPermissionTime, inputTimeFromStored, storedTimeFromInput } from '../../utils/permissionTime';
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 import { matchAccountApiService, matchPlatformDatabase, platformIdentity } from '../../utils/databaseAutoMatch';
 import {
@@ -126,21 +127,6 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
 
     const fileInputRef = useRef(null);
 
-    // 辅助函数：格式化时间
-    const formatDateForInput = (dateString) => {
-        if (!dateString) return '';
-        const date = new Date(dateString);
-        if (isNaN(date.getTime())) return '';
-        const pad = (n) => String(n).padStart(2, '0');
-        return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-    };
-    const getNow = () => formatDateForInput(new Date());
-    const addHour = (ts) => {
-        const d = ts ? new Date(ts) : new Date();
-        d.setHours(d.getHours() + 1);
-        return formatDateForInput(d);
-    };
-
     useEffect(() => {
         if (isOpen) {
             const data = initialData || {};
@@ -157,8 +143,8 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                 color: data.color ?? 'blue',
                 logoBackground: data.logoBackground ?? 'transparent',
                 customIcon: data.customIcon ?? '',
-                unlockTime: formatDateForInput(data.unlockTime),
-                lockTime: formatDateForInput(data.lockTime),
+                unlockTime: inputTimeFromStored(data.unlockTime),
+                lockTime: inputTimeFromStored(data.lockTime),
                 customPrompt: data.customPrompt ?? '',
                 ssoConfigId: data.ssoConfigId || '',
                 ssoMethod: data.ssoMethod || '',
@@ -768,8 +754,8 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                     <div className="flex justify-between items-center">
                                         <label className="text-xs font-bold text-slate-500">开始时间</label>
                                         <div className="flex items-center gap-2">
-                                            <button onClick={() => setFormData({ ...formData, unlockTime: getNow() })} className="text-[10px] text-blue-600 hover:underline font-bold">此刻</button>
-                                            <button onClick={() => setFormData({ ...formData, unlockTime: addHour(formData.unlockTime) })} className="text-[10px] text-blue-600 hover:underline font-bold">+1小时</button>
+                                            <button onClick={() => setFormData({ ...formData, unlockTime: getNowString() })} className="text-[10px] text-blue-600 hover:underline font-bold">此刻</button>
+                                            <button onClick={() => setFormData({ ...formData, unlockTime: incrementPermissionTime(formData.unlockTime) })} className="text-[10px] text-blue-600 hover:underline font-bold">+1小时</button>
                                         </div>
                                     </div>
                                     <input type="datetime-local" value={formData.unlockTime} onChange={e => setFormData({ ...formData, unlockTime: e.target.value })} className="theme-form-control w-full text-xs bg-white border border-slate-200 rounded-lg px-2 py-1.5 focus:border-orange-400 outline-none" />
@@ -778,8 +764,8 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                     <div className="flex justify-between items-center">
                                         <label className="text-xs font-bold text-slate-500">结束时间</label>
                                         <div className="flex items-center gap-2">
-                                            <button onClick={() => setFormData({ ...formData, lockTime: getNow() })} className="text-[10px] text-blue-600 hover:underline font-bold">此刻</button>
-                                            <button onClick={() => setFormData({ ...formData, lockTime: addHour(formData.lockTime) })} className="text-[10px] text-blue-600 hover:underline font-bold">+1小时</button>
+                                            <button onClick={() => setFormData({ ...formData, lockTime: getNowString() })} className="text-[10px] text-blue-600 hover:underline font-bold">此刻</button>
+                                            <button onClick={() => setFormData({ ...formData, lockTime: incrementPermissionTime(formData.lockTime) })} className="text-[10px] text-blue-600 hover:underline font-bold">+1小时</button>
                                         </div>
                                     </div>
                                     <input type="datetime-local" value={formData.lockTime} onChange={e => setFormData({ ...formData, lockTime: e.target.value })} className="theme-form-control w-full text-xs bg-white border border-slate-200 rounded-lg px-2 py-1.5 focus:border-orange-400 outline-none" />
@@ -1288,6 +1274,8 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                         onClick={() => {
                             const payload = {
                                 ...formData,
+                                unlockTime: storedTimeFromInput(formData.unlockTime, initialData?.unlockTime),
+                                lockTime: storedTimeFromInput(formData.lockTime, initialData?.lockTime),
                                 // Keep the database relation as an internal field;
                                 // administrators no longer need to select it twice.
                                 ssoConfigId: selectedSsoConfig?.id || null,

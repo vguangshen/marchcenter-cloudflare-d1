@@ -3,7 +3,7 @@ import { CalendarClock, CheckCheck, Eraser, ShieldCheck, X, Search } from 'lucid
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 import { useModalSizeTransition } from '../../hooks/useModalSizeTransition';
 import { notify } from '../../utils/uiFeedback';
-import { applySelectedTimeRules, clearSelectedTimeRules, getPermissionCounts } from '../../utils/permissionTime';
+import { applySelectedTimeRules, clearSelectedTimeRules, getPermissionCounts, permissionRulesForForm, permissionRulesForSave } from '../../utils/permissionTime';
 import ModulePermissionSelector, { BatchPermissionTimeEditor } from './ModulePermissionSelector';
 
 const PermissionModal = ({ isOpen, onClose, user, allLinks = [], agentPlatforms = [], currentPermissions, currentUserTimeRules, onSave }) => {
@@ -20,7 +20,7 @@ const PermissionModal = ({ isOpen, onClose, user, allLinks = [], agentPlatforms 
     useEffect(() => {
         if (isOpen && user) {
             setSelectedIds(currentPermissions || []);
-            setTimeRules(currentUserTimeRules || {});
+            setTimeRules(permissionRulesForForm(currentUserTimeRules || {}));
             setSearchTerm('');
             setShowBatchTimeEditor(false);
             setBatchTime({ unlockTime: '', lockTime: '' });
@@ -90,7 +90,7 @@ const PermissionModal = ({ isOpen, onClose, user, allLinks = [], agentPlatforms 
                 </div>
                 <div className="mc-modal__footer">
                     <button type="button" onClick={onClose} className="mc-button mc-button--secondary">取消</button>
-                    <button type="button" onClick={() => onSave(user.id, selectedIds, timeRules)} className="mc-button mc-button--primary">保存设置</button>
+                    <button type="button" onClick={() => onSave(user.id, selectedIds, permissionRulesForSave(timeRules, currentUserTimeRules))} className="mc-button mc-button--primary">保存设置</button>
                 </div>
             </div>
         </div>

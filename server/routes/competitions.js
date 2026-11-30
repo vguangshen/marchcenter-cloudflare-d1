@@ -1,3 +1,4 @@
+import { parseAccessWindow } from '../utils/accessWindow.js';
 import express from '../compat/express.js';
 import pool from "../config/db.js";
 import { authMiddleware, adminOnly } from "../middleware/auth.js";
@@ -37,22 +38,6 @@ function classDeleteSelection(data) {
     }
     const hasContent = mapping.apiId || mapping.databaseName || mapping.classTable || mapping.classNameColumn;
     return hasContent ? JSON.stringify(mapping) : null;
-}
-
-function competitionTimes(data) {
-    const unlockTime = data.unlockTime ? new Date(data.unlockTime) : null;
-    const lockTime = data.lockTime ? new Date(data.lockTime) : null;
-    if ((unlockTime && Number.isNaN(unlockTime.getTime())) || (lockTime && Number.isNaN(lockTime.getTime()))) {
-        const error = new Error('开放时间格式无效');
-        error.status = 400;
-        throw error;
-    }
-    if (unlockTime && lockTime && unlockTime >= lockTime) {
-        const error = new Error('结束时间必须晚于开始时间');
-        error.status = 400;
-        throw error;
-    }
-    return { unlockTime, lockTime };
 }
 
 function accountDatabaseSelection(data) {
@@ -395,7 +380,7 @@ router.post('/batch-paas-v2', authMiddleware, adminOnly, async (req, res) => {
 router.post("/", authMiddleware, adminOnly, async (req, res) => {
     const d = req.body;
     try {
-        const times = competitionTimes(d);
+        const times = parseAccessWindow(d);
         const accountDb = accountDatabaseSelection(d);
         const restoreCiphertextInput = restorePasswordCiphertextInput(d);
         const storedRestoreCiphertext = accountDb.restoreOriginalPasswordBeforeSso && restoreCiphertextInput
@@ -432,7 +417,7 @@ router.post("/", authMiddleware, adminOnly, async (req, res) => {
 router.put("/:id", authMiddleware, adminOnly, async (req, res) => {
     const d = req.body;
     try {
-        const times = competitionTimes(d);
+        const times = parseAccessWindow(d);
         const accountDb = accountDatabaseSelection(d);
         const restoreCiphertextInput = restorePasswordCiphertextInput(d);
         const [storedRows] = await pool.query(

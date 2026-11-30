@@ -5,7 +5,7 @@ import { notify } from '../../utils/uiFeedback';
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 import { useModalSizeTransition } from '../../hooks/useModalSizeTransition';
 import ModulePermissionSelector, { BatchPermissionTimeEditor } from './ModulePermissionSelector';
-import { applySelectedTimeRules, clearSelectedTimeRules, getPermissionCounts } from '../../utils/permissionTime';
+import { applySelectedTimeRules, clearSelectedTimeRules, getPermissionCounts, permissionRulesForSave } from '../../utils/permissionTime';
 
 const ROLE_LABELS = { admin: '管理员', teacher: '教师', student: '学生' };
 const ROLE_OPTIONS = {
@@ -89,7 +89,7 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
         setBatchForm(DEFAULT_BATCH_FORM);
         setShowPassword(false);
         setSelectedRole(defaultRoleFor(currentUser?.role));
-        setSelectedClassId(classes[0]?.id ? String(classes[0].id) : '');
+        setSelectedClassId('');
         // Start in the group the directory is showing.
         setGroupChoice(defaultGroup === 'all' ? 'direct' : String(defaultGroup));
         setPermissionIds([]);
@@ -98,7 +98,7 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
         setShowBatchTimeEditor(false);
         setBatchTime({ unlockTime: '', lockTime: '' });
         setPermissionSearchTerm('');
-    }, [isOpen, allowedRoles, classes, currentUser?.role, defaultGroup]);
+    }, [isOpen, currentUser?.role, defaultGroup]);
 
     const batchPreview = useMemo(() => {
         const prefix = batchForm.prefix.trim();
@@ -144,6 +144,7 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
         setLoading(true);
         try {
             let usersToAdd;
+            const grants = grantsPermissions ? { permissions: permissionIds, timeRules: permissionRulesForSave(permissionTimeRules) } : {};
             if (mode === 'single') {
                 if (!singleForm.username.trim() || !singleForm.password) throw new Error('请填写用户名和初始密码');
                 if (singleForm.password.length < 6) throw new Error('密码至少需要 6 位');
@@ -151,14 +152,14 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
                     username: singleForm.username.trim(),
                     email: singleForm.email.trim() || null,
                     password: singleForm.password,
-                    ...(grantsPermissions ? { permissions: permissionIds, timeRules: permissionTimeRules } : {})
+                    ...grants
                 }];
             } else {
                 if (!batchPreview.length) throw new Error('请检查账号前缀、起始编号和生成数量');
                 if (batchForm.password.length < 6) throw new Error('统一密码至少需要 6 位');
                 usersToAdd = batchPreview.map(user => ({
                     ...user,
-                    ...(grantsPermissions ? { permissions: permissionIds, timeRules: permissionTimeRules } : {})
+                    ...grants
                 }));
             }
 

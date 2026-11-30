@@ -23,7 +23,7 @@ import paasV2Routes from '../server/routes/paasV2.js';
 import mapRoutes from '../server/routes/map.js';
 import ticketRoutes from '../server/routes/tickets.js';
 import supportChatRoutes from '../server/routes/supportChat.js';
-import { isAttachmentForm, MAX_ATTACHMENT_REQUEST_BYTES } from '../server/utils/privateAttachments.js';
+import { cleanDeletedUserAttachments, isAttachmentForm, MAX_ATTACHMENT_REQUEST_BYTES } from '../server/utils/privateAttachments.js';
 import { syncLatestBingWallpaper } from '../server/services/wallpaperService.js';
 
 const app = express();
@@ -63,10 +63,11 @@ app.get('/api/ready', async (_req, res) => {
             EXISTS (SELECT catalog_generation FROM paas_v2_platforms),
             EXISTS (SELECT 1 FROM revoked_sessions), EXISTS (SELECT 1 FROM support_tickets),
             EXISTS (SELECT 1 FROM support_ticket_messages), EXISTS (SELECT 1 FROM support_ticket_attachments),
+            EXISTS (SELECT generation, due_at FROM private_attachment_cleanup),
             EXISTS (SELECT 1 FROM support_chat_conversations), EXISTS (SELECT 1 FROM support_chat_messages),
             EXISTS (SELECT 1 FROM support_chat_attachments), EXISTS (SELECT 1 FROM support_chat_options),
             EXISTS (SELECT 1 FROM support_chat_knowledge), EXISTS (SELECT revision FROM support_chat_knowledge_revision WHERE id = 1),
-            EXISTS (SELECT opened_at, class_name, platform_sso_method, platform_sso_config_id, platform_identity_at, student_account_scope FROM competition_events),
+            EXISTS (SELECT opened_at, scheduled_start_at, class_name, platform_sso_method, platform_sso_config_id, platform_identity_at, student_account_scope FROM competition_events),
             EXISTS (SELECT platform_student_name, platform_student_key FROM competition_event_teachers)`);
         return res.json({ ready: true });
     } catch {
@@ -300,17 +301,23 @@ export default {
 
     async scheduled(_controller, env, ctx) {
         await runWithRuntime(env, ctx, async () => {
-            try {
-                const result = await syncLatestBingWallpaper({ selectWhenEnabled: true });
+            const jobs = await Promise.allSettled([
+                cleanDeletedUserAttachments(),
+                syncLatestBingWallpaper({ selectWhenEnabled: true })
+            ]);
+            if (jobs[1].status === 'fulfilled') {
+                const result = jobs[1].value;
                 console.log('Bing wallpaper sync completed', {
                     wallpaperId: result.wallpaper?.id,
                     sourceDate: result.wallpaper?.source_date,
                     selected: result.selected
                 });
-            } catch (error) {
-                console.error('Scheduled Bing wallpaper sync failed:', error);
-                throw error;
             }
+            for (const [index, job] of jobs.entries()) {
+                if (job.status === 'rejected') console.error(index === 0 ? 'Attachment cleanup failed' : 'Scheduled Bing wallpaper sync failed', job.reason);
+            }
+            const failed = jobs.find(job => job.status === 'rejected');
+            if (failed) throw failed.reason;
         });
     }
 };

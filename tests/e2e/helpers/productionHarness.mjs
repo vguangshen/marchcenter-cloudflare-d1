@@ -10,7 +10,8 @@ import { signToken } from '../../../server/utils/token.js';
 import { hashPassword } from '../../../server/utils/password.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const JWT_SECRET = 'e2e-jwt-secret-not-production';
+export const E2E_JWT_SECRET = 'e2e-jwt-secret-not-production';
+const JWT_SECRET = E2E_JWT_SECRET;
 const CONFIG_SECRET = 'e2e-config-secret-not-production';
 const execFileAsync = promisify(execFile);
 

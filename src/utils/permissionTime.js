@@ -15,6 +15,40 @@ export function formatPermissionTime(date) {
 
 export const getNowString = () => formatPermissionTime(new Date());
 
+function storedDate(value) {
+    if (!value) return null;
+    const timestamp = String(value).replace(' ', 'T');
+    const date = new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(timestamp) ? timestamp : timestamp + 'Z');
+    return Number.isNaN(date.getTime()) ? null : date;
+}
+
+export function inputTimeFromStored(value) {
+    const date = storedDate(value);
+    return date ? formatPermissionTime(date) : '';
+}
+
+export function storedTimeFromInput(value, original) {
+    if (!value) return null;
+    const previous = storedDate(original);
+    // Keep the precise instant for untouched fields, including repeated DST hours.
+    if (previous && formatPermissionTime(previous) === value) return previous.toISOString();
+    return new Date(value).toISOString();
+}
+
+export function permissionRulesForForm(rules = {}) {
+    return Object.fromEntries(Object.entries(rules).map(([id, rule]) => [id, {
+        ...rule, unlockTime: inputTimeFromStored(rule.unlockTime), lockTime: inputTimeFromStored(rule.lockTime)
+    }]));
+}
+
+export function permissionRulesForSave(rules, original = {}) {
+    return Object.fromEntries(Object.entries(rules).map(([id, rule]) => [id, {
+        ...rule,
+        unlockTime: storedTimeFromInput(rule.unlockTime, original[id]?.unlockTime),
+        lockTime: storedTimeFromInput(rule.lockTime, original[id]?.lockTime)
+    }]));
+}
+
 export function incrementPermissionTime(value, amount = 1, unit = 'hours') {
     let date = value ? new Date(value) : new Date();
     if (Number.isNaN(date.getTime())) date = new Date();

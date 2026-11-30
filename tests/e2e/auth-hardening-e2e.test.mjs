@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createProductionHarness } from './helpers/productionHarness.mjs';
+import { createProductionHarness, E2E_JWT_SECRET } from './helpers/productionHarness.mjs';
+
+/** The HMAC the server stores for an email-binding code (see server/utils/verificationCode.js). */
+async function bindingCodeHash(userId, email, code) {
+    const encoder = new TextEncoder();
+    const key = await crypto.subtle.importKey('raw', encoder.encode(E2E_JWT_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const digest = await crypto.subtle.sign('HMAC', key, encoder.encode(`bind_email:${userId}\n${email}:${code}`));
+    return Buffer.from(digest).toString('hex');
+}
 
 async function request(harness, pathname, { token, method, body } = {}) {
     const response = await harness.miniflare.dispatchFetch(`http://marchcenter.local${pathname}`, {
@@ -81,8 +89,28 @@ test('bootstrap secret and default reset password require a password change befo
             token: oldLogin.data.token, method: 'PATCH', body: { email: 'FIRST-ADMIN@example.invalid' }
         });
         assert.equal(takenEmail.status, 409, 'another account already uses this email');
+        const unsent = await request(harness, '/api/users/me/email/code', {
+            token: oldLogin.data.token, body: { email: 'temporary-user@example.invalid' }
+        });
+        assert.equal(unsent.status, 503, 'binding codes need a configured mail service');
+        const unverified = await request(harness, '/api/users/me/email', {
+            token: oldLogin.data.token, method: 'PATCH', body: { email: 'temporary-user@example.invalid' }
+        });
+        assert.equal(unverified.status, 400, 'an email is never bound without its inbox code');
+        // Stand in for the delivered message: store the code the mail would carry.
+        const codeHash = await bindingCodeHash(created.data.id, 'temporary-user@example.invalid', '135790');
+        await harness.database.prepare(`INSERT INTO login_verification_codes (user_id, purpose, code_hash, requested_at, expires_at)
+            VALUES (?, 'bind_email', ?, ?, ?)`).bind(created.data.id, codeHash, Date.now(), Date.now() + 600_000).run();
+        const wrongCode = await request(harness, '/api/users/me/email', {
+            token: oldLogin.data.token, method: 'PATCH', body: { email: 'temporary-user@example.invalid', code: '000000' }
+        });
+        assert.equal(wrongCode.status, 400);
+        const otherInbox = await request(harness, '/api/users/me/email', {
+            token: oldLogin.data.token, method: 'PATCH', body: { email: 'someone-else@example.invalid', code: '135790' }
+        });
+        assert.equal(otherInbox.status, 400, 'a code only binds the address it was sent to');
         const bound = await request(harness, '/api/users/me/email', {
-            token: oldLogin.data.token, method: 'PATCH', body: { email: ' Temporary-User@Example.invalid ' }
+            token: oldLogin.data.token, method: 'PATCH', body: { email: ' Temporary-User@Example.invalid ', code: '135790' }
         });
         assert.equal(bound.status, 200, bound.text);
         assert.equal(bound.data.user.email, 'temporary-user@example.invalid');

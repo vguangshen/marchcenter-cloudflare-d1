@@ -22,7 +22,7 @@ const CARD_FIELDS = `card.url, card.sso_method, card.sso_config_id, card.class_t
     ${LEGACY_METHOD} AS fallback_sso_method, ${LEGACY_CANARY} AS fallback_canary_only`;
 const CONFIG_JOIN = 'LEFT JOIN sso_configs config ON config.id = card.sso_config_id';
 const EVENT_FIELDS = `event.id, event.competition_id, event.card_binding, event.title, event.class_name, event.duration_hours,
-    event.created_by, event.created_at, event.opened_at, event.expires_at, event.closed_at, event.preparation_failed_at,
+    event.created_by, event.created_at, event.opened_at, event.scheduled_start_at, event.expires_at, event.closed_at, event.preparation_failed_at,
     event.platform_identity_at, event.student_account_scope, event.platform_sso_config_id, event.platform_sso_method,
     event_config.name AS platform_sso_name,
     CASE WHEN json_valid(event_config.config_data) THEN json_extract(event_config.config_data, '$.method') END AS saved_platform_sso_method,
@@ -31,10 +31,11 @@ const EVENT_FIELDS = `event.id, event.competition_id, event.card_binding, event.
 const EVENT_JOINS = `FROM competition_events event JOIN competitions card ON card.id = event.competition_id
     ${CONFIG_JOIN} LEFT JOIN sso_configs event_config ON event_config.id = event.platform_sso_config_id`;
 const ACTIVE_EVENT = 'event.closed_at IS NULL AND event.opened_at <= ? AND event.expires_at > ?';
+const VISIBLE_INVITATION = 'event.closed_at IS NULL AND event.opened_at IS NOT NULL AND event.expires_at > ?';
 const STUDENT_ACCOUNT_CONFLICT = `SELECT 1 FROM competition_events existing
     JOIN competition_event_teachers reserved ON reserved.event_id = existing.id
     WHERE existing.student_account_scope = ? AND existing.closed_at IS NULL
-      AND (existing.opened_at IS NULL OR existing.expires_at > ?)
+      AND ((existing.opened_at IS NULL AND existing.scheduled_start_at IS NULL) OR existing.expires_at > ?)
       AND reserved.platform_student_key IN (SELECT value FROM json_each(?))`;
 const MANAGER_ROLES = "('admin', 'super_admin')";
 const TEACHER_PAGE_SIZE = 30;
@@ -155,7 +156,9 @@ function dateString(value) {
 function eventStatus(row, now) {
     if (row.closed_at != null) return 'closed';
     if (!row.class_name || !currentBinding(row)) return 'inactive';
+    if (row.scheduled_start_at != null && row.expires_at <= now) return 'expired';
     if (row.opened_at == null) return row.preparation_failed_at == null ? 'preparing' : 'failed';
+    if (row.opened_at > now) return 'scheduled';
     return row.expires_at <= now ? 'expired' : 'open';
 }
 
@@ -167,9 +170,10 @@ function eventDto(row, now) {
         title: row.title,
         className: row.class_name,
         loginMode: row.class_name ? 'student_sso' : null,
-        startedAt: dateString(row.opened_at),
+        startedAt: dateString(row.opened_at ?? row.scheduled_start_at),
+        scheduled: row.scheduled_start_at != null,
         createdAt: dateString(row.created_at),
-        expiresAt: row.opened_at == null ? null : dateString(row.expires_at),
+        expiresAt: row.opened_at == null && row.scheduled_start_at == null ? null : dateString(row.expires_at),
         closedAt: dateString(row.closed_at),
         status: eventStatus(row, now)
     };
@@ -224,8 +228,22 @@ export async function searchCompetitionEventTeachers(query, requestedPage, user)
     return { teachers, total, page, totalPages };
 }
 
-export async function readManagedCompetitionEvents(user, { eventId, now = Date.now() } = {}) {
-    const [[rows], profiles] = await Promise.all([pool.query(`
+const HISTORY_PAGE_SIZE = 20;
+
+async function managedRows(user, { eventId, className, from, until, cursor, status }, limit) {
+    const where = [];
+    const params = [];
+    const add = (sql, ...values) => { where.push(sql); params.push(...values); };
+    if (user.role !== ROLES.SUPER_ADMIN) add('event.created_by = ?', user.id);
+    if (eventId) add('event.id = ?', eventId);
+    if (className) add("instr(lower(COALESCE(event.class_name, '')), lower(?)) > 0", className);
+    const starts = 'COALESCE(event.scheduled_start_at, event.opened_at, event.created_at)';
+    if (from != null) add(`${starts} >= ?`, from);
+    if (until != null) add(`${starts} < ?`, until);
+    if (cursor) add('(event.created_at, event.id) < (?, ?)', cursor.createdAt, cursor.id);
+    if (status === 'closed') add('event.closed_at IS NOT NULL');
+    else if (status) add('event.closed_at IS NULL');
+    const [rows] = await pool.query(`
         SELECT ${EVENT_FIELDS},
             (SELECT json_group_array(name) FROM (
                 SELECT teacher.username AS name
@@ -234,10 +252,12 @@ export async function readManagedCompetitionEvents(user, { eventId, now = Date.n
                 ORDER BY teacher.username COLLATE NOCASE, teacher.id
             )) AS teachers
         ${EVENT_JOINS}
-        WHERE (? OR event.created_by = ?) AND (? IS NULL OR event.id = ?)
-        ORDER BY (COALESCE((${ACTIVE_EVENT}), 0)) DESC, event.created_at DESC, event.id DESC LIMIT 100`,
-        [user.role === ROLES.SUPER_ADMIN, user.id, eventId ?? null, eventId ?? null, now, now]),
-    readCompetitionSsoProfiles()]);
+        ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+        ORDER BY event.created_at DESC, event.id DESC LIMIT ?`, [...params, limit]);
+    return rows;
+}
+
+function managedDtos(user, rows, profiles, now) {
     return rows.map(row => {
         const event = eventDto(row, now);
         const teacherNames = JSON.parse(row.teachers);
@@ -259,30 +279,74 @@ export async function readManagedCompetitionEvents(user, { eventId, now = Date.n
     });
 }
 
+async function readManagedCompetitionEvents(user, { eventId, now = Date.now() }) {
+    const [rows, profiles] = await Promise.all([managedRows(user, { eventId }, 1), readCompetitionSsoProfiles()]);
+    return managedDtos(user, rows, profiles, now);
+}
+
+// Validate live card fingerprints with the same function used for entry.
+// Bound work per response when the requested status matches few records.
+export async function readManagedCompetitionHistory(user, filters, now = Date.now()) {
+    const matches = [];
+    let cursor = filters.cursor;
+    let hasMore = false;
+    for (let window = 0; window < 4; window++) {
+        const limit = filters.status ? 60 : HISTORY_PAGE_SIZE + 1;
+        const rows = await managedRows(user, { ...filters, cursor }, limit);
+        for (const row of rows) {
+            if (!filters.status || eventStatus(row, now) === filters.status) {
+                if (matches.length === HISTORY_PAGE_SIZE) { hasMore = true; break; }
+                matches.push(row);
+            }
+            cursor = { createdAt: row.created_at, id: row.id };
+        }
+        if (hasMore || rows.length < limit) break;
+        hasMore = window === 3;
+    }
+    const profiles = await readCompetitionSsoProfiles();
+    return {
+        events: managedDtos(user, matches, profiles, now),
+        nextCursor: hasMore && cursor ? `${cursor.createdAt}.${cursor.id}` : null
+    };
+}
+
+export async function readEventParticipants(user, id) {
+    if (!await readManagedEventRow(user, id)) return null;
+    const [rows] = await pool.query(`
+        SELECT teacher.username, recipient.seen_at, recipient.entered_at
+        FROM competition_event_teachers recipient JOIN users teacher ON teacher.id = recipient.teacher_id
+        WHERE recipient.event_id = ? AND teacher.role = 'teacher' AND teacher.is_disabled = 0
+        ORDER BY teacher.username COLLATE NOCASE, teacher.id`, [id]);
+    return rows.map(row => ({
+        username: row.username, seenAt: dateString(row.seen_at), enteredAt: dateString(row.entered_at),
+        status: row.entered_at != null ? 'issued' : row.seen_at != null ? 'seen' : 'unread'
+    }));
+}
+
 export async function readTeacherCompetitionEvents(user, now = Date.now()) {
     const [rows] = await pool.query(`
         SELECT ${EVENT_FIELDS}, recipient.seen_at, recipient.entered_at
         ${EVENT_JOINS}
         JOIN competition_event_teachers recipient ON recipient.event_id = event.id
         JOIN users teacher ON teacher.id = recipient.teacher_id AND teacher.role = 'teacher' AND teacher.is_disabled = 0
-        WHERE recipient.teacher_id = ? AND ${ACTIVE_EVENT}
-        ORDER BY (recipient.seen_at IS NULL) DESC, event.opened_at DESC, event.id DESC LIMIT 100`,
+        WHERE recipient.teacher_id = ? AND ${VISIBLE_INVITATION}
+        ORDER BY (recipient.seen_at IS NULL) DESC, ABS(event.opened_at - ?), event.id DESC`,
         [user.id, now, now]);
-    return rows.map(row => teacherEventDto(row, now)).filter(event => event.status === 'open');
+    return rows.map(row => teacherEventDto(row, now)).filter(event => ['open', 'scheduled'].includes(event.status));
 }
 
-async function readEntry(user, eventId, competitionId, now = Date.now()) {
+async function readEntry(user, eventId, competitionId, { notice = false, now = Date.now() } = {}) {
     const [[row]] = await pool.query(`
         SELECT ${EVENT_FIELDS}, recipient.seen_at, recipient.entered_at, recipient.platform_student_name, recipient.platform_student_key,
             CASE WHEN actor.role = 'teacher' THEN 'student' ELSE 'teacher' END AS entry_role
         ${EVENT_JOINS}
         JOIN users actor ON actor.id = ? AND actor.role = ? AND actor.is_disabled = 0
         LEFT JOIN competition_event_teachers recipient ON recipient.event_id = event.id AND recipient.teacher_id = actor.id
-        WHERE event.id = ? AND (? IS NULL OR event.competition_id = ?) AND ${ACTIVE_EVENT}
+        WHERE event.id = ? AND (? IS NULL OR event.competition_id = ?) AND ${notice ? VISIBLE_INVITATION : ACTIVE_EVENT}
           AND ((actor.role = 'teacher' AND recipient.teacher_id IS NOT NULL)
                 OR (actor.role IN ${MANAGER_ROLES} AND event.created_by = actor.id))`,
-        [user.id, user.role, eventId, competitionId, competitionId, now, now]);
-    return row && eventStatus(row, now) === 'open' ? row : null;
+        [user.id, user.role, eventId, competitionId, competitionId, ...(notice ? [now] : [now, now])]);
+    return row && (eventStatus(row, now) === 'open' || (notice && eventStatus(row, now) === 'scheduled')) ? row : null;
 }
 
 async function markStudentEntry(user, eventId, now, entered) {
@@ -290,16 +354,16 @@ async function markStudentEntry(user, eventId, now, entered) {
         UPDATE competition_event_teachers
         SET seen_at = COALESCE(seen_at, ?), entered_at = CASE WHEN ? THEN COALESCE(entered_at, ?) ELSE entered_at END
         WHERE event_id = ? AND teacher_id = ?
-          AND EXISTS (SELECT 1 FROM competition_events event WHERE event.id = ? AND ${ACTIVE_EVENT})
+          AND EXISTS (SELECT 1 FROM competition_events event WHERE event.id = ? AND ${entered ? ACTIVE_EVENT : VISIBLE_INVITATION})
           AND EXISTS (SELECT 1 FROM users WHERE id = ? AND role = 'teacher' AND is_disabled = 0)`,
-        [now, entered, now, eventId, user.id, eventId, now, now, user.id]);
+        [now, entered, now, eventId, user.id, eventId, ...(entered ? [now, now] : [now]), user.id]);
     return Boolean(result.affectedRows);
 }
 
 export async function markTeacherCompetitionEventSeen(user, eventId) {
-    if (!await readEntry(user, eventId, null)) return null;
+    if (!await readEntry(user, eventId, null, { notice: true })) return null;
     if (!await markStudentEntry(user, eventId, Date.now(), false)) return null;
-    const row = await readEntry(user, eventId, null);
+    const row = await readEntry(user, eventId, null, { notice: true });
     return row ? teacherEventDto(row, Date.now()) : null;
 }
 
@@ -402,9 +466,11 @@ export async function prepareCompetitionEvent(user, eventId, requestSignal) {
                 JOIN users teacher ON teacher.id = recipient.teacher_id AND teacher.role = 'teacher' AND teacher.is_disabled = 0
                 WHERE recipient.event_id = ? ORDER BY teacher.id`, [eventId]);
             const now = Date.now();
-            const expiresAt = now + row.duration_hours * 3_600_000;
+            const startsAt = row.scheduled_start_at ?? now;
+            const expiresAt = row.scheduled_start_at == null ? now + row.duration_hours * 3_600_000 : row.expires_at;
+            if (expiresAt <= now) throw competitionError(409, '预约竞赛已截止，请重新安排场次');
             const context = {
-                ...eventContext(row, 'teacher', now, expiresAt),
+                ...eventContext(row, 'teacher', startsAt, expiresAt),
                 userId: row.created_by,
                 studentList: recipients.map(recipient => isolatedStudentName(eventId, recipient.id, recipient.platform_student_name)),
                 namedStudentAccounts: Boolean(row.student_account_scope)
@@ -430,7 +496,7 @@ export async function prepareCompetitionEvent(user, eventId, requestSignal) {
                 }
                 deadline.signal.throwIfAborted();
                 const latest = await readManagedEventRow(user, eventId);
-                if (!latest || latest.closed_at != null || !currentBinding(latest)) {
+                if (!latest || latest.closed_at != null || expiresAt <= Date.now() || !currentBinding(latest)) {
                     throw competitionError(409, '竞赛或卡片已更新，请重新查看竞赛记录');
                 }
                 const [updated] = await pool.query(`
@@ -440,7 +506,7 @@ export async function prepareCompetitionEvent(user, eventId, requestSignal) {
                         SELECT 1 FROM competition_event_teachers recipient
                         JOIN users teacher ON teacher.id = recipient.teacher_id AND teacher.role = 'teacher' AND teacher.is_disabled = 0
                         WHERE recipient.event_id = competition_events.id
-                      )`, [now, expiresAt, eventId, row.card_binding]);
+                      )`, [startsAt, expiresAt, eventId, row.card_binding]);
                 if (!updated.affectedRows) throw competitionError(409, '竞赛名单或状态已更新，请重新查看竞赛记录');
             } catch (error) {
                 const failure = describePreparationFailure(row, error, now);
@@ -470,9 +536,11 @@ export async function createCompetitionEvent(user, input, requestSignal) {
     const teacherIds = JSON.stringify([...input.teacherIds].sort((a, b) => a - b));
     const requestFields = [input.competitionId, input.title, input.className, input.durationHours, teacherIds];
     if (input.ssoConfigId != null) requestFields.push(input.ssoConfigId);
+    if (input.startsAt != null) requestFields.push(input.startsAt, input.endsAt);
     const requestFingerprint = fingerprint(requestFields);
     const previous = await readMatchingRequest(user, input.requestId, requestFingerprint);
     if (previous) return prepareCompetitionEvent(user, previous, requestSignal);
+    if (input.startsAt != null && input.startsAt <= Date.now()) throw competitionError(400, '预约开始时间须晚于当前时间');
     await assertCompetitionAccess(user, input.competitionId);
 
     const [{ rows, profiles }, [teachers]] = await Promise.all([
@@ -510,14 +578,14 @@ export async function createCompetitionEvent(user, input, requestSignal) {
         [
             `INSERT INTO competition_events (id, competition_id, card_binding, title, class_name, duration_hours,
                  platform_sso_config_id, platform_sso_method, platform_identity_at, student_account_scope,
-                 created_by, request_id, request_fingerprint, created_at, expires_at)
+                 created_by, request_id, request_fingerprint, created_at, expires_at, scheduled_start_at)
              SELECT ?, card.id, ?, COALESCE(NULLIF(?, ''), NULLIF(substr(trim(card.title), 1, 120), ''), '竞赛'),
                  ?, ?, ?, ?, CASE WHEN EXISTS (SELECT 1 FROM competition_events WHERE platform_identity_at = ?)
                      THEN (SELECT used.platform_identity_at + 1 FROM competition_events used
                            WHERE used.platform_identity_at >= ? AND NOT EXISTS (
                                SELECT 1 FROM competition_events next WHERE next.platform_identity_at = used.platform_identity_at + 1
                            ) ORDER BY used.platform_identity_at LIMIT 1)
-                     ELSE ? END, ?, actor.id, ?, ?, ?, ?
+                     ELSE ? END, ?, actor.id, ?, ?, ?, ?, ?
              FROM competitions card ${CONFIG_JOIN} JOIN users actor ON actor.id = ?
              WHERE card.id = ? AND card.url = ? AND card.sso_method IS ? AND card.sso_config_id IS ? AND card.class_type IS ?
                AND (${LEGACY_METHOD}) IS ? AND (${LEGACY_CANARY}) IS ?
@@ -535,7 +603,7 @@ export async function createCompetitionEvent(user, input, requestSignal) {
              ON CONFLICT(created_by, request_id) DO NOTHING`,
             [eventId, storedCardBinding(card), input.title, input.className, input.durationHours,
                 selectedProfile.id, selectedProfile.method, identityTime, identityTime, identityTime, scope, input.requestId,
-                requestFingerprint, now, now + input.durationHours * 3_600_000, user.id, input.competitionId,
+                requestFingerprint, now, input.endsAt ?? now + input.durationHours * 3_600_000, input.startsAt ?? null, user.id, input.competitionId,
                 card.url, card.sso_method, card.sso_config_id, card.class_type, card.fallback_sso_method, card.fallback_canary_only,
                 user.role, selectedProfile.id, selectedProfile.method, rosterJson, roster.length, ...conflictParams]
         ],

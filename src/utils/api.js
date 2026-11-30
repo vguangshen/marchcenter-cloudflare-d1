@@ -356,9 +356,10 @@ export const changePassword = async (body) => {
 };
 
 /** Bind an email to an account created without one; returns the updated profile. */
-export const bindMyEmail = async (email) => {
+export const requestEmailBindingCode = email => api.post('/users/me/email/code', { email }, { retry: 0, fallback: '验证码发送失败' });
+export const bindMyEmail = async (email, code) => {
     const data = await apiRequest('/users/me/email', {
-        method: 'PATCH', body: JSON.stringify({ email }), retry: 0, fallback: '邮箱绑定失败'
+        method: 'PATCH', body: JSON.stringify({ email, code }), retry: 0, fallback: '邮箱绑定失败'
     });
     return data?.user;
 };

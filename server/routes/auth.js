@@ -15,6 +15,7 @@ import { extractGeoFromRequest } from '../utils/geolocation.js';
 import { getEnv } from '../config/runtime.js';
 import { withD1Lock } from '../utils/d1Lock.js';
 import { readUserProfile } from '../utils/userProfile.js';
+import { createVerificationCode, verificationCodeHash } from '../utils/verificationCode.js';
 
 const router = express.Router();
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
@@ -45,36 +46,18 @@ async function bootstrapSecretMatches(value) {
     return difference === 0;
 }
 
-function createVerificationCode() {
-    const values = new Uint32Array(1);
-    crypto.getRandomValues(values);
-    return String(values[0] % 1_000_000).padStart(6, '0');
-}
-
-async function verificationCodeHash(subject, code, purpose = 'login') {
-    const key = await crypto.subtle.importKey(
-        'raw',
-        new TextEncoder().encode(getJwtSecret()),
-        { name: 'HMAC', hash: 'SHA-256' },
-        false,
-        ['sign']
-    );
-    const digest = await crypto.subtle.sign(
-        'HMAC',
-        key,
-        new TextEncoder().encode(`${purpose}:${subject}:${code}`)
-    );
-    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
-}
-
-async function completeLogin(req, res, user) {
+function createLoginToken(user) {
     const payload = {
         id: user.id,
         username: user.username,
         role: normalizeRole(user.role),
         passwordChangeRecommended: Boolean(user.password_change_recommended)
     };
-    const token = await signToken(payload, getJwtSecret());
+    return signToken(payload, getJwtSecret());
+}
+
+async function completeLogin(req, res, user, issuedToken) {
+    const token = issuedToken || await createLoginToken(user);
     // 登录成功即按 request.cf 记录来源地理位置（IP 推断，城市级）；历史入库，
     // 最新位置回写 users 供用户列表展示。cf 缺失时字段为 null，不影响登录。
     const geo = extractGeoFromRequest(req);
@@ -394,12 +377,13 @@ router.post("/login", async (req, res) => {
     }
     try {
         const [rows] = await pool.query(
-            `SELECT * FROM users
-             WHERE lower(username) = lower(?) OR lower(email) = lower(?)
-             LIMIT 1`,
-            [username.trim(), username.trim()]
+            `SELECT *, (username = ? COLLATE BINARY) AS exact_username,
+                       (email = ? COLLATE NOCASE) AS matched_email FROM users
+             WHERE username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE
+             ORDER BY exact_username DESC, matched_email DESC, id LIMIT 2`,
+            Array(4).fill(username.trim())
         );
-        if (rows.length === 0) {
+        if (!rows.length || (rows.length > 1 && !rows[0].exact_username && !rows[0].matched_email)) {
             await recordFailedLogin(attemptKey, now);
             return res.status(400).json({ error: '用户名或密码错误' });
         }
@@ -477,14 +461,15 @@ router.post('/verification-code/request', async (req, res) => {
         await pool.query(
             `INSERT INTO login_verification_codes
                 (user_id, purpose, code_hash, requested_at, expires_at, attempt_count, consumed_at)
-             VALUES (?, 'login', ?, ?, ?, 0, NULL)
+             SELECT id, 'login', ?, ?, ?, 0, NULL FROM users
+             WHERE id = ? AND email = ? COLLATE NOCASE AND is_disabled = 0
              ON CONFLICT(user_id, purpose) DO UPDATE SET
                 code_hash = excluded.code_hash,
                 requested_at = excluded.requested_at,
                 expires_at = excluded.expires_at,
                 attempt_count = 0,
                 consumed_at = NULL`,
-            [user.id, codeHash, now, expiresAt]
+            [codeHash, now, expiresAt, user.id, email]
         );
 
         try {
@@ -535,7 +520,7 @@ router.post('/verification-code/login', async (req, res) => {
             return res.status(400).json({ error: '邮箱或验证码错误' });
         }
         const [codeRows] = await pool.query(
-            `SELECT code_hash AS codeHash, expires_at AS expiresAt,
+            `SELECT code_hash AS codeHash, expires_at AS expiresAt, requested_at AS requestedAt,
                     attempt_count AS attemptCount, consumed_at AS consumedAt
              FROM login_verification_codes
              WHERE user_id = ? AND purpose = 'login'`,
@@ -549,25 +534,29 @@ router.post('/verification-code/login', async (req, res) => {
 
         const incomingHash = await verificationCodeHash(user.id, code);
         if (incomingHash !== record.codeHash) {
+            // Count the miss against the code that was checked, never a newer one issued meanwhile.
             await pool.query(
                 `UPDATE login_verification_codes
                  SET attempt_count = attempt_count + 1
-                 WHERE user_id = ? AND purpose = 'login'`,
-                [user.id]
+                 WHERE user_id = ? AND purpose = 'login' AND code_hash = ? AND requested_at = ?`,
+                [user.id, record.codeHash, record.requestedAt]
             );
             return res.status(400).json({ error: '邮箱或验证码错误' });
         }
 
+        const token = await createLoginToken(user);
         const [consumeResult] = await pool.query(
             `UPDATE login_verification_codes
              SET consumed_at = ?
-             WHERE user_id = ? AND purpose = 'login' AND consumed_at IS NULL`,
-            [now, user.id]
+             WHERE user_id = ? AND purpose = 'login' AND consumed_at IS NULL AND code_hash = ?
+             AND attempt_count < ? AND expires_at > ? AND EXISTS
+              (SELECT 1 FROM users WHERE id = ? AND email = ? COLLATE NOCASE AND is_disabled = 0)`,
+            [now, user.id, incomingHash, CODE_MAX_ATTEMPTS, Date.now(), user.id, email]
         );
         if (!consumeResult.affectedRows) {
             return res.status(400).json({ error: '验证码已被使用' });
         }
-        await completeLogin(req, res, user);
+        await completeLogin(req, res, user, token);
     } catch (error) {
         console.error('Verification code login failed:', error);
         res.status(500).json({ error: '验证码登录异常' });
@@ -630,14 +619,15 @@ router.post('/password-reset/verification-code/request', async (req, res) => {
         await pool.query(
             `INSERT INTO login_verification_codes
                 (user_id, purpose, code_hash, requested_at, expires_at, attempt_count, consumed_at)
-             VALUES (?, 'password_reset', ?, ?, ?, 0, NULL)
+             SELECT id, 'password_reset', ?, ?, ?, 0, NULL FROM users
+             WHERE id = ? AND email = ? COLLATE NOCASE AND is_disabled = 0
              ON CONFLICT(user_id, purpose) DO UPDATE SET
                 code_hash = excluded.code_hash,
                 requested_at = excluded.requested_at,
                 expires_at = excluded.expires_at,
                 attempt_count = 0,
                 consumed_at = NULL`,
-            [user.id, codeHash, now, expiresAt]
+            [codeHash, now, expiresAt, user.id, email]
         );
 
         try {
@@ -650,8 +640,8 @@ router.post('/password-reset/verification-code/request', async (req, res) => {
         } catch (error) {
             await pool.query(
                 `DELETE FROM login_verification_codes
-                 WHERE user_id = ? AND purpose = 'password_reset'`,
-                [user.id]
+                 WHERE user_id = ? AND purpose = 'password_reset' AND code_hash = ? AND requested_at = ?`,
+                [user.id, codeHash, now]
             );
             console.error('Password reset email send failed:', error);
             return res.status(502).json({ error: '密码重置验证码发送失败，请稍后重试' });
@@ -696,7 +686,7 @@ router.post('/password-reset/confirm', async (req, res) => {
         }
 
         const [codeRows] = await pool.query(
-            `SELECT code_hash AS codeHash, expires_at AS expiresAt,
+            `SELECT code_hash AS codeHash, expires_at AS expiresAt, requested_at AS requestedAt,
                     attempt_count AS attemptCount, consumed_at AS consumedAt
              FROM login_verification_codes
              WHERE user_id = ? AND purpose = 'password_reset'`,
@@ -713,33 +703,28 @@ router.post('/password-reset/confirm', async (req, res) => {
             await pool.query(
                 `UPDATE login_verification_codes
                  SET attempt_count = attempt_count + 1
-                 WHERE user_id = ? AND purpose = 'password_reset'`,
-                [user.id]
+                 WHERE user_id = ? AND purpose = 'password_reset' AND code_hash = ? AND requested_at = ?`,
+                [user.id, record.codeHash, record.requestedAt]
             );
             return res.status(400).json({ error: '邮箱或验证码错误' });
         }
 
         const passwordHash = await hashPassword(password);
-        const [consumeResult] = await pool.query(
-            `UPDATE login_verification_codes
-             SET consumed_at = ?
-             WHERE user_id = ? AND purpose = 'password_reset' AND consumed_at IS NULL`,
-            [now, user.id]
-        );
-        if (!consumeResult.affectedRows) {
-            return res.status(400).json({ error: '验证码已被使用' });
-        }
-        // Millisecond precision: CURRENT_TIMESTAMP truncates to whole seconds,
-        // which would keep a session issued earlier in the same second alive.
         const revokedAt = new Date();
-        await pool.batch([
+        const [updated] = await pool.batch([
             [`UPDATE users
               SET password_hash = ?, password_change_recommended = 0, password_change_deadline = NULL,
                   session_revoke_before = ?,
                   session_revoke_at = ?
-              WHERE id = ?`, [passwordHash, revokedAt, revokedAt, user.id]],
-            [`DELETE FROM login_verification_codes WHERE user_id = ? AND purpose = 'login'`, [user.id]]
+              WHERE id = ? AND email = ? COLLATE NOCASE AND is_disabled = 0
+              AND EXISTS (SELECT 1 FROM login_verification_codes WHERE user_id = ? AND purpose = 'password_reset'
+                AND code_hash = ? AND expires_at > ? AND attempt_count < ? AND consumed_at IS NULL)`,
+            [passwordHash, revokedAt, revokedAt, user.id, email, user.id, incomingHash, revokedAt.getTime(), CODE_MAX_ATTEMPTS]],
+            [`DELETE FROM login_verification_codes WHERE user_id = ? AND purpose IN ('login', 'password_reset')
+              AND EXISTS (SELECT 1 FROM users WHERE id = ? AND password_hash = ?)`,
+            [user.id, user.id, passwordHash]]
         ]);
+        if (!updated.affectedRows) return res.status(400).json({ error: '验证码无效或已过期' });
         return res.json({ message: '密码重置成功，请使用新密码登录' });
     } catch (error) {
         console.error('Password reset failed:', error);

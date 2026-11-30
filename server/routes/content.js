@@ -22,14 +22,15 @@ function optionalIsoDate(value, label) {
     return date.toISOString();
 }
 
+const ANNOUNCEMENT_FIELDS = 'id, version, title, content, link, duration, close_at AS closeAt, target_type AS targetType, created_at AS createdAt';
+const ANNOUNCEMENT_ORDER = 'ORDER BY created_at DESC, id DESC';
+
 async function listAnnouncements(req) {
     const role = normalizeRole(req.user?.role);
     const where = isSuperAdmin(req.user) ? '' : 'WHERE target_type IN (?, ?)';
     const params = where ? ['all', role] : [];
     const [rows] = await pool.query(
-        `SELECT id, title, content, link, duration, close_at AS closeAt,
-                target_type AS targetType, created_at AS createdAt
-         FROM announcements ${where} ORDER BY created_at DESC`,
+        `SELECT ${ANNOUNCEMENT_FIELDS} FROM announcements ${where} ${ANNOUNCEMENT_ORDER}`,
         params
     );
     return rows;
@@ -89,32 +90,65 @@ router.get('/announcements', authMiddleware, async (req, res) => {
     }
 });
 
-router.put('/announcements', authMiddleware, adminOnly, async (req, res) => {
-    const announcements = Array.isArray(req.body) ? req.body : null;
-    if (!announcements) return res.status(400).json({ error: '公告数据格式无效' });
+// Older tabs submit their entire local list without a version. It is impossible to
+// distinguish a stale omission from an intended deletion, so ask the editor to reload.
+router.put('/announcements', authMiddleware, adminOnly, (_req, res) => {
+    res.status(409).json({ error: '公告管理已更新，请刷新页面后继续编辑' });
+});
+
+function announcementValues(item) {
+    if (!item || typeof item.title !== 'string' || !item.title.trim() || typeof item.content !== 'string' || !item.content.trim()) {
+        throw new Error('公告标题和内容不能为空');
+    }
+    if (item.title.length > 255 || item.content.length > 10000) throw new Error('公告标题或内容超长');
+    const target = item.targetType || 'all';
+    if (!ANNOUNCEMENT_TARGETS.has(target)) throw new Error('公告接收范围无效');
+    return [item.title, item.content, safeExternalLink(item.link, '公告链接'),
+        Math.min(3600, Math.max(0, Number(item.duration) || 0)), optionalIsoDate(item.closeAt, '公告自动关闭时间'), target];
+}
+
+async function writeAnnouncement(req, res) {
+    const id = req.params.id || req.body?.id;
+    const version = req.body?.version;
+    if (typeof id !== 'string' || !id || id.length > 64) return res.status(400).json({ error: '公告编号无效' });
+    if (req.method !== 'POST' && (!Number.isSafeInteger(version) || version < 1)) {
+        return res.status(400).json({ error: '缺少有效的公告版本，请刷新后再试' });
+    }
+    let statement;
     try {
-        for (const item of announcements) {
-            if (!item?.title || !item?.content) throw new Error('公告标题和内容不能为空');
-            safeExternalLink(item.link, '公告链接');
-            if (!ANNOUNCEMENT_TARGETS.has(item.targetType || 'all')) throw new Error('公告接收范围无效');
-            optionalIsoDate(item.closeAt, '公告自动关闭时间');
+        if (req.method === 'DELETE') {
+            statement = ['DELETE FROM announcements WHERE id = ? AND version = ?', [id, version]];
+        } else {
+            const values = announcementValues(req.body);
+            const now = new Date();
+            statement = req.method === 'POST'
+                ? [`INSERT INTO announcements (id, title, content, link, duration, close_at, target_type, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`, [id, ...values, now]]
+                : [`UPDATE announcements SET title = ?, content = ?, link = ?, duration = ?, close_at = ?,
+                    target_type = ?, created_at = ?, version = version + 1 WHERE id = ? AND version = ?`,
+                [...values, now, id, version]];
         }
     } catch (error) { return res.status(400).json({ error: error.message }); }
     try {
-        const statements = [['DELETE FROM announcements', []]];
-        for (const item of announcements) statements.push([
-            `INSERT INTO announcements (id, title, content, link, duration, close_at, target_type, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-            [String(item.id).slice(0, 64), String(item.title).slice(0, 255), String(item.content).slice(0, 10000), safeExternalLink(item.link, '公告链接'),
-                Math.min(3600, Math.max(0, Number(item.duration) || 0)), optionalIsoDate(item.closeAt, '公告自动关闭时间'), item.targetType || 'all',
-                item.createdAt ? new Date(item.createdAt) : new Date()]
+        const [mutation, , revision, list] = await pool.batch([
+            statement,
+            [`INSERT INTO content_revisions (content_type, revision, updated_at)
+              SELECT 'announcements', 1, CURRENT_TIMESTAMP WHERE changes() = 1
+              ON CONFLICT(content_type) DO UPDATE SET revision = revision + 1, updated_at = CURRENT_TIMESTAMP`, []],
+            ["SELECT revision FROM content_revisions WHERE content_type = 'announcements'", []],
+            [`SELECT ${ANNOUNCEMENT_FIELDS} FROM announcements ${ANNOUNCEMENT_ORDER}`, []]
         ]);
-        await pool.batch(statements);
-        res.json({ success: true, announcements, revision: await bumpContentRevision(CONTENT_TYPES.announcements) });
-    } catch (err) {
-        res.status(500).json({ error: '公告保存失败: ' + err.message });
+        if (!mutation.affectedRows) return res.status(409).json({ error: '该公告已被修改、删除或发布，请核对最新列表后再操作' });
+        res.json({ success: true, revision: revision.rows[0].revision, announcements: list.rows });
+    } catch (error) {
+        console.error('Announcement write failed:', error.message);
+        res.status(500).json({ error: '公告保存失败' });
     }
-});
+}
+
+router.post('/announcements', authMiddleware, adminOnly, writeAnnouncement);
+router.patch('/announcements/:id', authMiddleware, adminOnly, writeAnnouncement);
+router.delete('/announcements/:id', authMiddleware, adminOnly, writeAnnouncement);
 
 router.get('/gifts', authMiddleware, async (req, res) => {
     try {

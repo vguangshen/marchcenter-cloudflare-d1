@@ -1,3 +1,4 @@
+import { parseAccessWindow } from '../utils/accessWindow.js';
 import express from '../compat/express.js';
 import pool from "../config/db.js";
 import { adminOnly, authMiddleware, userManagerOnly } from "../middleware/auth.js";
@@ -12,6 +13,9 @@ import {
 import { CONTENT_TYPES } from '../utils/contentRevision.js';
 import { extractGeoFromRequest } from '../utils/geolocation.js';
 import { normalizeAvatarDataUrl, readUserProfile } from '../utils/userProfile.js';
+import { queueDeletedUserAttachments } from '../utils/privateAttachments.js';
+import { requestBindingCode, bindVerifiedEmail } from '../services/emailBinding.js';
+import { isValidEmail } from '../services/emailService.js';
 
 const router = express.Router();
 const RESET_REVOKE_DELAYS_MS = Object.freeze({ immediate: 0, '1d': 24 * 60 * 60 * 1000, '7d': 7 * 24 * 60 * 60 * 1000 });
@@ -33,39 +37,52 @@ router.patch('/me/profile', authMiddleware, async (req, res) => {
     }
 });
 
-// Accounts created without an email can bind one themselves. Changing an
-// address that is already bound stays with administrators, so a borrowed
-// session cannot redirect password-reset and code-login mail.
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-router.patch('/me/email', authMiddleware, async (req, res) => {
-    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
-    if (!EMAIL_PATTERN.test(email) || email.length > 254) {
-        return res.status(400).json({ error: '请输入有效的邮箱地址' });
-    }
-    try {
-        const [[current]] = await pool.query('SELECT email FROM users WHERE id = ? LIMIT 1', [req.user.id]);
-        if (!current) return res.status(404).json({ error: '用户不存在' });
-        if (String(current.email || '').trim()) {
-            return res.status(409).json({ error: '账号已绑定邮箱，如需更换请联系管理员' });
-        }
-        const [taken] = await pool.query(
-            'SELECT id FROM users WHERE id <> ? AND (lower(email) = lower(?) OR lower(username) = lower(?)) LIMIT 1',
-            [req.user.id, email, email]
-        );
-        if (taken.length) return res.status(409).json({ error: '该邮箱已被其他账号使用' });
-        const [result] = await pool.query(
-            "UPDATE users SET email = ? WHERE id = ? AND (email IS NULL OR trim(email) = '')",
-            [email, req.user.id]
-        );
-        if (!result.affectedRows) return res.status(409).json({ error: '邮箱状态已更新，请刷新后重试' });
+function emailEndpoint(handler) {
+    return async (req, res) => {
         res.setHeader('Cache-Control', 'no-store');
-        return res.json({ user: await readUserProfile(req.user.id) });
-    } catch (error) {
-        if (/UNIQUE/i.test(error.message || '')) return res.status(409).json({ error: '该邮箱已被其他账号使用' });
-        console.error('Email binding failed:', error.message);
-        return res.status(500).json({ error: '邮箱绑定失败，请稍后重试' });
-    }
-});
+        try {
+            return res.json(await handler(req));
+        } catch (error) {
+            if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: '该邮箱已被其他账号使用' });
+            if (error.status) return res.status(error.status).json({ error: error.message });
+            console.error('Account email update failed:', error.message);
+            return res.status(500).json({ error: '邮箱操作失败，请稍后重试' });
+        }
+    };
+}
+
+router.post('/me/email/code', authMiddleware, emailEndpoint(req => requestBindingCode(req.user, req.body?.email)));
+router.patch('/me/email', authMiddleware, emailEndpoint(async req => {
+    await bindVerifiedEmail(req.user, req.body);
+    return { user: await readUserProfile(req.user.id) };
+}));
+
+router.post('/:id/email-correction', authMiddleware, userManagerOnly, emailEndpoint(async req => {
+    const admin = req.user;
+    if (![ROLES.ADMIN, ROLES.SUPER_ADMIN].includes(admin.role)) throw httpError('需要管理员权限', 403);
+    const target = await getManagedTarget(admin, req.params.id);
+    const address = req.body?.expectedEmail;
+    if (typeof address !== 'string' || !address.trim()) throw httpError('请确认当前绑定邮箱');
+    const correctionId = crypto.randomUUID();
+    const now = new Date();
+    // Recheck the actor, target, group and address inside the same transaction
+    // as the audit entry, code invalidation and address removal.
+    const [audit] = await pool.batch([
+        [`INSERT INTO account_email_corrections (id, actor_id, user_id, previous_email)
+          SELECT ?, actor.id, u.id, u.email FROM users u JOIN users actor ON actor.id = ?
+          WHERE u.id = ? AND u.email = ? AND actor.is_disabled = 0 AND actor.id <> u.id AND
+          ((actor.role = 'super_admin' AND u.role <> 'super_admin') OR
+           (actor.role = 'admin' AND u.role IN ('teacher','student','user') AND ${GROUP_OWNER_SQL} = actor.id))`,
+        [correctionId, admin.id, target.id, address]],
+        [`UPDATE users SET email = NULL, session_revoke_at = ?, session_revoke_before = ?
+          WHERE id = ? AND EXISTS (SELECT 1 FROM account_email_corrections WHERE id = ?)`,
+        [now, now, target.id, correctionId]],
+        [`DELETE FROM login_verification_codes WHERE user_id = ?
+          AND EXISTS (SELECT 1 FROM account_email_corrections WHERE id = ?)`, [target.id, correctionId]]
+    ]);
+    if (!audit.affectedRows) throw httpError('账号权限或邮箱已更改，请刷新后重试', 409);
+    return { success: true, correctionId };
+}));
 
 // ==========================================
 // 🟢 获取所有用户 (排序优化版)
@@ -211,6 +228,7 @@ async function createUsersBatch(actorUser, inputUsers) {
     const actor = await getActorWithClass(actorUser);
     const allowedRoles = new Set(assignableRoles(actor.role));
     const names = new Set();
+    const identifiers = new Set();
     const normalizedUsers = inputUsers.map((item, index) => {
         const normalizedUsername = String(item?.username || '').trim();
         const role = normalizeRole(item?.role);
@@ -218,7 +236,15 @@ async function createUsersBatch(actorUser, inputUsers) {
             throw httpError(`第 ${index + 1} 个账号的用户名或密码无效`);
         }
         if (!allowedRoles.has(role)) throw httpError(`不能创建第 ${index + 1} 个账号的角色`, 403);
-        if (names.has(normalizedUsername)) throw httpError(`批量数据中存在重复用户名：${normalizedUsername}`, 409);
+        const email = String(item?.email || '').trim().toLowerCase() || null;
+        if (email && (!isValidEmail(email) || email.length > 254)) throw httpError(`第 ${index + 1} 个账号的邮箱无效`);
+        // Use SQLite NOCASE semantics, preserving non-ASCII usernames.
+        const loginKeys = new Set([normalizedUsername, ...(email ? [email] : [])]
+            .map(value => value.replace(/[A-Z]/g, char => char.toLowerCase())));
+        for (const key of loginKeys) {
+            if (identifiers.has(key)) throw httpError(`第 ${index + 1} 个账号的用户名或邮箱与本批其他账号重复`, 409);
+            identifiers.add(key);
+        }
         const hasPermissions = Object.hasOwn(item, 'permissions');
         const hasTimeRules = Object.hasOwn(item, 'timeRules');
         if ((hasPermissions || hasTimeRules) && !WHITELISTED_ROLES.includes(role)) {
@@ -248,7 +274,7 @@ async function createUsersBatch(actorUser, inputUsers) {
         return {
             groupOwnerId,
             username: normalizedUsername,
-            email: item.email ? String(item.email).trim().slice(0, 255) : null,
+            email,
             password: item.password,
             role,
             permissions,
@@ -260,7 +286,9 @@ async function createUsersBatch(actorUser, inputUsers) {
         };
     });
 
-    const [existing] = await pool.query('SELECT username FROM users WHERE username IN (SELECT value FROM json_each(?))', [jsonList(names)]);
+    const [existing] = await pool.query(`WITH ids AS (SELECT value FROM json_each(?))
+        SELECT username FROM users WHERE username COLLATE NOCASE IN ids OR email COLLATE NOCASE IN ids`,
+    [jsonList(identifiers)]);
     if (existing.length) throw httpError(`用户已存在：${existing.map(item => item.username).join('、')}`, 409);
     const groupOwnerIds = [...new Set(normalizedUsers.map(item => item.groupOwnerId).filter(Boolean))];
     if (groupOwnerIds.length) {
@@ -312,14 +340,7 @@ async function createUsersBatch(actorUser, inputUsers) {
             if (!rule || typeof rule !== 'object' || Array.isArray(rule)) {
                 throw httpError(`竞赛 ${competitionId} 的时间规则格式无效`);
             }
-            const unlockTime = rule.unlockTime ? new Date(rule.unlockTime) : null;
-            const lockTime = rule.lockTime ? new Date(rule.lockTime) : null;
-            if ((unlockTime && Number.isNaN(unlockTime.getTime())) || (lockTime && Number.isNaN(lockTime.getTime()))) {
-                throw httpError(`竞赛 ${competitionId} 的时间格式无效`);
-            }
-            if (unlockTime && lockTime && unlockTime >= lockTime) {
-                throw httpError(`竞赛 ${competitionId} 的结束时间必须晚于开始时间`);
-            }
+            const { unlockTime, lockTime } = parseAccessWindow(rule, { stored: item.timeRules == null });
             if (limitedGrantor) assertWithinGrantorWindow(actor, inheritedAccess, competitionId, unlockTime, lockTime);
             if (unlockTime || lockTime) normalizedRules[String(competitionId)] = { unlockTime, lockTime };
         }
@@ -773,7 +794,7 @@ async function deleteUsersBatch(actorUser, inputIds) {
     const blocked = await findOccupiedTeacher(teacherIds);
     if (blocked) throw httpError(`教师 ${blocked.username} 班级仍有学生，请先删除或转移班级学生`, 409);
 
-    const statements = [];
+    const statements = queueDeletedUserAttachments(ids);
     const dependentQueries = [
         'DELETE FROM user_permissions WHERE user_id IN (?)',
         'DELETE FROM user_competition_time_rules WHERE user_id IN (?)',
@@ -837,6 +858,7 @@ router.delete("/:id", authMiddleware, userManagerOnly, async (req, res) => {
         if (target.role === ROLES.TEACHER) {
             statements.push(['DELETE FROM classes WHERE teacher_user_id = ?', [target.id]]);
         }
+        statements.push(...queueDeletedUserAttachments([target.id]));
         statements.push(['DELETE FROM users WHERE id = ?', [req.params.id]]);
         const giftsRevision = await deleteUsersAtomically(statements);
         res.json({ success: true, giftsRevision });
@@ -893,6 +915,8 @@ router.patch("/:id/permissions", authMiddleware, userManagerOnly, async (req, re
             throw httpError('超级管理员账号拥有全部竞赛访问权限');
         }
         const actor = await getActorWithClass(req.user);
+        const preservedRules = new Set();
+        let grantorAccess = null;
         if (isLimitedGrantor(actor)) {
             const [actorAccess, targetAccess] = await Promise.all([getUserAccess(actor.id), getUserAccess(targetId)]);
             if (!actorAccess.configured) {
@@ -905,13 +929,10 @@ router.patch("/:id/permissions", authMiddleware, userManagerOnly, async (req, re
             if (permissionIds.some(id => !inScope(id) && !preserved.includes(id))) {
                 throw httpError(`不能授予${grantorLabel(actor)}本人没有的竞赛权限`, 403);
             }
-            for (const competitionId of permissionIds.filter(inScope)) {
-                const rule = timeRules[String(competitionId)] || timeRules[competitionId] || {};
-                assertWithinGrantorWindow(actor, actorAccess, competitionId,
-                    rule.unlockTime ? new Date(rule.unlockTime) : null, rule.lockTime ? new Date(rule.lockTime) : null);
-            }
+            grantorAccess = actorAccess;
             permissionIds = [...permissionIds.filter(inScope), ...preserved];
             for (const competitionId of preserved) {
+                preservedRules.add(competitionId);
                 timeRules[String(competitionId)] = targetAccess.timeRules[String(competitionId)] || {};
             }
         }
@@ -929,16 +950,9 @@ router.patch("/:id/permissions", authMiddleware, userManagerOnly, async (req, re
                 [targetId, competitionId]
             ]);
             const rule = timeRules[String(competitionId)] || timeRules[competitionId] || {};
-            const unlockTime = rule.unlockTime ? new Date(rule.unlockTime) : null;
-            const lockTime = rule.lockTime ? new Date(rule.lockTime) : null;
-            if ((unlockTime && Number.isNaN(unlockTime.getTime())) || (lockTime && Number.isNaN(lockTime.getTime()))) {
-                throw httpError(`竞赛 ${competitionId} 的时间格式无效`);
-            }
-            if (unlockTime && lockTime && unlockTime >= lockTime) {
-                const error = new Error(`竞赛 ${competitionId} 的结束时间必须晚于开始时间`);
-                error.status = 400;
-                throw error;
-            }
+            const stored = preservedRules.has(competitionId);
+            const { unlockTime, lockTime } = parseAccessWindow(rule, { stored });
+            if (grantorAccess && !stored) assertWithinGrantorWindow(actor, grantorAccess, competitionId, unlockTime, lockTime);
             if (unlockTime || lockTime) {
                 statements.push([
                     "INSERT INTO user_competition_time_rules (user_id, competition_id, unlock_time, lock_time) VALUES (?, ?, ?, ?)",

@@ -8,7 +8,8 @@ import {
     markTeacherCompetitionEventSeen,
     prepareCompetitionEvent,
     readCompetitionEventCards,
-    readManagedCompetitionEvents,
+    readEventParticipants,
+    readManagedCompetitionHistory,
     readTeacherCompetitionEvents,
     searchCompetitionEventTeachers
 } from '../services/competitionEvents.js';
@@ -17,7 +18,7 @@ import { ROLES } from '../utils/roleAccess.js';
 const router = express.Router();
 const MAX_TEACHERS = 100;
 const MAX_DURATION_HOURS = 168;
-const INPUT_FIELDS = new Set(['competitionId', 'title', 'className', 'teacherIds', 'durationHours', 'requestId', 'ssoConfigId']);
+const INPUT_FIELDS = new Set(['competitionId', 'title', 'className', 'teacherIds', 'durationHours', 'requestId', 'ssoConfigId', 'startsAt', 'endsAt']);
 
 function requestError(status, message) {
     return Object.assign(new Error(message), { status });
@@ -46,6 +47,35 @@ function eventId(req) {
     return req.params.id;
 }
 
+const EVENT_STATUSES = new Set(['open', 'scheduled', 'expired', 'closed', 'failed', 'preparing', 'inactive']);
+
+function dateFilter(value) {
+    if (!value) return null;
+    const day = Date.parse(`${value}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== value) {
+        throw requestError(400, '请使用有效的年月日筛选');
+    }
+    return day - 8 * 3_600_000;
+}
+
+function historyFilters(query) {
+    const className = (query.className ?? '').trim();
+    const status = query.status || null;
+    if (className.length > 60 || (status && !EVENT_STATUSES.has(status))) throw requestError(400, '竞赛筛选条件无效');
+    const from = dateFilter(query.from);
+    const end = dateFilter(query.to);
+    if (from != null && end != null && from > end) throw requestError(400, '开始日期不能晚于结束日期');
+    let cursor;
+    if (query.cursor) {
+        const [time, id, ...rest] = query.cursor.split('.');
+        if (!/^\d+$/.test(time) || !Number.isSafeInteger(Number(time)) || !isCompetitionEventId(id) || rest.length) {
+            throw requestError(400, '竞赛分页标记无效');
+        }
+        cursor = { createdAt: Number(time), id };
+    }
+    return { className, status, from, until: end == null ? null : end + 86_400_000, cursor };
+}
+
 function parseEvent(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !INPUT_FIELDS.has(key))) {
         throw requestError(400, '竞赛配置格式不正确');
@@ -67,7 +97,15 @@ function parseEvent(input) {
     }
     if (requestId !== null && !isCompetitionEventId(requestId)) throw requestError(400, '提交编号格式不正确');
     if (ssoConfigId !== null && !positiveId(ssoConfigId)) throw requestError(400, '请选择有效的系统免密配置');
-    return { competitionId, teacherIds, durationHours, title: title.trim(), className: className.trim(), requestId, ssoConfigId };
+    const { startsAt, endsAt } = input;
+    if (startsAt !== undefined || endsAt !== undefined) {
+        if (!positiveId(startsAt) || !positiveId(endsAt) || endsAt > 8.64e15 || endsAt <= startsAt
+            || endsAt - startsAt > MAX_DURATION_HOURS * 3_600_000) {
+            throw requestError(400, '预约开始和截止时间须有效，时长最长为七天');
+        }
+    }
+    return { competitionId, teacherIds, startsAt, endsAt, durationHours: startsAt == null ? durationHours : Math.ceil((endsAt - startsAt) / 3_600_000),
+        title: title.trim(), className: className.trim(), requestId, ssoConfigId };
 }
 
 function managerOnly(req, res, next) {
@@ -99,7 +137,13 @@ router.get('/teachers', managerOnly, endpoint('读取教师账号失败', async 
 }));
 
 router.get('/manage', managerOnly, endpoint('读取已开启竞赛失败', async (req, res) => {
-    res.json({ events: await readManagedCompetitionEvents(req.user) });
+    res.json(await readManagedCompetitionHistory(req.user, historyFilters(req.query)));
+}));
+
+router.get('/:id/participants', managerOnly, endpoint('读取参赛进度失败', async (req, res) => {
+    const participants = await readEventParticipants(req.user, eventId(req));
+    if (!participants) throw requestError(404, '竞赛不存在或你没有管理权限');
+    res.json({ participants });
 }));
 
 router.post('/', managerOnly, endpoint('开启竞赛失败', async (req, res) => {
@@ -121,7 +165,8 @@ router.post('/:id/close', managerOnly, endpoint('关闭竞赛失败', async (req
 }));
 
 router.get('/mine', teacherOnly, endpoint('读取竞赛通知失败', async (req, res) => {
-    res.json({ events: await readTeacherCompetitionEvents(req.user) });
+    const serverNow = Date.now();
+    res.json({ events: await readTeacherCompetitionEvents(req.user, serverNow), serverNow });
 }));
 
 router.post('/:id/seen', teacherOnly, endpoint('更新竞赛通知失败', async (req, res) => {

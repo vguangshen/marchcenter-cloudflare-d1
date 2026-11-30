@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Clock, ExternalLink, Edit2, Trash2, RotateCcw } from 'lucide-react';
 import { GLASS_INPUT, PRIMARY_BTN } from '../../../constants/config';
 import { confirmAction, notify } from '../../../utils/uiFeedback';
@@ -14,7 +14,10 @@ const toDatetimeLocal = value => {
 
 const AnnouncementManager = ({ announcements, onUpdate, loadError = '', onRetry }) => {
     const [form, setForm] = useState({ title: '', content: '', link: '', duration: '10', closeAt: '', targetType: 'all' });
-    const [editingId, setEditingId] = useState(null);
+    const [editing, setEditing] = useState(null);
+    const [saving, setSaving] = useState(false);
+    const draftId = useRef(null);
+    const editingId = editing?.id;
 
     // 提交处理
     const handleSubmit = async () => {
@@ -26,40 +29,25 @@ const AnnouncementManager = ({ announcements, onUpdate, loadError = '', onRetry 
             if (Number.isNaN(date.getTime())) return notify('自动关闭时间格式无效', 'warning');
             scheduledCloseAt = date.toISOString();
         }
-        let newList;
-        if (editingId) {
-            // 编辑模式
-            newList = announcements.map(ann =>
-                ann.id === editingId ? {
-                    ...ann,
-                    ...form,
-                    duration: parseInt(form.duration) || 0,
-                    closeAt: scheduledCloseAt,
-                    createdAt: new Date().toISOString()
-                } : ann
-            );
-        } else {
-            // 新增模式
-            const newAnn = {
-                id: Date.now(),
-                ...form,
-                duration: parseInt(form.duration) || 0,
-                closeAt: scheduledCloseAt,
-                createdAt: new Date().toISOString()
-            };
-            newList = [newAnn, ...announcements];
+        if (saving) return;
+        if (!draftId.current) draftId.current = crypto.randomUUID();
+        setSaving(true);
+        try {
+            const saved = await onUpdate(editing ? 'edit' : 'create', {
+                ...form, id: editing?.id ?? draftId.current, version: editing?.version,
+                duration: parseInt(form.duration) || 0, closeAt: scheduledCloseAt
+            });
+            if (!saved) return;
+            notify(editing ? '公告修改成功' : '公告发布成功', 'success');
+            resetForm();
+        } finally {
+            setSaving(false);
         }
-
-        // 调用父组件更新数据
-        const saved = await onUpdate(newList);
-        if (!saved) return;
-        notify(editingId ? '公告修改成功' : '公告发布成功', 'success');
-        resetForm();
     };
 
     // 填充编辑
     const handleEdit = (ann) => {
-        setEditingId(ann.id);
+        setEditing({ id: ann.id, version: ann.version });
         setForm({
             title: ann.title,
             content: ann.content,
@@ -72,22 +60,26 @@ const AnnouncementManager = ({ announcements, onUpdate, loadError = '', onRetry 
     };
 
     // 删除
-    const handleDelete = async (id) => {
+    const handleDelete = async (ann) => {
         if (await confirmAction({
             title: '删除公告',
             message: '确定删除该公告吗？',
             confirmText: '删除'
         })) {
-            const newList = announcements.filter(a => a.id !== id);
-            const saved = await onUpdate(newList);
-            if (!saved) return;
-            if (editingId === id) resetForm();
+            setSaving(true);
+            try {
+                const saved = await onUpdate('delete', { id: ann.id, version: ann.version });
+                if (saved && editingId === ann.id) resetForm();
+            } finally {
+                setSaving(false);
+            }
         }
     };
 
     // 重置
     const resetForm = () => {
-        setEditingId(null);
+        setEditing(null);
+        draftId.current = null;
         setForm({ title: '', content: '', link: '', duration: '10', closeAt: '', targetType: 'all' });
     };
 
@@ -97,7 +89,7 @@ const AnnouncementManager = ({ announcements, onUpdate, loadError = '', onRetry 
             <LoadErrorNotice message={loadError} onRetry={onRetry} />
 
             {/* 编辑表单 */}
-            <div className="bg-indigo-50 dark:bg-slate-800/50 border border-indigo-100 dark:border-slate-700 rounded-2xl p-6 space-y-4">
+            <fieldset disabled={saving} className="min-w-0 bg-indigo-50 dark:bg-slate-800/50 border border-indigo-100 dark:border-slate-700 rounded-2xl p-6 space-y-4">
                 <div className="grid grid-cols-2 gap-4">
                     <input
                         placeholder="标题"
@@ -163,7 +155,7 @@ const AnnouncementManager = ({ announcements, onUpdate, loadError = '', onRetry 
                         </button>
                     )}
                 </div>
-            </div>
+            </fieldset>
 
             {/* 公告列表 */}
             <div className="space-y-3">
@@ -179,8 +171,8 @@ const AnnouncementManager = ({ announcements, onUpdate, loadError = '', onRetry 
                             <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">{a.content}</div>
                         </div>
                         <div className="flex gap-2 opacity-80 group-hover:opacity-100 transition-opacity">
-                            <button onClick={() => handleEdit(a)} className="text-indigo-500 hover:bg-indigo-50 dark:hover:bg-slate-700 p-2 rounded-lg transition-colors" title="编辑"><Edit2 className="w-4 h-4" /></button>
-                            <button onClick={() => handleDelete(a.id)} className="text-red-400 hover:bg-red-50 dark:hover:bg-slate-700 p-2 rounded-lg transition-colors" title="删除"><Trash2 className="w-4 h-4" /></button>
+                            <button disabled={saving} onClick={() => handleEdit(a)} className="text-indigo-500 hover:bg-indigo-50 dark:hover:bg-slate-700 p-2 rounded-lg transition-colors" title="编辑"><Edit2 className="w-4 h-4" /></button>
+                            <button disabled={saving} onClick={() => handleDelete(a)} className="text-red-400 hover:bg-red-50 dark:hover:bg-slate-700 p-2 rounded-lg transition-colors" title="删除"><Trash2 className="w-4 h-4" /></button>
                         </div>
                     </div>
                 ))}

@@ -39,3 +39,20 @@ test('固定时长按本地日历增加，正确跨月、跨年和闰年', () =>
     assert.equal(incrementPermissionTime('2026-12-31T12:30', 1, 'days'), '2027-01-01T12:30');
     assert.equal(incrementPermissionTime('2028-02-28T12:30', 1, 'days'), '2028-02-29T12:30');
 });
+
+test('stored UTC rule times round-trip through the local datetime input without shifting', async () => {
+    const { inputTimeFromStored, storedTimeFromInput, permissionRulesForForm, permissionRulesForSave } = await import('../../src/utils/permissionTime.js');
+    // D1 stores 'YYYY-MM-DD HH:MM:SS' in UTC; the input shows local wall time.
+    const stored = '2026-12-01 01:00:00';
+    const shown = inputTimeFromStored(stored);
+    assert.equal(new Date(shown).toISOString(), '2026-12-01T01:00:00.000Z', 'the form shows the same instant in local time');
+    assert.equal(storedTimeFromInput(shown, stored), '2026-12-01T01:00:00.000Z', 'an untouched field saves the same instant');
+    assert.equal(storedTimeFromInput('2026-12-02T09:30', stored), new Date('2026-12-02T09:30').toISOString(), 'edits carry their zone');
+    assert.equal(storedTimeFromInput('', stored), null);
+    assert.equal(inputTimeFromStored('not a time'), '');
+
+    const original = { 7: { unlockTime: stored, lockTime: null, marker: 'keep' } };
+    const form = permissionRulesForForm(original);
+    assert.deepEqual(permissionRulesForSave(form, original),
+        { 7: { unlockTime: '2026-12-01T01:00:00.000Z', lockTime: null, marker: 'keep' } });
+});

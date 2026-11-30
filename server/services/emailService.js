@@ -256,6 +256,17 @@ export async function sendRegistrationCodeEmail({ settings, to, username, code }
     }));
 }
 
+export async function sendBindingCodeEmail({ settings, to, username, code }) {
+    const normalized = normalizeEmailSettings(settings);
+    return sendWithResend(normalized, emailPayload(normalized, {
+        to, username, code,
+        subject: `${BRAND_NAME} 绑定邮箱验证码`,
+        heading: '验证新的绑定邮箱',
+        intro: '请在本人账号的绑定邮箱页面输入下方验证码。绑定后，该邮箱可用于登录和找回密码。',
+        footer: `验证码在 ${normalized.codeTtlMinutes} 分钟内有效。请勿将验证码转告他人。`
+    }));
+}
+
 export async function sendPasswordResetCodeEmail({ settings, to, username, code }) {
     const normalized = normalizeEmailSettings(settings);
     return sendWithResend(normalized, emailPayload(normalized, {

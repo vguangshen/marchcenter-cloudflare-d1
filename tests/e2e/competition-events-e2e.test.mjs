@@ -627,3 +627,94 @@ test('ordinary card access cannot impersonate a contest teacher or student accou
     const serialized = JSON.stringify(requests.map(item => item.body));
     for (const name of [event.platformClassName, event.teacherAccountName, contestStudent]) assert.ok(!serialized.includes(name));
 });
+
+test('managers track notice progress per teacher and nobody else can read it', async () => {
+    const card = await cardFor();
+    const event = await openEvent('admin', card, [accounts.teacher.id, accounts.otherTeacher.id]);
+    const progress = async () => {
+        const response = await call('admin', `${API}/${event.id}/participants`);
+        assert.equal(response.status, 200, response.text);
+        return response.data.participants.map(row => [row.username, row.status, Boolean(row.seenAt), Boolean(row.enteredAt)]);
+    };
+    assert.deepEqual(await progress(), [['event-other-teacher', 'unread', false, false], ['event-teacher', 'unread', false, false]]);
+    assert.equal((await call('otherAdmin', `${API}/${event.id}/participants`)).status, 404, 'another group cannot read the roster');
+    assert.equal((await call('teacher', `${API}/${event.id}/participants`)).status, 403);
+
+    assert.equal((await call('teacher', `${API}/${event.id}/seen`, {})).status, 200);
+    const entered = await launch('otherTeacher', card, event.id);
+    assert.equal(entered.status, 200, entered.text);
+    // Opening the entry also counts as reading the notice.
+    assert.deepEqual(await progress(), [['event-other-teacher', 'issued', true, true], ['event-teacher', 'seen', true, false]]);
+});
+
+test('a class can be built ahead of a scheduled start and only opens entry at that time', async () => {
+    const card = await cardFor();
+    const startsAt = Date.now() + 3_600_000;
+    const endsAt = startsAt + 2 * 3_600_000;
+    const input = { ...eventInput(card, [accounts.teacher.id], '预约模拟赛'), className: '预约竞赛班级', startsAt, endsAt };
+    delete input.durationHours;
+
+    const late = await call('admin', API, { ...input, requestId: randomUUID(), startsAt: Date.now() - 60_000 });
+    assert.equal(late.status, 400, 'a scheduled start must be in the future');
+    const tooLong = await call('admin', API, { ...input, requestId: randomUUID(), endsAt: startsAt + 169 * 3_600_000 });
+    assert.equal(tooLong.status, 400, 'a scheduled contest lasts at most seven days');
+
+    const created = await call('admin', API, input);
+    assert.equal(created.status, 201, created.text);
+    const event = created.data.event;
+    assert.equal(event.status, 'scheduled');
+    assert.equal(event.startedAt, new Date(startsAt).toISOString());
+    assert.equal(event.expiresAt, new Date(endsAt).toISOString());
+    const [row] = await harness.rows('SELECT opened_at FROM competition_events WHERE id = ?', event.id);
+    assert.ok(row.opened_at != null, 'the class and accounts are prepared ahead of time');
+
+    const [notice] = (await events('teacher', '/mine')).filter(item => item.id === event.id);
+    assert.equal(notice?.status, 'scheduled', 'invited teachers see the upcoming contest');
+    assert.notEqual((await launch('teacher', card, event.id)).status, 200, 'no entry before the start');
+    assert.deepEqual((await events('admin', '/manage?status=scheduled')).map(item => item.id), [event.id]);
+    assert.deepEqual(await events('admin', '/manage?status=open'), []);
+
+    const started = Date.now() - 1000;
+    await harness.run('UPDATE competition_events SET scheduled_start_at = ?, opened_at = ? WHERE id = ?', started, started, event.id);
+    const [opened] = (await events('teacher', '/mine')).filter(item => item.id === event.id);
+    assert.equal(opened?.status, 'open');
+    const entered = await launch('teacher', card, event.id);
+    assert.equal(entered.status, 200, entered.text);
+});
+
+test('competition history pages past the first twenty records and filters by class and date', async () => {
+    const card = await cardFor();
+    const event = await openEvent('admin', card);
+    const [template] = await harness.rows('SELECT * FROM competition_events WHERE id = ?', event.id);
+    const columns = Object.keys(template);
+    for (let index = 0; index < 22; index++) {
+        const copy = {
+            ...template, id: randomUUID(), request_id: randomUUID(), platform_identity_at: null,
+            class_name: `历史班级 ${index}`, created_at: template.created_at - (index + 1) * 1000,
+            closed_at: template.created_at, closed_by: accounts.admin.id
+        };
+        await harness.run(`INSERT INTO competition_events (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+            ...columns.map(column => copy[column]));
+    }
+    const page = async query => {
+        const response = await call('admin', `${API}/manage?${query}`);
+        assert.equal(response.status, 200, response.text);
+        return response.data;
+    };
+    const first = await page(`className=${encodeURIComponent('历史班级')}`);
+    assert.equal(first.events.length, 20);
+    assert.ok(first.nextCursor);
+    const second = await page(`className=${encodeURIComponent('历史班级')}&cursor=${first.nextCursor}`);
+    assert.equal(second.events.length, 2);
+    assert.equal(second.nextCursor, null);
+    assert.equal(new Set([...first.events, ...second.events].map(item => item.id)).size, 22, 'pages never repeat or skip a record');
+
+    const all = await page('');
+    assert.equal(all.events[0].id, event.id, 'the newest record leads');
+    assert.deepEqual((await page('status=open')).events.map(item => item.id), [event.id]);
+    assert.equal((await page('status=closed')).events.length, 20);
+    assert.deepEqual((await page('from=2000-01-01&to=2000-01-02')).events, []);
+    assert.equal((await call('admin', `${API}/manage?from=2026-02-30`)).status, 400);
+    assert.equal((await call('admin', `${API}/manage?cursor=bogus`)).status, 400);
+    assert.deepEqual((await call('otherAdmin', `${API}/manage`)).data.events, [], 'another administrator sees none of it');
+});
