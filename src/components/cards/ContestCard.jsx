@@ -1038,7 +1038,7 @@ const ContestCard = ({
                         `}>
                             {link.title}
                         </h3>
-                        <p className={`line-clamp-2 text-xs leading-4
+                        {link.description?.trim() && <p className={`line-clamp-2 text-xs leading-4
                             ${isChristmas ? 'text-slate-600 font-bold' : ''}
                             ${isLunar ? 'text-red-800/70 font-medium' : ''}
                             ${isHalloween ? 'text-purple-300/80 font-medium' : ''}
@@ -1048,8 +1048,8 @@ const ContestCard = ({
                             ${isQingming ? 'text-slate-500/90 font-medium' : ''} // 清明描述
                             ${!isChristmas && !isLunar && !isHalloween && !isMidAutumn && !isDragonBoat && !isYuanxiao && !isQingming ? 'text-slate-500 dark:text-slate-400 font-medium' : ''}
                         `}>
-                            {link.description || "暂无描述"}
-                        </p>
+                            {link.description}
+                        </p>}
                     </div>
 
                     <div className={`relative z-10 mt-auto flex items-center justify-between border-t pt-3
