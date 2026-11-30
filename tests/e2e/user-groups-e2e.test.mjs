@@ -111,3 +111,37 @@ test('only the super administrator switches roles, moving classes and groups con
     assert.deepEqual(await harness.rows('SELECT created_by FROM classes WHERE teacher_user_id = ?', plainTeacher.id), [{ created_by: 1 }]);
     assert.deepEqual(await harness.rows('SELECT role FROM users WHERE id = ?', admin.id), [{ role: 'teacher' }]);
 });
+
+test('the super administrator creates teachers straight into an administrator group', async () => {
+    const [admin] = await create([account('placing-admin', 'admin', { permissions: [] })]);
+    const adminHeaders = { Authorization: `Bearer ${await harness.issueToken({ id: admin.id, username: admin.username, role: 'admin' })}` };
+
+    // A batch lands in the chosen group in one request.
+    const placed = await create([
+        account('placed-teacher-1', 'teacher', { groupOwnerId: admin.id }),
+        account('placed-teacher-2', 'teacher', { groupOwnerId: admin.id }),
+        account('placed-direct-teacher', 'teacher', { groupOwnerId: null })
+    ]);
+    const owners = await harness.rows(`SELECT u.username, c.created_by FROM users u JOIN classes c ON c.id = u.class_id
+        WHERE u.username IN ('placed-teacher-1', 'placed-teacher-2', 'placed-direct-teacher') ORDER BY u.username`);
+    assert.deepEqual(owners, [
+        { username: 'placed-direct-teacher', created_by: 1 },
+        { username: 'placed-teacher-1', created_by: admin.id },
+        { username: 'placed-teacher-2', created_by: admin.id }
+    ]);
+    const visible = await harness.api('/api/users?view=hierarchy', { headers: adminHeaders });
+    assert.deepEqual(ids(visible.data.users), ids([admin, placed[0], placed[1]]));
+    const classes = await harness.api('/api/users/classes');
+    assert.equal(classes.data.find(item => item.teacherUsername === 'placed-teacher-1').groupOwnerId, admin.id);
+
+    // Only the super administrator places accounts, only teachers, and only into real administrator groups.
+    const reject = async (users, headers, status) => {
+        const result = await harness.api('/api/users/batch', { headers, body: { users } });
+        assert.equal(result.status, status, result.text);
+        for (const user of users) assert.equal((await harness.rows('SELECT id FROM users WHERE username = ?', user.username)).length, 0);
+    };
+    await reject([account('admin-placed-teacher', 'teacher', { groupOwnerId: admin.id })], adminHeaders, 403);
+    await reject([account('placed-student', 'student', { classId: placed[0].classId, groupOwnerId: admin.id })], undefined, 400);
+    await reject([account('placed-nowhere', 'teacher', { groupOwnerId: 999_999 })], undefined, 404);
+    await reject([account('placed-under-teacher', 'teacher', { groupOwnerId: placed[0].id })], undefined, 404);
+});

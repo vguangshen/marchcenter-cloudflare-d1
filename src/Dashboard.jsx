@@ -1248,6 +1248,7 @@ export default function Dashboard({ auth, site, appearance }) {
                         classes={availableClasses}
                         allLinks={links}
                         agentPlatforms={agentPlatforms}
+                        defaultGroup={usersGroup}
                     />
                 )}</WindowTransition>
                 <WindowTransition>{isDeleteUserModalOpen && <DeleteUserModal isOpen onClose={() => setIsDeleteUserModalOpen(false)} onDelete={handleAdminDeleteUser} />}</WindowTransition>

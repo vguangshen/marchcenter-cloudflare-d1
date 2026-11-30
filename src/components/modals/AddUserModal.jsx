@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarClock, Calculator, CheckCheck, Eraser, Eye, EyeOff, Loader2, ShieldCheck, UserPlus, X, Search } from 'lucide-react';
+import { CalendarClock, Calculator, CheckCheck, Eraser, Eye, EyeOff, Loader2, ShieldCheck, UserPlus, UsersRound, X, Search } from 'lucide-react';
+import { api } from '../../utils/api';
 import { notify } from '../../utils/uiFeedback';
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 import { useModalSizeTransition } from '../../hooks/useModalSizeTransition';
@@ -27,7 +28,7 @@ const DEFAULT_BATCH_FORM = {
     emailSuffix: ''
 };
 
-const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLinks = [], agentPlatforms = [] }) => {
+const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLinks = [], agentPlatforms = [], defaultGroup = 'all' }) => {
     const [mode, setMode] = useState('single');
     const [loading, setLoading] = useState(false);
     const allowedRoles = useMemo(() => ROLE_OPTIONS[currentUser?.role] || [], [currentUser?.role]);
@@ -35,6 +36,38 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
     // Teachers and administrators get an explicit module whitelist at creation.
     const grantsPermissions = selectedRole === 'teacher' || selectedRole === 'admin';
     const [selectedClassId, setSelectedClassId] = useState('');
+    // Super administrator only: the user group the new accounts join. Teachers
+    // join it directly; students join it through the class chosen below.
+    const choosesGroup = currentUser?.role === 'super_admin' && (selectedRole === 'teacher' || selectedRole === 'student');
+    const [adminGroups, setAdminGroups] = useState([]);
+    const [groupChoice, setGroupChoice] = useState('direct');
+    const adminIds = useMemo(() => new Set(adminGroups.map(group => String(group.id))), [adminGroups]);
+    const teacherGroup = groupChoice === 'all' ? 'direct' : groupChoice;
+    const studentClasses = useMemo(() => {
+        if (currentUser?.role !== 'super_admin' || groupChoice === 'all') return classes;
+        return classes.filter(item => groupChoice === 'direct'
+            ? !adminIds.has(String(item.groupOwnerId))
+            : String(item.groupOwnerId) === groupChoice);
+    }, [adminIds, classes, currentUser?.role, groupChoice]);
+    const groupName = choice => choice === 'direct' ? '超级管理员直属'
+        : `${adminGroups.find(group => String(group.id) === choice)?.username || '管理员'} 的组`;
+
+    useEffect(() => {
+        if (!isOpen || currentUser?.role !== 'super_admin') return undefined;
+        const controller = new AbortController();
+        api.get('/users/groups', { signal: controller.signal, retry: 0, fallback: '读取用户组失败' })
+            .then(data => setAdminGroups((data.groups || []).filter(group => group.id !== 'direct')))
+            .catch(() => {});
+        return () => controller.abort();
+    }, [isOpen, currentUser?.role]);
+
+    // Keep the chosen class inside the group filter.
+    useEffect(() => {
+        if (selectedRole !== 'student') return;
+        if (!studentClasses.some(item => String(item.id) === String(selectedClassId))) {
+            setSelectedClassId(studentClasses[0] ? String(studentClasses[0].id) : '');
+        }
+    }, [selectedClassId, selectedRole, studentClasses]);
     const [showPassword, setShowPassword] = useState(false);
     const [permissionIds, setPermissionIds] = useState([]);
     const [permissionTimeRules, setPermissionTimeRules] = useState({});
@@ -57,13 +90,15 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
         setShowPassword(false);
         setSelectedRole(defaultRoleFor(currentUser?.role));
         setSelectedClassId(classes[0]?.id ? String(classes[0].id) : '');
+        // Start in the group the directory is showing.
+        setGroupChoice(defaultGroup === 'all' ? 'direct' : String(defaultGroup));
         setPermissionIds([]);
         setPermissionTimeRules({});
         setExpandedPermissionTimeId(null);
         setShowBatchTimeEditor(false);
         setBatchTime({ unlockTime: '', lockTime: '' });
         setPermissionSearchTerm('');
-    }, [isOpen, allowedRoles, classes, currentUser?.role]);
+    }, [isOpen, allowedRoles, classes, currentUser?.role, defaultGroup]);
 
     const batchPreview = useMemo(() => {
         const prefix = batchForm.prefix.trim();
@@ -131,7 +166,8 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
             await onAdd(usersToAdd.map(user => ({
                 ...user,
                 role: selectedRole,
-                classId: selectedRole === 'student' ? Number(selectedClassId) : null
+                classId: selectedRole === 'student' ? Number(selectedClassId) : null,
+                ...(choosesGroup && selectedRole === 'teacher' ? { groupOwnerId: teacherGroup === 'direct' ? null : Number(teacherGroup) } : {})
             })));
             onClose();
         } catch (error) {
@@ -218,6 +254,27 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
                         </select>
                     </div>
 
+                    {choosesGroup && (
+                        <div className="add-user-group mb-5">
+                            <label htmlFor="add-user-group" className="mb-1.5 ml-1 flex items-center gap-1.5 text-xs font-bold text-slate-500">
+                                <UsersRound className="h-3.5 w-3.5" aria-hidden="true" />所属用户组
+                            </label>
+                            <select id="add-user-group" className="theme-form-control w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-indigo-400"
+                                value={selectedRole === 'teacher' ? teacherGroup : groupChoice} onChange={event => setGroupChoice(event.target.value)}>
+                                {selectedRole === 'student' && <option value="all">全部用户组</option>}
+                                <option value="direct">超级管理员直属</option>
+                                {adminGroups.map(group => <option key={group.id} value={String(group.id)}>{group.username} 的组{group.isDisabled ? '（已禁用）' : ''}</option>)}
+                            </select>
+                            <p className="mt-1.5 ml-1 text-[11px] leading-4 text-slate-500">
+                                {selectedRole === 'teacher'
+                                    ? (teacherGroup === 'direct'
+                                        ? '新教师直接由超级管理员管理。'
+                                        : `${mode === 'batch' ? '本次生成的全部教师' : '新教师'}将加入「${groupName(teacherGroup)}」，该管理员可以看到并管理他们及其学生。`)
+                                    : '学生随所在班级归组：先选用户组，再从该组的教师班级中选择。'}
+                            </p>
+                        </div>
+                    )}
+
                     {selectedRole === 'student' && (
                         <div className="mb-5 rounded-xl border border-cyan-100 bg-cyan-50/50 p-4">
                             <label className="mb-1.5 block text-xs font-bold text-slate-600">所属班级</label>
@@ -227,8 +284,8 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
                                 onChange={event => setSelectedClassId(event.target.value)}
                                 disabled={currentUser?.role === 'teacher'}
                             >
-                                {!classes.length && <option value="">暂无班级，请先创建教师账号</option>}
-                                {classes.map(item => <option key={item.id} value={item.id}>{item.name}（教师：{item.teacherUsername}）</option>)}
+                                {!studentClasses.length && <option value="">{classes.length ? '该用户组暂无教师班级' : '暂无班级，请先创建教师账号'}</option>}
+                                {studentClasses.map(item => <option key={item.id} value={item.id}>{item.name}（教师：{item.teacherUsername}）</option>)}
                             </select>
                             <p className="mt-2 text-[11px] text-slate-500">教师创建的学生会自动加入自己的班级；管理员创建时需要指定班级。</p>
                         </div>

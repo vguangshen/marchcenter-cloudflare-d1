@@ -236,8 +236,17 @@ async function createUsersBatch(actorUser, inputUsers) {
         if (hasTimeRules && (!item.timeRules || typeof item.timeRules !== 'object' || Array.isArray(item.timeRules))) {
             throw httpError(`第 ${index + 1} 个账号的时间规则格式无效`);
         }
+        // The super administrator may place new teachers straight into an administrator's group.
+        let groupOwnerId = null;
+        if (Object.hasOwn(item, 'groupOwnerId') && item.groupOwnerId !== null && item.groupOwnerId !== 'direct') {
+            if (actor.role !== ROLES.SUPER_ADMIN) throw httpError('只有超级管理员可以指定用户组', 403);
+            if (role !== ROLES.TEACHER) throw httpError(`第 ${index + 1} 个账号不是教师，不能指定用户组`);
+            groupOwnerId = Number(item.groupOwnerId);
+            if (!Number.isSafeInteger(groupOwnerId) || groupOwnerId < 1) throw httpError(`第 ${index + 1} 个账号的用户组无效`);
+        }
         names.add(normalizedUsername);
         return {
+            groupOwnerId,
             username: normalizedUsername,
             email: item.email ? String(item.email).trim().slice(0, 255) : null,
             password: item.password,
@@ -253,6 +262,11 @@ async function createUsersBatch(actorUser, inputUsers) {
 
     const [existing] = await pool.query('SELECT username FROM users WHERE username IN (SELECT value FROM json_each(?))', [jsonList(names)]);
     if (existing.length) throw httpError(`用户已存在：${existing.map(item => item.username).join('、')}`, 409);
+    const groupOwnerIds = [...new Set(normalizedUsers.map(item => item.groupOwnerId).filter(Boolean))];
+    if (groupOwnerIds.length) {
+        const [owners] = await pool.query("SELECT id FROM users WHERE role = 'admin' AND id IN (SELECT value FROM json_each(?))", [jsonList(groupOwnerIds)]);
+        if (owners.length !== groupOwnerIds.length) throw httpError('所选用户组的管理员不存在', 404);
+    }
 
     const studentClassIds = [...new Set(normalizedUsers.map(item => item.classId).filter(id => Number.isInteger(id) && id > 0))];
     if (normalizedUsers.some(item => item.role === ROLES.STUDENT && (!Number.isInteger(item.classId) || item.classId < 1))) {
@@ -327,7 +341,7 @@ async function createUsersBatch(actorUser, inputUsers) {
             statements.push([
                 `INSERT INTO classes (name, teacher_user_id, created_by)
                  VALUES (?, (SELECT id FROM users WHERE username = ?), ?)`,
-                [item.username, item.username, actor.id]
+                [item.username, item.username, item.groupOwnerId ?? actor.id]
             ]);
             statements.push([
                 `UPDATE users SET class_id = (
@@ -505,13 +519,13 @@ router.get("/classes", authMiddleware, userManagerOnly, async (req, res) => {
             params.push(actor.id);
         }
         const [classes] = await pool.query(
-            `SELECT c.id, c.name, c.teacher_user_id AS teacherUserId,
+            `SELECT c.id, c.name, c.teacher_user_id AS teacherUserId, c.created_by AS groupOwnerId,
                     u.username AS teacherUsername, COUNT(s.id) AS studentCount
              FROM classes c
              JOIN users u ON u.id = c.teacher_user_id
              LEFT JOIN users s ON s.class_id = c.id AND s.role IN ('student', 'user')
              ${where}
-             GROUP BY c.id, c.name, c.teacher_user_id, u.username
+             GROUP BY c.id, c.name, c.teacher_user_id, c.created_by, u.username
              ORDER BY c.name`,
             params
         );
