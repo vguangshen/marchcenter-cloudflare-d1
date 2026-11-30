@@ -130,6 +130,8 @@ export default function Dashboard({ auth, site, appearance }) {
     const [usersAppliedSearch, setUsersAppliedSearch] = useState('');
     const [usersListRevision, setUsersListRevision] = useState(0);
     const [usersSearch, setUsersSearch] = useState('');
+    // Super administrators browse one group at a time: 'all', 'direct' or an administrator id.
+    const [usersGroup, setUsersGroup] = useState('all');
     const [debouncedUsersSearch, setDebouncedUsersSearch] = useState('');
     const usersRequestIdRef = useRef(0);
     const [classOptions, setClassOptions] = useState([]);
@@ -362,7 +364,7 @@ export default function Dashboard({ auth, site, appearance }) {
         }
     }, [currentUserId, token]);
 
-    const fetchUsers = useCallback(async ({ signal, page = usersPage, search = debouncedUsersSearch } = {}) => {
+    const fetchUsers = useCallback(async ({ signal, page = usersPage, search = debouncedUsersSearch, group = usersGroup } = {}) => {
         if (!token) return;
         const requestId = ++usersRequestIdRef.current;
         setUsersLoading(true);
@@ -373,6 +375,7 @@ export default function Dashboard({ auth, site, appearance }) {
             if (grouped) {
                 query.set('view', 'hierarchy');
                 if (search.trim()) query.set('search', search.trim());
+                if (group !== 'all') query.set('group', group);
             }
             const data = await api.get(`/users?${query.toString()}`, {
                 fallback: '用户列表读取失败',
@@ -398,7 +401,7 @@ export default function Dashboard({ auth, site, appearance }) {
         } finally {
             if (requestId === usersRequestIdRef.current) setUsersLoading(false);
         }
-    }, [debouncedUsersSearch, settingsTab, token, usersPage, usersPageSize]);
+    }, [debouncedUsersSearch, settingsTab, token, usersGroup, usersPage, usersPageSize]);
     const fetchClasses = useCallback(async () => {
         if (!token) return;
         try {
@@ -480,7 +483,7 @@ export default function Dashboard({ auth, site, appearance }) {
         setUsers([]); setGiftUsers([]); setClassOptions([]);
         setDeletedAccountIds(new Set());
         setUsersTotal(0); setUsersTotalPages(1); setUsersAppliedSearch('');
-        setUsersLoadError(''); setUsersLoading(false); setUsersPage(1);
+        setUsersLoadError(''); setUsersLoading(false); setUsersPage(1); setUsersGroup('all');
         setSsoConfigs([]); setSsoConfigsLoadError(''); setIsProfileModalOpen(false); setIsTicketCenterOpen(false);
         setIsModalOpen(false); setIsTaskAppModalOpen(false); setIsPermissionModalOpen(false); setIsAddUserModalOpen(false); setIsDeleteUserModalOpen(false);
         setAnnouncements([]); setGifts([]);
@@ -980,6 +983,12 @@ export default function Dashboard({ auth, site, appearance }) {
                                             setUsersPage(1);
                                         }}
                                         onPageChange={(nextPage) => setUsersPage(Math.max(1, nextPage))}
+                                        group={usersGroup}
+                                        onGroupChange={(nextGroup) => {
+                                            setUsersGroup(String(nextGroup));
+                                            setUsersPage(1);
+                                        }}
+                                        onRoleSwitched={() => { fetchUsers(); fetchClasses(); }}
                                         onAdd={() => setIsAddUserModalOpen(true)}
                                         onDelete={() => setIsDeleteUserModalOpen(true)}
                                         onDeleteAccount={handleDeleteAccount}

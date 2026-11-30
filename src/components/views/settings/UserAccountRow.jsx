@@ -1,6 +1,7 @@
 import React, { useId, useState } from 'react';
-import { Ban, CheckCircle2, ChevronDown, KeyRound, MapPin, Monitor, ShieldCheck, Trash2 } from 'lucide-react';
+import { Ban, CalendarPlus, CheckCircle2, ChevronDown, Clock3, KeyRound, MapPin, Monitor, ShieldCheck, Trash2, UserCog, UsersRound } from 'lucide-react';
 import ClassPicker from './ClassPicker';
+import { formatDay, formatFullTime, formatRelativeTime, parseServerTime } from './userTime';
 
 const ROLE_RANK = { super_admin: 3, admin: 2, teacher: 1, student: 0, user: 0 };
 const ROLE_META = {
@@ -22,7 +23,7 @@ function readDevice(info) {
     return { name: [os, browser].filter(Boolean).join(' · ') || (ua ? '其他设备' : ''), resolution: data?.screenResolution };
 }
 
-export default function UserAccountRow({ user, currentUser, classes, onLocation, onReset, onPermission, onToggleStatus, onClassChange, onDeleteAccount, deletingAccountId, children, nested = false }) {
+export default function UserAccountRow({ user, currentUser, classes, onLocation, onReset, onPermission, onToggleStatus, onClassChange, onDeleteAccount, onSwitchRole, showGroup = false, deletingAccountId, children, nested = false }) {
     const [actionsOpen, setActionsOpen] = useState(false);
     const actionsId = useId();
     const role = ROLE_META[user.role] || ROLE_META.student;
@@ -34,6 +35,10 @@ export default function UserAccountRow({ user, currentUser, classes, onLocation,
     const lastActive = user.last_active_time || user.last_login_time;
     const online = lastActive && Date.now() - new Date(lastActive).getTime() < 5 * 60 * 1000;
     const status = user.is_disabled ? '已禁用' : online ? '在线' : '离线';
+    const lastLogin = parseServerTime(user.last_login_time);
+    const registered = parseServerTime(user.created_at);
+    // Only the super administrator switches roles, and never another super administrator.
+    const canSwitchRole = canManage && currentUser?.role === 'super_admin' && user.role !== 'super_admin' && onSwitchRole;
 
     return (
         <>
@@ -46,6 +51,11 @@ export default function UserAccountRow({ user, currentUser, classes, onLocation,
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                             <span className="text-sm font-bold text-slate-900 [overflow-wrap:anywhere]">{user.username}</span>
                             <span className={`role-badge role-badge-${user.role} whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[11px] font-bold leading-tight ${role.badge}`}>{role.label}</span>
+                            {showGroup && user.role === 'teacher' && user.group_owner_name && (
+                                <span className="user-group-chip" title={`属于管理员 ${user.group_owner_name} 的用户组`}>
+                                    <UsersRound className="h-3 w-3" aria-hidden="true" />{user.group_owner_name} 的组
+                                </span>
+                            )}
                         </div>
                         <p className="mt-1 text-xs leading-5 text-slate-500 [overflow-wrap:anywhere]">{user.email || '未绑定邮箱'}</p>
                         {children}
@@ -74,6 +84,19 @@ export default function UserAccountRow({ user, currentUser, classes, onLocation,
                     {device.resolution && <span className="max-w-full font-mono text-[11px] [overflow-wrap:anywhere]">{device.resolution}</span>}
                 </div>
 
+                <dl className="user-account-times">
+                    <div title={lastLogin ? `上次登录：${formatFullTime(lastLogin)}` : undefined}>
+                        <dt><Clock3 className="h-3.5 w-3.5" aria-hidden="true" /><span className="user-account-times__label">上次登录</span></dt>
+                        <dd className={lastLogin ? 'text-slate-700 dark:text-slate-200' : 'text-slate-400'}>
+                            {lastLogin ? <time dateTime={lastLogin.toISOString()}>{formatRelativeTime(lastLogin)}</time> : '从未登录'}
+                        </dd>
+                    </div>
+                    <div title={registered ? `注册时间：${formatFullTime(registered)}` : undefined}>
+                        <dt><CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" /><span className="user-account-times__label">注册</span></dt>
+                        <dd className="text-slate-500">{registered ? <time dateTime={registered.toISOString()}>{formatDay(registered)}</time> : '—'}</dd>
+                    </div>
+                </dl>
+
                 <div className="user-account-manage justify-self-end">
                     {canManage ? (
                         <button type="button" aria-label={`管理 ${user.username}`} aria-expanded={actionsOpen} aria-controls={actionsId} onClick={() => setActionsOpen(!actionsOpen)}
@@ -88,6 +111,7 @@ export default function UserAccountRow({ user, currentUser, classes, onLocation,
                     <div role="group" aria-label={`${user.username} 的管理操作`} className="flex flex-wrap items-center gap-2 border-t border-slate-100 bg-slate-50/70 px-3 py-3 sm:px-4 dark:border-slate-800">
                         {/* canManage limits administrator targets to super administrators. */}
                         {(isStudent || user.role === 'teacher' || user.role === 'admin') && <button type="button" onClick={() => onPermission(user)} className={`${ACTION_BUTTON} border-slate-200 text-slate-700 hover:border-indigo-300 hover:text-indigo-600`}><ShieldCheck className="h-4 w-4" />权限配置</button>}
+                        {canSwitchRole && <button type="button" onClick={() => onSwitchRole(user)} className={`${ACTION_BUTTON} border-indigo-200 text-indigo-700 hover:border-indigo-400 hover:bg-indigo-50 dark:text-indigo-300`}><UserCog className="h-4 w-4" />切换身份</button>}
                         <button type="button" onClick={() => onReset(user)} className={`${ACTION_BUTTON} border-slate-200 text-slate-700 hover:border-amber-300 hover:text-amber-700`}><KeyRound className="h-4 w-4" />重置密码</button>
                         <button type="button" onClick={() => onToggleStatus(user)} className={`${ACTION_BUTTON} ${user.is_disabled ? 'border-emerald-200 text-emerald-700 dark:text-emerald-300' : 'border-red-200 text-red-600 dark:text-red-300'}`}>
                             {user.is_disabled ? <CheckCircle2 className="h-4 w-4" /> : <Ban className="h-4 w-4" />}

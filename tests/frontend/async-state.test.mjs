@@ -184,6 +184,8 @@ test('refreshing page two of a teacher’s students keeps the open action panel 
         await page.addInitScript(() => {
             let requests = 0;
             window.__testApiOverride = async (_method, path) => {
+                // The administrator's group summary is not a student page request.
+                if (new URL(path, location.origin).pathname.endsWith('/users/groups')) return { groups: [] };
                 const pageNumber = Number(new URL(path, location.origin).searchParams.get('page'));
                 const refreshing = ++requests > 2;
                 if (refreshing && pageNumber === 2) await new Promise(resolve => { window.__releaseStudents = resolve; });

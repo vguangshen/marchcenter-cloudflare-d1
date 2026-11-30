@@ -13,8 +13,12 @@ const accounts = {
     teacher: { id: 13, username: 'event-teacher', role: 'teacher' },
     otherTeacher: { id: 14, username: 'event-other-teacher', role: 'teacher' },
     disabledTeacher: { id: 15, username: 'event-disabled-teacher', role: 'teacher' },
-    student: { id: 16, username: 'event-student', role: 'student' }
+    student: { id: 16, username: 'event-student', role: 'student' },
+    peerTeacher: { id: 17, username: 'event-peer-teacher', role: 'teacher' }
 };
+// Administrators only invite teachers they created: the event teachers belong
+// to the first administrator's group and the peer teacher to the second's.
+const TEACHER_GROUPS = [[13, 11], [14, 11], [15, 11], [17, 12]];
 const headers = { anonymous: { Authorization: '' } };
 let harness;
 
@@ -25,6 +29,11 @@ before(async () => {
         headers[key] = { Authorization: `Bearer ${await harness.issueToken(account)}` };
     }
     await harness.run('UPDATE users SET is_disabled = 1 WHERE id = ?', accounts.disabledTeacher.id);
+    for (const [teacherId, adminId] of TEACHER_GROUPS) {
+        const teacher = Object.values(accounts).find(item => item.id === teacherId);
+        await harness.run('INSERT INTO classes (name, teacher_user_id, created_by) VALUES (?, ?, ?)', teacher.username, teacherId, adminId);
+        await harness.run('UPDATE users SET class_id = (SELECT id FROM classes WHERE teacher_user_id = ?) WHERE id = ?', teacherId, teacherId);
+    }
 });
 beforeEach(async () => { await harness.reset(); });
 after(async () => { await harness?.dispose(); });
@@ -142,7 +151,11 @@ test('competition events are limited to management roles and inactive or non-tea
     const managed = await openEvent('admin', card, [accounts.teacher.id, accounts.otherTeacher.id]);
     const anotherCard = await cardFor('java', { url: `${PLATFORM_URL}-other` });
     const superCard = await cardFor('java', { url: `${PLATFORM_URL}-super` });
-    const another = await openEvent('otherAdmin', anotherCard, [accounts.otherTeacher.id], '另一场比赛');
+    // The second administrator cannot invite the first administrator's teachers.
+    const foreignInvite = await call('otherAdmin', API, eventInput(anotherCard, [accounts.otherTeacher.id], '另一场比赛'));
+    assert.equal(foreignInvite.status, 400, foreignInvite.text);
+    assert.deepEqual((await call('otherAdmin', `${API}/teachers`)).data.teachers.map(item => item.id), [accounts.peerTeacher.id]);
+    const another = await openEvent('otherAdmin', anotherCard, [accounts.peerTeacher.id], '另一场比赛');
     const superEvent = await openEvent('superAdmin', superCard, [accounts.teacher.id], '超级管理员发起');
     assert.equal(managed.teacherCount, 2);
     assert.equal(managed.className, CLASS_NAME);
@@ -541,7 +554,8 @@ test('a shared platform reserves each named account for one active competition',
     const card = await cardFor();
     const sibling = await cardFor();
     const responses = await Promise.all([
-        call('admin', API, eventInput(card)), call('otherAdmin', API, eventInput(sibling))
+        // The same teacher can only be invited by its own administrator and the super administrator.
+        call('admin', API, eventInput(card)), call('superAdmin', API, eventInput(sibling))
     ]);
     assert.deepEqual(responses.map(response => response.status).sort(), [201, 409]);
     const conflict = responses.find(response => response.status === 409);

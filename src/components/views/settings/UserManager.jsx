@@ -9,6 +9,8 @@ import LoadErrorNotice from '../../feedback/LoadErrorNotice';
 import LoginLocationModal from './LoginLocationModal';
 import WindowTransition from '../../feedback/WindowTransition';
 import UserAccountRow from './UserAccountRow';
+import RoleSwitchDialog from './RoleSwitchDialog';
+import UserGroupBar from './UserGroupBar';
 
 const SECONDARY_BUTTON = 'inline-flex min-h-9 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-40';
 
@@ -65,9 +67,24 @@ function TeacherGroup({ teacher, appliedSearch, revision, rowProps, deletedAccou
 const UserManager = ({
     users = [], currentUser, classes = [], onAdd, onDelete, onDeleteAccount, deletingAccountId, deletedAccountIds = new Set(), onRefresh, onToggleStatus, onClassChange, onPermission,
     loading = false, loadError = '', onRetry, page = 1, total = 0, totalPages = 1, appliedSearch = '', listRevision,
-    searchTerm = '', onSearchChange, onPageChange
+    searchTerm = '', onSearchChange, onPageChange, group = 'all', onGroupChange, onRoleSwitched
 }) => {
     const [locationUser, setLocationUser] = useState(null);
+    const [roleSwitchUser, setRoleSwitchUser] = useState(null);
+    const [groups, setGroups] = useState({ items: [], loading: false });
+    const isSuperAdmin = currentUser?.role === 'super_admin';
+    const showsGroups = isSuperAdmin || currentUser?.role === 'admin';
+
+    // Group counts follow the list: reload whenever the directory refreshes.
+    useEffect(() => {
+        if (!showsGroups) return undefined;
+        const controller = new AbortController();
+        setGroups(previous => ({ ...previous, loading: true }));
+        api.get('/users/groups', { signal: controller.signal, retry: 0, fallback: '读取用户组失败' })
+            .then(data => setGroups({ items: data.groups || [], loading: false }))
+            .catch(() => { if (!controller.signal.aborted) setGroups(previous => ({ ...previous, loading: false })); });
+        return () => controller.abort();
+    }, [showsGroups, listRevision]);
     const [resetCredential, setResetCredential] = useState(null);
     const [showResetPassword, setShowResetPassword] = useState(false);
     const resetCredentialDialogRef = useModalAccessibility(
@@ -92,7 +109,10 @@ const UserManager = ({
 
     const rowProps = {
         currentUser, classes, onLocation: setLocationUser, onReset: handleResetPassword,
-        onPermission, onToggleStatus, onClassChange, onDeleteAccount, deletingAccountId
+        onPermission, onToggleStatus, onClassChange, onDeleteAccount, deletingAccountId,
+        onSwitchRole: isSuperAdmin ? setRoleSwitchUser : undefined,
+        // In the all-groups view, label each teacher with its administrator group.
+        showGroup: isSuperAdmin && group === 'all'
     };
     const visibleUsers = users.filter(account => !deletedAccountIds.has(account.id));
 
@@ -109,6 +129,8 @@ const UserManager = ({
                 </div>
             </div>
 
+            {showsGroups && <UserGroupBar groups={groups.items} selected={group} onSelect={onGroupChange} isSuperAdmin={isSuperAdmin} loading={groups.loading} />}
+
             <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
                 <label className="relative w-full max-w-md">
                     <span className="sr-only">搜索用户名、邮箱或 IP</span>
@@ -121,7 +143,7 @@ const UserManager = ({
 
             <div className="user-directory-list rounded-2xl border border-slate-200 bg-white dark:border-slate-700">
                 <div aria-hidden="true" className="user-account-grid user-account-head rounded-t-2xl border-b border-slate-200 bg-slate-50 px-4 py-3 text-xs font-bold text-slate-500">
-                    <span>账号与班级</span><span>登录状态与位置</span><span>登录设备</span><span className="text-right">账号操作</span>
+                    <span>账号与班级</span><span>登录状态与位置</span><span>登录设备</span><span>登录与注册时间</span><span className="text-right">账号操作</span>
                 </div>
                 <ul aria-label="用户账号" aria-busy={loading} className="divide-y divide-slate-200/70 dark:divide-slate-800">
                     {visibleUsers.map(user => <li key={user.id}>
@@ -145,6 +167,10 @@ const UserManager = ({
 
             <WindowTransition>{locationUser && (
                 <LoginLocationModal user={locationUser} onClose={() => setLocationUser(null)} />
+            )}</WindowTransition>
+            <WindowTransition>{roleSwitchUser && (
+                <RoleSwitchDialog user={roleSwitchUser} classes={classes} groups={groups.items}
+                    onClose={() => setRoleSwitchUser(null)} onSwitched={() => onRoleSwitched?.()} />
             )}</WindowTransition>
             <WindowTransition>{resetCredential && (
                 <div className="mc-window-backdrop fixed inset-0 z-[300] flex items-center justify-center bg-slate-950/50 p-5 backdrop-blur-sm" onMouseDown={event => { if (event.target === event.currentTarget) setResetCredential(null); }}>

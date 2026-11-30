@@ -204,15 +204,23 @@ export async function readCompetitionEventCards(user) {
     });
 }
 
-export async function searchCompetitionEventTeachers(query, requestedPage) {
-    const filter = "role = 'teacher' AND is_disabled = 0 AND instr(lower(username), lower(?)) > 0";
-    const [[{ total }]] = await pool.query(`SELECT COUNT(*) AS total FROM users WHERE ${filter}`, [query]);
+// An administrator only invites teachers from its own group (teachers it created).
+function groupScope(user) {
+    return user?.role === ROLES.ADMIN
+        ? { sql: ' AND class_id IN (SELECT id FROM classes WHERE created_by = ?)', params: [user.id] }
+        : { sql: '', params: [] };
+}
+
+export async function searchCompetitionEventTeachers(query, requestedPage, user) {
+    const scope = groupScope(user);
+    const filter = `role = 'teacher' AND is_disabled = 0 AND instr(lower(username), lower(?)) > 0${scope.sql}`;
+    const [[{ total }]] = await pool.query(`SELECT COUNT(*) AS total FROM users WHERE ${filter}`, [query, ...scope.params]);
     const totalPages = Math.max(1, Math.ceil(total / TEACHER_PAGE_SIZE));
     const page = Math.min(requestedPage, totalPages);
     const [teachers] = await pool.query(`
         SELECT id, username FROM users WHERE ${filter}
         ORDER BY username COLLATE NOCASE, id LIMIT ? OFFSET ?`,
-        [query, TEACHER_PAGE_SIZE, (page - 1) * TEACHER_PAGE_SIZE]);
+        [query, ...scope.params, TEACHER_PAGE_SIZE, (page - 1) * TEACHER_PAGE_SIZE]);
     return { teachers, total, page, totalPages };
 }
 
@@ -470,11 +478,13 @@ export async function createCompetitionEvent(user, input, requestSignal) {
     const [{ rows, profiles }, [teachers]] = await Promise.all([
         readCompetitionCardCatalog(),
         pool.query(`SELECT teacher.id, teacher.username FROM json_each(?) requested JOIN users teacher ON teacher.id = requested.value
-                    WHERE teacher.role = 'teacher' AND teacher.is_disabled = 0`, [teacherIds])
+                    WHERE teacher.role = 'teacher' AND teacher.is_disabled = 0
+                      ${user.role === ROLES.ADMIN ? 'AND teacher.class_id IN (SELECT id FROM classes WHERE created_by = ?)' : ''}`,
+            user.role === ROLES.ADMIN ? [teacherIds, user.id] : [teacherIds])
     ]);
     const card = rows.find(row => row.id === input.competitionId);
     if (!card) throw competitionError(404, '竞赛卡片不存在');
-    if (teachers.length !== input.teacherIds.length) throw competitionError(400, '只能选择未被禁用的教师账号');
+    if (teachers.length !== input.teacherIds.length) throw competitionError(400, '只能选择未被禁用、且在你管理范围内的教师账号');
     const selection = competitionSsoSelector(user, profiles, rows)(card);
     if (!selection) throw competitionError(400, '该卡片没有可用于建班的免密配置，请在系统设置中检查卡片绑定');
     const selectedProfile = selection.mode === 'auto'

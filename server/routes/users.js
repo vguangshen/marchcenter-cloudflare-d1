@@ -1,11 +1,11 @@
 import express from '../compat/express.js';
 import pool from "../config/db.js";
-import { authMiddleware, userManagerOnly } from "../middleware/auth.js";
+import { adminOnly, authMiddleware, userManagerOnly } from "../middleware/auth.js";
 import { getUserAccess, getUsersAccess } from "../utils/accessControl.js";
 import {
     assignableRoles, canManageRole, canSeeUser, normalizeRole, ROLES
 } from "../utils/roleAccess.js";
-import { canSeeUserInClass, getActorWithClass } from "../utils/classAccess.js";
+import { canSeeUserInClass, getActorWithClass, GROUP_OWNER_SQL, isClassInAdminGroup } from "../utils/classAccess.js";
 import {
     ADMIN_RESET_DEFAULT_PASSWORD, PASSWORD_CHANGE_GRACE_DAYS, hashPassword, passwordChangeDeadline
 } from "../utils/password.js";
@@ -71,7 +71,8 @@ router.patch('/me/email', authMiddleware, async (req, res) => {
 // 🟢 获取所有用户 (排序优化版)
 // ==========================================
 async function getManagedTarget(actor, targetId, { allowSelf = false } = {}) {
-    const [rows] = await pool.query("SELECT id, username, role, class_id FROM users WHERE id = ?", [targetId]);
+    const [rows] = await pool.query(`SELECT u.id, u.username, u.role, u.class_id, ${GROUP_OWNER_SQL} AS group_owner_id
+        FROM users u WHERE u.id = ?`, [targetId]);
     if (!rows.length) {
         const error = new Error("用户不存在");
         error.status = 404;
@@ -91,7 +92,7 @@ async function getManagedTarget(actor, targetId, { allowSelf = false } = {}) {
     }
     const actorWithClass = await getActorWithClass(actor);
     if (!canSeeUserInClass(actorWithClass, target)) {
-        const error = new Error("不能查看或管理其他班级的学生");
+        const error = new Error(actorWithClass.role === ROLES.ADMIN ? "只能管理你创建的教师及其学生" : "不能查看或管理其他班级的学生");
         error.status = 403;
         throw error;
     }
@@ -113,12 +114,32 @@ function userPageParams(query) {
     return { page, pageSize, offset: (page - 1) * pageSize };
 }
 
-function userVisibility(actor) {
+// Teachers and students whose group belongs to administrator `?`.
+const IN_ADMIN_GROUP_SQL = "(u.role IN ('teacher', 'student', 'user') AND u.class_id IN (SELECT id FROM classes WHERE created_by = ?))";
+// Teachers and students not in any administrator's group.
+const DIRECT_GROUP_SQL = `(u.role IN ('teacher', 'student', 'user') AND NOT EXISTS (
+    SELECT 1 FROM classes owner_class JOIN users owner ON owner.id = owner_class.created_by
+    WHERE owner_class.id = u.class_id AND owner.role = 'admin'))`;
+
+/**
+ * Who `actor` sees in user management. A teacher sees its students, an
+ * administrator its own group, and a super administrator everyone, or one
+ * group when `group` is 'direct' or an administrator id.
+ */
+function userVisibility(actor, group) {
     if (actor.role === ROLES.TEACHER) {
         return { sql: "(u.id = ? OR (u.role IN ('student', 'user') AND u.class_id = ?))", params: [actor.id, actor.class_id] };
     }
-    const hiddenRoles = actor.role === ROLES.ADMIN ? [ROLES.SUPER_ADMIN, ROLES.ADMIN] : [ROLES.SUPER_ADMIN];
-    return { sql: '(u.id = ? OR u.role NOT IN (?))', params: [actor.id, hiddenRoles] };
+    if (actor.role === ROLES.ADMIN) {
+        return { sql: `(u.id = ? OR ${IN_ADMIN_GROUP_SQL})`, params: [actor.id, actor.id] };
+    }
+    if (group === 'direct') return { sql: DIRECT_GROUP_SQL, params: [] };
+    const adminId = Number(group);
+    if (group !== undefined && group !== '' && group !== 'all') {
+        if (!Number.isSafeInteger(adminId) || adminId < 1) throw httpError('用户组参数无效');
+        return { sql: `((u.id = ? AND u.role = 'admin') OR ${IN_ADMIN_GROUP_SQL})`, params: [adminId, adminId] };
+    }
+    return { sql: '(u.id = ? OR u.role NOT IN (?))', params: [actor.id, [ROLES.SUPER_ADMIN]] };
 }
 
 function userSearch(search) {
@@ -238,11 +259,14 @@ async function createUsersBatch(actorUser, inputUsers) {
         throw httpError('创建学生账号时必须选择所属班级');
     }
     const [classRows] = studentClassIds.length
-        ? await pool.query('SELECT id FROM classes WHERE id IN (SELECT value FROM json_each(?))', [jsonList(studentClassIds)])
+        ? await pool.query('SELECT id, created_by FROM classes WHERE id IN (SELECT value FROM json_each(?))', [jsonList(studentClassIds)])
         : [[]];
     const validClassIds = new Set(classRows.map(item => Number(item.id)));
     const missingClassId = normalizedUsers.find(item => item.role === ROLES.STUDENT && !validClassIds.has(item.classId));
     if (missingClassId) throw httpError('所选班级不存在');
+    if (actor.role === ROLES.ADMIN && classRows.some(item => Number(item.created_by) !== Number(actor.id))) {
+        throw httpError('只能把学生放进你创建的教师班级', 403);
+    }
 
     const [inheritedAccess, [competitionRows]] = await Promise.all([
         getUserAccess(actor.id), pool.query('SELECT id FROM competitions')
@@ -359,7 +383,9 @@ const USER_LIST_FIELDS = `u.id, u.username, u.email, u.role, u.is_disabled, u.cr
     strftime('%Y-%m-%dT%H:%M:%fZ', COALESCE(u.last_seen_at, u.last_login_at)) AS last_active_time,
     u.last_ip AS last_login_ip, u.last_latitude, u.last_longitude, u.last_city, u.last_country_code,
     u.last_region, u.last_timezone, u.last_organization, u.user_agent, u.screen_resolution,
-    u.device_info, u.class_id, c.name AS class_name, c.teacher_user_id AS class_teacher_id`;
+    u.device_info, u.class_id, c.name AS class_name, c.teacher_user_id AS class_teacher_id,
+    c.created_by AS group_owner_id,
+    (SELECT owner.username FROM users owner WHERE owner.id = c.created_by AND owner.role = 'admin') AS group_owner_name`;
 const USER_LIST_FROM = 'FROM users u LEFT JOIN classes c ON c.id = u.class_id';
 const USER_ACTIVITY_ORDER = 'COALESCE(u.last_seen_at, u.last_login_at) DESC, u.id DESC';
 
@@ -405,7 +431,8 @@ async function readUserPage(visibility, search, { pageSize, offset }, query, act
         params.push(actor.id);
     }
     const from = `${USER_LIST_FROM} WHERE ${conditions.join(' AND ')}`;
-    const fields = query.view === 'candidates' ? 'u.id, u.username, u.email, u.role, u.class_id' : USER_LIST_FIELDS;
+    const fields = query.view === 'candidates'
+        ? 'u.id, u.username, u.email, u.role, u.class_id, c.created_by AS group_owner_id' : USER_LIST_FIELDS;
     const [counts, rows] = await pool.batch([
         [`SELECT COUNT(*) AS total ${from}`, params],
         [`SELECT ${fields} ${from} ORDER BY ${USER_ACTIVITY_ORDER} LIMIT ? OFFSET ?`, [...params, pageSize, offset]]
@@ -417,7 +444,7 @@ router.get("/", authMiddleware, userManagerOnly, async (req, res) => {
     try {
         const actor = await getActorWithClass(req.user);
         const pagination = userPageParams(req.query);
-        const visibility = userVisibility(actor);
+        const visibility = userVisibility(actor, req.query.group);
         const search = userSearch(req.query.search);
         const { users, total, rootCount } = req.query.view === 'hierarchy'
             ? await readUserGroups(visibility, search, pagination)
@@ -472,6 +499,10 @@ router.get("/classes", authMiddleware, userManagerOnly, async (req, res) => {
         if (actor.role === ROLES.TEACHER) {
             where = 'WHERE c.teacher_user_id = ?';
             params.push(actor.id);
+        } else if (actor.role === ROLES.ADMIN) {
+            // An administrator only places students into its own group's classes.
+            where = 'WHERE c.created_by = ?';
+            params.push(actor.id);
         }
         const [classes] = await pool.query(
             `SELECT c.id, c.name, c.teacher_user_id AS teacherUserId,
@@ -487,6 +518,106 @@ router.get("/classes", authMiddleware, userManagerOnly, async (req, res) => {
         res.json(classes.map(item => ({ ...item, studentCount: Number(item.studentCount) })));
     } catch (err) {
         res.status(500).json({ error: err.message });
+    }
+});
+
+// Groups shown in user management: one per administrator plus accounts
+// directly under the super administrator. An administrator only gets its own.
+router.get('/groups', authMiddleware, userManagerOnly, async (req, res) => {
+    try {
+        const actor = await getActorWithClass(req.user);
+        if (actor.role === ROLES.TEACHER) throw httpError('教师账号没有用户组', 403);
+        const superAdmin = actor.role === ROLES.SUPER_ADMIN;
+        const counts = `SUM(CASE WHEN u.role = 'teacher' THEN 1 ELSE 0 END) AS teacherCount,
+                        SUM(CASE WHEN u.role IN ('student', 'user') THEN 1 ELSE 0 END) AS studentCount`;
+        const [[admins], [owned], [direct]] = await Promise.all([
+            pool.query(`SELECT id, username, email, is_disabled FROM users WHERE role = 'admin' ${superAdmin ? '' : 'AND id = ?'}
+                        ORDER BY username COLLATE NOCASE, id`, superAdmin ? [] : [actor.id]),
+            pool.query(`SELECT owner_class.created_by AS ownerId, ${counts}
+                        FROM users u JOIN classes owner_class ON owner_class.id = u.class_id
+                        WHERE u.role IN ('teacher', 'student', 'user') GROUP BY owner_class.created_by`),
+            superAdmin ? pool.query(`SELECT ${counts} FROM users u WHERE ${DIRECT_GROUP_SQL}`) : Promise.resolve([[]])
+        ]);
+        const byOwner = new Map(owned.map(row => [Number(row.ownerId), row]));
+        const groups = admins.map(admin => ({
+            id: Number(admin.id), username: admin.username, email: admin.email, isDisabled: Boolean(admin.is_disabled),
+            teacherCount: Number(byOwner.get(Number(admin.id))?.teacherCount || 0),
+            studentCount: Number(byOwner.get(Number(admin.id))?.studentCount || 0)
+        }));
+        if (superAdmin) {
+            groups.unshift({
+                id: 'direct', username: null,
+                teacherCount: Number(direct[0]?.teacherCount || 0), studentCount: Number(direct[0]?.studentCount || 0)
+            });
+        }
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ groups });
+    } catch (err) {
+        if (!err.status) console.error(err);
+        res.status(err.status || 500).json({ error: err.message || '读取用户组失败' });
+    }
+});
+
+/**
+ * Switch an account's role (super administrator only). A teacher keeps a class
+ * of its own, owned by a group; students need a class; administrators have
+ * none. Card permissions are kept. A teacher whose class still has students
+ * cannot leave the teacher role until they are moved.
+ */
+router.patch('/:id/role', authMiddleware, adminOnly, async (req, res) => {
+    try {
+        const actor = await getActorWithClass(req.user);
+        const target = await getManagedTarget(actor, Number(req.params.id));
+        const nextRole = normalizeRole(req.body?.role);
+        if (!WHITELISTED_ROLES.includes(nextRole) || req.body?.role !== nextRole) throw httpError('请选择学生、教师或管理员身份');
+        const hasGroupInput = Object.hasOwn(req.body || {}, 'groupOwnerId');
+        if (nextRole === target.role && !(nextRole === ROLES.TEACHER && hasGroupInput)) throw httpError('该账号已经是这个身份');
+
+        let groupOwnerId = actor.id;
+        if (nextRole === ROLES.TEACHER && hasGroupInput && req.body.groupOwnerId !== null && req.body.groupOwnerId !== 'direct') {
+            groupOwnerId = Number(req.body.groupOwnerId);
+            const [[owner]] = await pool.query("SELECT id FROM users WHERE id = ? AND role = 'admin' LIMIT 1", [groupOwnerId]);
+            if (!owner || groupOwnerId === target.id) throw httpError('所选管理员组不存在');
+        }
+        let classId = null;
+        if (nextRole === ROLES.STUDENT) {
+            classId = Number(req.body?.classId);
+            if (!Number.isSafeInteger(classId) || classId < 1) throw httpError('切换为学生时必须选择所属班级');
+            const [[classRow]] = await pool.query('SELECT id, teacher_user_id FROM classes WHERE id = ? LIMIT 1', [classId]);
+            if (!classRow) throw httpError('所选班级不存在', 404);
+            if (Number(classRow.teacher_user_id) === Number(target.id)) throw httpError('不能加入自己即将解散的班级');
+        }
+        const leavesTeacher = target.role === ROLES.TEACHER && nextRole !== ROLES.TEACHER;
+        if (leavesTeacher && await findOccupiedTeacher([target.id])) {
+            throw httpError('该教师班级仍有学生，请先把学生调到其他班级再切换身份', 409);
+        }
+
+        const statements = [];
+        if (nextRole === ROLES.TEACHER && target.role === ROLES.TEACHER) {
+            statements.push(['UPDATE classes SET created_by = ?, updated_at = CURRENT_TIMESTAMP WHERE teacher_user_id = ?', [groupOwnerId, target.id]]);
+        } else if (nextRole === ROLES.TEACHER) {
+            statements.push(['INSERT INTO classes (name, teacher_user_id, created_by) VALUES (?, ?, ?)', [target.username, target.id, groupOwnerId]]);
+            statements.push(['UPDATE users SET role = ?, class_id = (SELECT id FROM classes WHERE teacher_user_id = ?) WHERE id = ?', [nextRole, target.id, target.id]]);
+        } else {
+            statements.push(['UPDATE users SET role = ?, class_id = ? WHERE id = ?', [nextRole, classId, target.id]]);
+        }
+        if (leavesTeacher) statements.push(['DELETE FROM classes WHERE teacher_user_id = ?', [target.id]]);
+        // Teachers this administrator created move directly under the super administrator.
+        if (target.role === ROLES.ADMIN && nextRole !== ROLES.ADMIN) {
+            statements.push(['UPDATE classes SET created_by = ?, updated_at = CURRENT_TIMESTAMP WHERE created_by = ?', [actor.id, target.id]]);
+        }
+        try {
+            await pool.batch(statements);
+        } catch (error) {
+            if (/UNIQUE/i.test(error.message || '')) throw httpError('已存在同名班级，无法为该账号创建教师班级', 409);
+            throw error;
+        }
+        const [[updated]] = await pool.query(`SELECT u.id, u.username, u.role, u.class_id AS classId, c.name AS className,
+                c.created_by AS groupOwnerId FROM users u LEFT JOIN classes c ON c.id = u.class_id WHERE u.id = ?`, [target.id]);
+        res.json({ success: true, user: { ...updated, role: normalizeRole(updated.role) } });
+    } catch (err) {
+        if (!err.status) console.error(err);
+        res.status(err.status || 500).json({ error: err.message || '切换身份失败' });
     }
 });
 
@@ -606,7 +737,7 @@ async function deleteUsersBatch(actorUser, inputIds) {
     const targets = [];
     for (const chunk of userIdChunks(ids)) {
         const [rows] = await pool.query(
-            'SELECT id, username, role, class_id FROM users WHERE id IN (?)',
+            `SELECT u.id, u.username, u.role, u.class_id, ${GROUP_OWNER_SQL} AS group_owner_id FROM users u WHERE u.id IN (?)`,
             [chunk]
         );
         targets.push(...rows);
@@ -620,7 +751,9 @@ async function deleteUsersBatch(actorUser, inputIds) {
     for (const target of normalizedTargets) {
         if (Number(actor.id) === Number(target.id)) throw httpError('不能删除自己的账号');
         if (!canManageRole(actor.role, target.role)) throw httpError('不能管理同级或更高级别的账号', 403);
-        if (!canSeeUserInClass(actor, target)) throw httpError('不能删除其他班级的学生', 403);
+        if (!canSeeUserInClass(actor, target)) {
+            throw httpError(actor.role === ROLES.ADMIN ? '只能删除你创建的教师及其学生' : '不能删除其他班级的学生', 403);
+        }
     }
     const teacherIds = normalizedTargets.filter(target => target.role === ROLES.TEACHER).map(target => target.id);
     const blocked = await findOccupiedTeacher(teacherIds);
@@ -719,6 +852,9 @@ router.patch("/:id/class", authMiddleware, userManagerOnly, async (req, res) => 
         if (!Number.isInteger(classId) || classId < 1) return res.status(400).json({ error: "请选择有效班级" });
         const [[classRow]] = await pool.query('SELECT id, name FROM classes WHERE id = ? LIMIT 1', [classId]);
         if (!classRow) return res.status(404).json({ error: "班级不存在" });
+        if (actor.role === ROLES.ADMIN && !await isClassInAdminGroup(actor.id, classId)) {
+            return res.status(403).json({ error: "只能把学生调到你创建的教师班级" });
+        }
         await pool.query('UPDATE users SET class_id = ? WHERE id = ?', [classId, target.id]);
         res.json({ success: true, classId, className: classRow.name });
     } catch (err) {

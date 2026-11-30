@@ -17,7 +17,8 @@
     grid-template-areas:
         "identity manage"
         "network network"
-        "device device";
+        "device device"
+        "times times";
     gap: 0.5rem 0.75rem;
     align-items: start;
 }
@@ -25,8 +26,135 @@
 .user-account-identity { grid-area: identity; }
 .user-account-network { grid-area: network; }
 .user-account-device { grid-area: device; }
+.user-account-times { grid-area: times; }
 .user-account-manage { grid-area: manage; }
 .user-account-head { display: none; }
+
+/* Last login (relative) and registration date; exact times are in the tooltip. */
+.user-account-times {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    margin: 0;
+    font-size: 0.75rem;
+}
+.user-account-times > div { display: flex; align-items: center; gap: 0.375rem; min-width: 0; }
+.user-account-times dt {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    color: #94a3b8;
+    white-space: nowrap;
+}
+.user-account-times dd { margin: 0; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.user-group-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    border-radius: 999px;
+    background: #f1f5f9;
+    padding: 0.125rem 0.5rem;
+    color: #475569;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+.dark .user-group-chip { background: rgb(51 65 85 / .6); color: #cbd5e1; }
+
+/* Group navigation: one card per group, scrolling sideways when there are many. */
+.user-group-bar {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+    overflow-x: auto;
+    padding: 0.125rem 0.125rem 0.375rem;
+    scrollbar-width: thin;
+}
+.user-group-card {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 0.625rem;
+    min-width: 10.5rem;
+    max-width: 15rem;
+    border: 1px solid #e2e8f0;
+    border-radius: 1rem;
+    background: rgb(255 255 255 / .85);
+    padding: 0.625rem 0.875rem 0.625rem 0.625rem;
+    color: #334155;
+    transition: border-color .15s ease, background-color .15s ease, box-shadow .15s ease;
+}
+.user-group-card:hover { border-color: #a5b4fc; }
+.user-group-card[aria-pressed="true"] {
+    border-color: #6366f1;
+    background: #eef2ff;
+    box-shadow: 0 6px 18px rgb(99 102 241 / .16);
+    color: #3730a3;
+}
+.user-group-card__icon {
+    display: grid;
+    flex: none;
+    width: 2rem;
+    height: 2rem;
+    place-items: center;
+    border-radius: 0.75rem;
+    background: #f1f5f9;
+    color: #6366f1;
+}
+.user-group-card[aria-pressed="true"] .user-group-card__icon { background: #6366f1; color: #fff; }
+.user-group-card__counts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    margin-top: 0.125rem;
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.user-group-summary {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+    border: 1px solid #e0e7ff;
+    border-radius: 1rem;
+    background: #f5f7ff;
+    padding: 0.75rem 1rem;
+}
+.user-group-summary .user-group-card__counts { margin: 0 0 0 auto; }
+.dark .user-group-card { border-color: #334155; background: rgb(15 23 42 / .7); color: #cbd5e1; }
+.dark .user-group-card[aria-pressed="true"] { border-color: #818cf8; background: rgb(49 46 129 / .45); color: #e0e7ff; }
+.dark .user-group-card__icon { background: #1e293b; color: #a5b4fc; }
+.dark .user-group-summary { border-color: #3730a3; background: rgb(30 27 75 / .45); }
+
+/* Role switch dialog options. */
+.role-switch-option {
+    display: block;
+    cursor: pointer;
+    border: 1px solid #e2e8f0;
+    border-radius: 1rem;
+    padding: 0.75rem;
+    color: #334155;
+    transition: border-color .15s ease, background-color .15s ease;
+}
+.role-switch-option:hover { border-color: #a5b4fc; }
+.role-switch-option[data-selected] { border-color: #6366f1; background: #eef2ff; color: #3730a3; box-shadow: 0 0 0 1px #6366f1; }
+.role-switch-option:has(input:focus-visible) { outline: 2px solid #6366f1; outline-offset: 2px; }
+.dark .role-switch-option { border-color: #334155; color: #cbd5e1; }
+.dark .role-switch-option[data-selected] { border-color: #818cf8; background: rgb(49 46 129 / .45); color: #e0e7ff; }
+.role-switch-note {
+    display: flex;
+    gap: 0.5rem;
+    border-radius: 0.75rem;
+    background: #f8fafc;
+    padding: 0.625rem 0.75rem;
+    color: #475569;
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+}
+.dark .role-switch-note { background: rgb(30 41 59 / .6); color: #cbd5e1; }
 
 .user-student-list {
     margin-inline-start: 0.65rem;
@@ -38,24 +166,25 @@
     background-color: #131e32;
 }
 
-@container user-directory (min-width: 30rem) and (max-width: 41.99rem) {
+@container user-directory (min-width: 30rem) and (max-width: 47.99rem) {
     .user-account-grid {
         grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
         grid-template-areas:
             "identity identity manage"
-            "network device device";
+            "network device device"
+            "times times times";
     }
 }
 
-@container user-directory (min-width: 42rem) {
+@container user-directory (min-width: 48rem) {
     .user-account-grid {
-        grid-template-columns: minmax(0, 1.45fr) minmax(0, 1.06fr) minmax(0, 0.83fr) 4.5rem;
-        grid-template-areas: "identity network device manage";
+        grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.85fr) minmax(0, 0.85fr) 4.5rem;
+        grid-template-areas: "identity network device times manage";
         align-items: center;
         column-gap: 1rem;
     }
     .user-account-head { display: grid; }
-    .user-account-network, .user-account-device {
+    .user-account-network, .user-account-device, .user-account-times {
         flex-direction: column;
         align-items: flex-start;
     }

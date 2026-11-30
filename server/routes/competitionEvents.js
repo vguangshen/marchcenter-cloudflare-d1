@@ -95,7 +95,7 @@ router.get('/teachers', managerOnly, endpoint('读取教师账号失败', async 
     const page = Number(req.query.page ?? 1);
     if (query.length > 120 || query.includes('\0')) throw requestError(400, '教师搜索内容不正确');
     if (!positiveId(page)) throw requestError(400, '教师列表页码不正确');
-    res.json(await searchCompetitionEventTeachers(query, page));
+    res.json(await searchCompetitionEventTeachers(query, page, req.user));
 }));
 
 router.get('/manage', managerOnly, endpoint('读取已开启竞赛失败', async (req, res) => {

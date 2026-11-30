@@ -16,7 +16,8 @@ async function openUserDirectory(t, actor) {
     await harness.seedUser({ id: 2, username: 'teacher-a', role: 'teacher' });
     await harness.seedUser({ id: 3, username: 'student-a', role: 'student' });
     await harness.seedUser({ id: 4, username: 'student-b', role: 'student' });
-    await harness.run("INSERT INTO classes (id, name, teacher_user_id) VALUES (1, 'Class A', 2)");
+    // The class belongs to the viewing administrator's group (administrators only see their own).
+    await harness.run("INSERT INTO classes (id, name, teacher_user_id, created_by) VALUES (1, 'Class A', 2, ?)", actor?.id ?? 1);
     await harness.run("UPDATE users SET class_id = 1, last_ip = '2001:db8:1234:5678:abcd:1111:2222:3333' WHERE id IN (2, 3, 4)");
 
     const browser = await chromium.launch(testBrowserOptions());
