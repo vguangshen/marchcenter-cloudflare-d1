@@ -173,9 +173,14 @@ test('student cannot request or execute module initialization', async () => {
     assert.equal(harness.platform.state.requests.length, 0);
 });
 
-test('admin role can request and execute module initialization', async () => {
+test('admin role can request and execute module initialization on a granted card', async () => {
     const { competitionId } = await routeConfig(officialConfig('java'));
     const adminToken = await seedRoleUser(11, 'e2e-admin-role', 'admin');
+
+    // Administrators only reach cards a super administrator granted them.
+    const ungranted = await harness.api('/api/sso/module/init/confirm', { body: { competitionId }, ...asUser(adminToken) });
+    assert.equal(ungranted.status, 403, ungranted.text);
+    await grantAccess(11, competitionId);
 
     const confirm = await harness.api('/api/sso/module/init/confirm', {
         body: { competitionId },

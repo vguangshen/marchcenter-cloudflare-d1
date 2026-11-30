@@ -213,7 +213,8 @@ router.get("/", authMiddleware, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
         const userId = req.user.id;
-        const restricted = ![ROLES.SUPER_ADMIN, ROLES.ADMIN].includes(normalizeRole(req.user.role));
+        // Administrators see only the cards and agent tasks a super administrator granted them.
+        const restricted = normalizeRole(req.user.role) !== ROLES.SUPER_ADMIN;
         const query = `
                 SELECT
                     c.id, c.title, c.subtitle, c.url, c.category, c.status_text AS statusText,

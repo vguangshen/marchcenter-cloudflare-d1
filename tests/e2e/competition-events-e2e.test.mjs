@@ -33,10 +33,45 @@ function call(actor, path, body) {
     return harness.api(path, { headers: headers[actor], body });
 }
 
+// Administrators only use cards a super administrator granted them, so every
+// card in these scenarios is granted to both event-managing administrators.
+async function grantManagers(competitionId) {
+    for (const account of [accounts.admin, accounts.otherAdmin]) {
+        await harness.run(`INSERT INTO user_access_policies (user_id, configured) VALUES (?, 1)
+            ON CONFLICT(user_id) DO UPDATE SET configured = 1`, account.id);
+        await harness.run('INSERT OR IGNORE INTO user_permissions (user_id, competition_id) VALUES (?, ?)', account.id, competitionId);
+    }
+    return competitionId;
+}
+
+async function seedCard(options) {
+    return grantManagers(await harness.seedCompetition(options));
+}
+
 async function cardFor(method = 'java', { url = PLATFORM_URL, classType = 1 } = {}) {
     const configId = await harness.seedConfig(officialConfig(method, { classType, officialBaseUrl: url }));
-    return harness.seedCompetition({ configId, method, url, classType });
+    return seedCard({ configId, method, url, classType });
 }
+
+test('an administrator only opens competitions on cards a super administrator granted', async () => {
+    await harness.run('DELETE FROM user_permissions WHERE user_id = ?', accounts.admin.id);
+    const configId = await harness.seedConfig(officialConfig('java', { officialBaseUrl: PLATFORM_URL }));
+    const card = await harness.seedCompetition({ configId, method: 'java', url: PLATFORM_URL });
+
+    const before = await call('admin', `${API}/cards`);
+    assert.equal(before.status, 200, before.text);
+    assert.deepEqual(before.data.cards, []);
+    const denied = await call('admin', API, eventInput(card));
+    assert.equal(denied.status, 403, denied.text);
+    assert.deepEqual(harness.platform.state.requests, [], 'an ungranted card must not reach the platform');
+
+    const granted = await harness.api(`/api/users/${accounts.admin.id}/permissions`, {
+        method: 'PATCH', body: { permissions: [card], timeRules: {} }
+    });
+    assert.equal(granted.status, 200, granted.text);
+    assert.deepEqual((await call('admin', `${API}/cards`)).data.cards.map(item => item.id), [card]);
+    await openEvent('admin', card);
+});
 
 function eventInput(competitionId, teacherIds = [accounts.teacher.id], title = '校内模拟赛') {
     return { competitionId, teacherIds, title, className: CLASS_NAME, durationHours: 1, requestId: randomUUID() };
@@ -72,8 +107,8 @@ async function netProfile(name, soapUsername, options = {}) {
 
 test('competition events are limited to management roles and inactive or non-teacher recipients are rejected atomically', async () => {
     const card = await cardFor();
-    const direct = await harness.seedCompetition({ configId: null, method: 'direct', url: PLATFORM_URL });
-    const agent = await harness.seedCompetition({ configId: null, method: 'paasV2', url: PLATFORM_URL });
+    const direct = await seedCard({ configId: null, method: 'direct', url: PLATFORM_URL });
+    const agent = await seedCard({ configId: null, method: 'paasV2', url: PLATFORM_URL });
     const input = eventInput(card);
     assert.equal((await call('anonymous', API, input)).status, 401);
     for (const actor of ['teacher', 'student']) {
@@ -181,7 +216,7 @@ test('only selected teachers see, acknowledge and enter an event, using its conf
 test('a bound card uses the same system profile as its ordinary free-login entry', async () => {
     const original = await netProfile('卡片原有配置', 'original-contest-credential');
     const current = await netProfile('当前系统免密配置', 'current-contest-credential');
-    const card = await harness.seedCompetition({ configId: original.id, method: 'net', url: PLATFORM_URL, classType: 3 });
+    const card = await seedCard({ configId: original.id, method: 'net', url: PLATFORM_URL, classType: 3 });
 
     const selection = (await cardSelections('admin')).get(card);
     assert.deepEqual(selection, { mode: 'auto', profile: current });
@@ -206,7 +241,7 @@ test('a bound card uses the same system profile as its ordinary free-login entry
 
 test('a method-only card uses the newest system profile of that method through preparation retry', async () => {
     await netProfile('原免密配置', 'original-contest-credential');
-    const card = await harness.seedCompetition({ configId: null, method: 'net', url: PLATFORM_URL, classType: 3 });
+    const card = await seedCard({ configId: null, method: 'net', url: PLATFORM_URL, classType: 3 });
     const selected = await netProfile('当前免密配置', 'selected-contest-credential');
     const canary = await netProfile('仅诊断配置', 'canary-contest-credential', { canaryOnly: true });
     assert.deepEqual((await cardSelections('admin')).get(card), { mode: 'auto', profile: selected });
@@ -238,7 +273,7 @@ test('a method-only card uses the newest system profile of that method through p
 test('a failed competition created before profile pinning retries through its card entry configuration', async () => {
     const bound = await netProfile('原卡片免密配置', 'legacy-contest-credential');
     await netProfile('后来添加的同类配置', 'current-contest-credential');
-    const card = await harness.seedCompetition({ configId: bound.id, method: 'net', url: PLATFORM_URL, classType: 3 });
+    const card = await seedCard({ configId: bound.id, method: 'net', url: PLATFORM_URL, classType: 3 });
     const eventId = randomUUID();
     const now = Date.now();
     // The original schema fingerprint recorded the card and only filled fallback fields for cards without a method.
@@ -268,10 +303,10 @@ test('a failed competition created before profile pinning retries through its ca
 
 test('unbound cards use exact project associations and cannot send platform credentials to an unapproved sibling URL', async () => {
     const net = await netProfile('已关联的 .NET 配置', 'approved-contest-credential');
-    await harness.seedCompetition({ configId: net.id, method: 'net', url: PLATFORM_URL });
-    const sameProject = await harness.seedCompetition({ configId: null, method: null, url: PLATFORM_URL });
+    await seedCard({ configId: net.id, method: 'net', url: PLATFORM_URL });
+    const sameProject = await seedCard({ configId: null, method: null, url: PLATFORM_URL });
     const siblingUrl = `${PLATFORM_URL}/not-approved`;
-    const sibling = await harness.seedCompetition({ configId: null, method: null, url: siblingUrl });
+    const sibling = await seedCard({ configId: null, method: null, url: siblingUrl });
 
     let selections = await cardSelections('admin');
     assert.deepEqual(selections.get(sameProject), { mode: 'auto', profile: net });
@@ -286,7 +321,7 @@ test('unbound cards use exact project associations and cannot send platform cred
         name: '已关联的 Java 配置',
         method: 'java'
     };
-    await harness.seedCompetition({ configId: java.id, method: 'java', url: PLATFORM_URL });
+    await seedCard({ configId: java.id, method: 'java', url: PLATFORM_URL });
     selections = await cardSelections('admin');
     assert.equal(selections.get(sameProject).mode, 'manual');
     assert.deepEqual(new Set(selections.get(sameProject).profiles.map(profile => profile.id)), new Set([net.id, java.id]));

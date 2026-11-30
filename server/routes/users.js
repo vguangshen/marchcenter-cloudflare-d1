@@ -137,6 +137,32 @@ function httpError(message, status = 400) {
     return error;
 }
 
+// Every role below super administrator uses a competition whitelist.
+const WHITELISTED_ROLES = [ROLES.ADMIN, ROLES.TEACHER, ROLES.STUDENT];
+
+/**
+ * A super administrator grants from the whole catalog. Anyone else (an
+ * administrator granting teachers, a teacher granting students) can only pass
+ * on cards they hold, within their own open window.
+ */
+function isLimitedGrantor(actor) {
+    return normalizeRole(actor.role) !== ROLES.SUPER_ADMIN;
+}
+
+function grantorLabel(actor) {
+    return normalizeRole(actor.role) === ROLES.TEACHER ? '教师' : '管理员';
+}
+
+function assertWithinGrantorWindow(actor, grantorAccess, competitionId, unlockTime, lockTime) {
+    const parent = grantorAccess.timeRules[String(competitionId)] || {};
+    const parentStart = parent.unlockTime ? new Date(parent.unlockTime).getTime() : null;
+    const parentEnd = parent.lockTime ? new Date(parent.lockTime).getTime() : null;
+    if ((parentStart && (!unlockTime || unlockTime.getTime() < parentStart))
+        || (parentEnd && (!lockTime || lockTime.getTime() > parentEnd))) {
+        throw httpError(`开放时间不能超出${grantorLabel(actor)}本人可用时间`, 403);
+    }
+}
+
 function userIdChunks(ids) {
     const chunks = [];
     for (let index = 0; index < ids.length; index += MAX_D1_BOUND_PARAMETERS) {
@@ -174,8 +200,8 @@ async function createUsersBatch(actorUser, inputUsers) {
         if (names.has(normalizedUsername)) throw httpError(`批量数据中存在重复用户名：${normalizedUsername}`, 409);
         const hasPermissions = Object.hasOwn(item, 'permissions');
         const hasTimeRules = Object.hasOwn(item, 'timeRules');
-        if ((hasPermissions || hasTimeRules) && ![ROLES.TEACHER, ROLES.STUDENT].includes(role)) {
-            throw httpError('管理员账号默认拥有全部竞赛访问权限');
+        if ((hasPermissions || hasTimeRules) && !WHITELISTED_ROLES.includes(role)) {
+            throw httpError('超级管理员账号拥有全部竞赛访问权限');
         }
         let permissions = null;
         if (hasPermissions) {
@@ -222,21 +248,24 @@ async function createUsersBatch(actorUser, inputUsers) {
         getUserAccess(actor.id), pool.query('SELECT id FROM competitions')
     ]);
     const availableIds = new Set(competitionRows.map(item => Number(item.id)));
-    const privilegedActor = [ROLES.SUPER_ADMIN, ROLES.ADMIN].includes(actor.role);
-    const defaultPermissions = privilegedActor ? [...availableIds]
-        : inheritedAccess.configured ? inheritedAccess.permissions : [];
-    const defaultTimeRules = privilegedActor ? {} : inheritedAccess.timeRules || {};
+    const limitedGrantor = isLimitedGrantor(actor);
+    const grantorPermissions = inheritedAccess.configured ? inheritedAccess.permissions : [];
+    const defaultTimeRules = limitedGrantor ? inheritedAccess.timeRules || {} : {};
     for (const item of normalizedUsers) {
-        if (![ROLES.TEACHER, ROLES.STUDENT].includes(item.role)) continue;
-        // Omission retains the legacy inheritance contract. An explicit empty
-        // list is a configured empty whitelist, never an instruction to inherit.
+        if (!WHITELISTED_ROLES.includes(item.role)) continue;
+        // Omission retains the legacy inheritance contract: a limited grantor
+        // passes on what it holds, and a super administrator's new teachers and
+        // students see every card. New administrators start with no cards. An
+        // explicit empty list is a configured empty whitelist, never inheritance.
+        const defaultPermissions = limitedGrantor ? grantorPermissions
+            : item.role === ROLES.ADMIN ? [] : [...availableIds];
         item.permissions = item.permissions ?? defaultPermissions;
         if (item.permissions.some(id => !availableIds.has(id))) throw httpError('权限列表包含不存在的竞赛');
-        if (actor.role === ROLES.TEACHER && item.hasAccessInput && !inheritedAccess.configured) {
-            throw httpError('教师账号尚未配置竞赛权限，不能向学生授权', 403);
+        if (limitedGrantor && item.hasAccessInput && !inheritedAccess.configured) {
+            throw httpError(`${grantorLabel(actor)}账号尚未配置竞赛权限，不能向下授权`, 403);
         }
-        if (actor.role === ROLES.TEACHER && item.permissions.some(id => !inheritedAccess.permissions.includes(id))) {
-            throw httpError('不能向学生授予教师本人没有的竞赛权限', 403);
+        if (limitedGrantor && item.permissions.some(id => !grantorPermissions.includes(id))) {
+            throw httpError(`不能授予${grantorLabel(actor)}本人没有的竞赛权限`, 403);
         }
         const inputRules = item.timeRules ?? defaultTimeRules;
         const normalizedRules = {};
@@ -253,15 +282,7 @@ async function createUsersBatch(actorUser, inputUsers) {
             if (unlockTime && lockTime && unlockTime >= lockTime) {
                 throw httpError(`竞赛 ${competitionId} 的结束时间必须晚于开始时间`);
             }
-            if (actor.role === ROLES.TEACHER) {
-                const parent = inheritedAccess.timeRules[String(competitionId)] || {};
-                const parentStart = parent.unlockTime ? new Date(parent.unlockTime).getTime() : null;
-                const parentEnd = parent.lockTime ? new Date(parent.lockTime).getTime() : null;
-                if ((parentStart && (!unlockTime || unlockTime.getTime() < parentStart))
-                    || (parentEnd && (!lockTime || lockTime.getTime() > parentEnd))) {
-                    throw httpError('学生的开放时间不能超出教师本人可用时间', 403);
-                }
-            }
+            if (limitedGrantor) assertWithinGrantorWindow(actor, inheritedAccess, competitionId, unlockTime, lockTime);
             if (unlockTime || lockTime) normalizedRules[String(competitionId)] = { unlockTime, lockTime };
         }
         item.timeRules = normalizedRules;
@@ -291,7 +312,7 @@ async function createUsersBatch(actorUser, inputUsers) {
                 [item.username, item.username]
             ]);
         }
-        if ([ROLES.TEACHER, ROLES.STUDENT].includes(item.role)) {
+        if (WHITELISTED_ROLES.includes(item.role)) {
             statements.push([
                 `INSERT INTO user_access_policies (user_id, configured, updated_at)
                  VALUES ((SELECT id FROM users WHERE username = ?), 1, CURRENT_TIMESTAMP)
@@ -705,56 +726,44 @@ router.patch("/:id/class", authMiddleware, userManagerOnly, async (req, res) => 
     }
 });
 
-// 保存用户的竞赛访问权限。未配置过的用户默认保持全部可见；一旦保存则按白名单执行。
+// 保存用户的竞赛访问权限（管理员、教师、学生）。保存后按白名单执行。
 router.patch("/:id/permissions", authMiddleware, userManagerOnly, async (req, res) => {
     const targetId = Number(req.params.id);
-    const permissionIds = Array.isArray(req.body.permissions)
+    let permissionIds = Array.isArray(req.body.permissions)
         ? [...new Set(req.body.permissions.map(Number).filter(id => Number.isInteger(id) && id > 0))]
         : [];
-    const timeRules = req.body.timeRules && typeof req.body.timeRules === 'object' ? req.body.timeRules : {};
+    const timeRules = req.body.timeRules && typeof req.body.timeRules === 'object' && !Array.isArray(req.body.timeRules)
+        ? { ...req.body.timeRules } : {};
     if (!Number.isInteger(targetId) || targetId < 1) return res.status(400).json({ error: "用户参数无效" });
 
     try {
+        // getManagedTarget only lets a super administrator reach administrators.
         const target = await getManagedTarget(req.user, targetId);
-        if (![ROLES.TEACHER, ROLES.STUDENT].includes(target.role)) {
-            const error = new Error("管理员账号默认拥有全部竞赛访问权限");
-            error.status = 400;
-            throw error;
+        if (!WHITELISTED_ROLES.includes(target.role)) {
+            throw httpError('超级管理员账号拥有全部竞赛访问权限');
         }
         const actor = await getActorWithClass(req.user);
-        if (actor.role === ROLES.TEACHER) {
-            const actorAccess = await getUserAccess(actor.id);
+        if (isLimitedGrantor(actor)) {
+            const [actorAccess, targetAccess] = await Promise.all([getUserAccess(actor.id), getUserAccess(targetId)]);
             if (!actorAccess.configured) {
-                const error = new Error('教师账号尚未配置竞赛权限，不能向学生授权');
-                error.status = 403;
-                throw error;
+                throw httpError(`${grantorLabel(actor)}账号尚未配置竞赛权限，不能向下授权`, 403);
             }
-            const outsideScope = permissionIds.find(id => !actorAccess.permissions.includes(id));
-            if (outsideScope) {
-                const error = new Error('不能向学生授予教师本人没有的竞赛权限');
-                error.status = 403;
-                throw error;
+            const inScope = id => actorAccess.permissions.includes(id);
+            // The grantor cannot see cards outside its scope, so leaving them out
+            // of the request is not a revocation; they are kept unchanged.
+            const preserved = targetAccess.permissions.filter(id => !inScope(id));
+            if (permissionIds.some(id => !inScope(id) && !preserved.includes(id))) {
+                throw httpError(`不能授予${grantorLabel(actor)}本人没有的竞赛权限`, 403);
             }
-            for (const competitionId of permissionIds) {
-                const childRule = timeRules[String(competitionId)] || timeRules[competitionId] || {};
-                const parentRule = actorAccess.timeRules[String(competitionId)] || {};
-                const childStart = childRule.unlockTime ? new Date(childRule.unlockTime).getTime() : null;
-                const childEnd = childRule.lockTime ? new Date(childRule.lockTime).getTime() : null;
-                const parentStart = parentRule.unlockTime ? new Date(parentRule.unlockTime).getTime() : null;
-                const parentEnd = parentRule.lockTime ? new Date(parentRule.lockTime).getTime() : null;
-                if ((parentStart && (!childStart || childStart < parentStart)) || (parentEnd && (!childEnd || childEnd > parentEnd))) {
-                    const error = new Error('学生的开放时间不能超出教师本人可用时间');
-                    error.status = 403;
-                    throw error;
-                }
+            for (const competitionId of permissionIds.filter(inScope)) {
+                const rule = timeRules[String(competitionId)] || timeRules[competitionId] || {};
+                assertWithinGrantorWindow(actor, actorAccess, competitionId,
+                    rule.unlockTime ? new Date(rule.unlockTime) : null, rule.lockTime ? new Date(rule.lockTime) : null);
             }
-        }
-        const [users] = await pool.query("SELECT id, role FROM users WHERE id = ?", [targetId]);
-        if (!users.length) {
-            return res.status(404).json({ error: "用户不存在" });
-        }
-        if ([ROLES.SUPER_ADMIN, ROLES.ADMIN].includes(normalizeRole(users[0].role))) {
-            return res.status(400).json({ error: "管理员账号不需要竞赛白名单" });
+            permissionIds = [...permissionIds.filter(inScope), ...preserved];
+            for (const competitionId of preserved) {
+                timeRules[String(competitionId)] = targetAccess.timeRules[String(competitionId)] || {};
+            }
         }
         if (permissionIds.length) {
             const [cards] = await pool.query('SELECT id FROM competitions WHERE id IN (SELECT value FROM json_each(?))', [jsonList(permissionIds)]);
@@ -793,7 +802,8 @@ router.patch("/:id/permissions", authMiddleware, userManagerOnly, async (req, re
             [targetId]
         ]);
         await pool.batch(statements);
-        res.json({ success: true, permissions: permissionIds, timeRules, permissionsConfigured: true });
+        const saved = await getUserAccess(targetId);
+        res.json({ success: true, permissions: saved.permissions, timeRules: saved.timeRules, permissionsConfigured: true });
     } catch (err) {
         res.status(err.status || 500).json({ error: "权限保存失败: " + err.message });
     }

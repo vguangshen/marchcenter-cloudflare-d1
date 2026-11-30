@@ -92,11 +92,58 @@ test('batch access cannot bypass role hierarchy, teacher card scope or teacher t
         assert.equal(result.status, 403, result.text);
         for (const user of users) assert.equal((await harness.rows('SELECT id FROM users WHERE username = ?', user.username)).length, 0);
     }
+    // A super administrator gives a new administrator an explicit whitelist; none means no cards.
     const adminFields = await harness.api('/api/users/batch', { body: { users: [teacher('admin-with-whitelist', { role: 'admin', permissions: [] })] } });
-    assert.equal(adminFields.status, 400);
-    assert.equal((await harness.rows("SELECT id FROM users WHERE username = 'admin-with-whitelist'")).length, 0);
+    assert.equal(adminFields.status, 201, adminFields.text);
+    const [newAdmin] = await harness.rows("SELECT id FROM users WHERE username = 'admin-with-whitelist'");
+    assert.deepEqual(await harness.rows('SELECT configured FROM user_access_policies WHERE user_id = ?', newAdmin.id), [{ configured: 1 }]);
+    assert.deepEqual(await harness.rows('SELECT competition_id FROM user_permissions WHERE user_id = ?', newAdmin.id), []);
 
     const studentToken = await harness.issueToken({ id: created.data.users[0].id, username: 'within-teacher-scope', role: 'student' });
     const denied = await harness.api('/api/users/batch', { headers: { Authorization: `Bearer ${studentToken}` }, body: { users: [student('student-cannot-create')] } });
     assert.equal(denied.status, 403);
+});
+
+test('an administrator delegates only the cards a super administrator granted, and keeps cards it cannot see', async () => {
+    // The super administrator creates an administrator holding only the first card.
+    const createdAdmin = await harness.api('/api/users/batch', { body: { users: [
+        teacher('delegating-admin', { role: 'admin', permissions: [firstCard], timeRules: { [firstCard]: WINDOW } })
+    ] } });
+    assert.equal(createdAdmin.status, 201, createdAdmin.text);
+    const admin = createdAdmin.data.users[0];
+    const adminHeaders = { Authorization: `Bearer ${await harness.issueToken({ id: admin.id, username: admin.username, role: 'admin' })}` };
+    const asAdmin = (path, options = {}) => harness.api(path, { ...options, headers: adminHeaders });
+
+    const visible = await asAdmin('/api/competitions');
+    assert.deepEqual(visible.data.map(card => card.id), [firstCard]);
+
+    // Teachers it creates inherit its cards by default and can never exceed them.
+    const inherited = await asAdmin('/api/users/batch', { body: { users: [teacher('admin-default-teacher')] } });
+    assert.equal(inherited.status, 201, inherited.text);
+    assert.deepEqual(await harness.rows('SELECT competition_id FROM user_permissions WHERE user_id = ?', inherited.data.users[0].id), [{ competition_id: firstCard }]);
+    for (const access of [{ permissions: [secondCard] }, { permissions: [firstCard], timeRules: { [firstCard]: { unlockTime: '2026-12-01T00:00:00.000Z', lockTime: WINDOW.lockTime } } }]) {
+        const rejected = await asAdmin('/api/users/batch', { body: { users: [teacher(`admin-over-grant-${Math.random().toString(36).slice(2)}`, access)] } });
+        assert.equal(rejected.status, 403, rejected.text);
+    }
+    assert.equal((await asAdmin('/api/users/batch', { body: { users: [teacher('admin-cannot-create-admin', { role: 'admin' })] } })).status, 403);
+
+    // A teacher also holding a card granted elsewhere keeps it when the administrator edits its cards.
+    const teacherId = inherited.data.users[0].id;
+    const superGrant = await harness.api(`/api/users/${teacherId}/permissions`, { method: 'PATCH', body: { permissions: [firstCard, secondCard], timeRules: {} } });
+    assert.equal(superGrant.status, 200, superGrant.text);
+    const narrowed = await asAdmin(`/api/users/${teacherId}/permissions`, { method: 'PATCH', body: { permissions: [], timeRules: {} } });
+    assert.equal(narrowed.status, 200, narrowed.text);
+    assert.deepEqual(narrowed.data.permissions, [secondCard]);
+    const outsideWindow = await asAdmin(`/api/users/${teacherId}/permissions`, { method: 'PATCH', body: { permissions: [firstCard], timeRules: {} } });
+    assert.equal(outsideWindow.status, 403, 'a grant without a window would exceed the administrator\'s own window');
+    const overreach = await asAdmin(`/api/users/${teacherId}/permissions`, { method: 'PATCH', body: { permissions: [firstCard], timeRules: { [firstCard]: WINDOW } } });
+    assert.equal(overreach.status, 200, overreach.text);
+    assert.deepEqual([...overreach.data.permissions].sort((a, b) => a - b), [firstCard, secondCard].sort((a, b) => a - b));
+
+    // Only a super administrator configures another administrator's cards.
+    const peer = await asAdmin(`/api/users/${admin.id}/permissions`, { method: 'PATCH', body: { permissions: [secondCard], timeRules: {} } });
+    assert.ok([400, 403].includes(peer.status), peer.text);
+    const revoked = await harness.api(`/api/users/${admin.id}/permissions`, { method: 'PATCH', body: { permissions: [], timeRules: {} } });
+    assert.equal(revoked.status, 200, revoked.text);
+    assert.deepEqual((await asAdmin('/api/competitions')).data, []);
 });

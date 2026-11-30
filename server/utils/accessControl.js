@@ -38,6 +38,13 @@ export async function getUsersAccess(userIds = []) {
     return output;
 }
 
+/** Competition ids the user may use, or null when every card is visible (super administrator). */
+export async function readAccessibleCompetitionIds(user) {
+    if (normalizeRole(user?.role) === ROLES.SUPER_ADMIN) return null;
+    const access = await getUserAccess(user.id);
+    return new Set(access.configured ? access.permissions : []);
+}
+
 export function isTimeRuleActive(rule, now = new Date()) {
     if (!rule) return true;
     const unlockTime = rule.unlockTime ? new Date(rule.unlockTime) : null;
@@ -63,7 +70,9 @@ export async function assertCompetitionAccess(user, competitionId, { assignedStu
         error.status = 403;
         throw error;
     }
-    if ([ROLES.SUPER_ADMIN, ROLES.ADMIN].includes(role)) return;
+    // Only a super administrator sees every card. Administrators, like teachers,
+    // use the whitelist a super administrator configured for them.
+    if (role === ROLES.SUPER_ADMIN) return;
     const access = await getUserAccess(user.id);
     const hasAssignment = role === ROLES.TEACHER && assignedStudentEntry;
     if (!hasAssignment && !access.configured) {

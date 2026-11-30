@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import pool from '../config/db.js';
-import { assertCompetitionAccess } from '../utils/accessControl.js';
+import { assertCompetitionAccess, readAccessibleCompetitionIds } from '../utils/accessControl.js';
 import { ACCOUNT_CAPABLE_METHODS } from '../utils/competitionMaintenance.js';
 import { COMPETITION_STUDENT_SUFFIX, isNamedCompetitionStudentAccount } from '../utils/competitionStudentAccounts.js';
 import { withD1Lock } from '../utils/d1Lock.js';
@@ -193,9 +193,10 @@ async function readCompetitionCardCatalog() {
 }
 
 export async function readCompetitionEventCards(user) {
-    const { rows, profiles } = await readCompetitionCardCatalog();
+    const [{ rows, profiles }, accessible] = await Promise.all([readCompetitionCardCatalog(), readAccessibleCompetitionIds(user)]);
     const select = competitionSsoSelector(user, profiles, rows);
-    return rows.flatMap(row => {
+    // An administrator can only open competitions on cards granted to them.
+    return rows.filter(row => !accessible || accessible.has(Number(row.id))).flatMap(row => {
         const ssoSelection = select(row);
         return ssoSelection
             ? [{ id: row.id, title: row.title, category: row.category, loginMode: 'student_sso', ssoSelection }]
@@ -385,6 +386,8 @@ export async function prepareCompetitionEvent(user, eventId, requestSignal) {
             if (!row.class_name || !currentBinding(row)) {
                 throw competitionError(409, '竞赛卡片配置已更新，请重新开启竞赛');
             }
+            // A retry must not create platform classes on a card the administrator no longer holds.
+            await assertCompetitionAccess(user, row.competition_id);
             const [recipients] = await pool.query(`
                 SELECT teacher.id, recipient.platform_student_name, recipient.platform_student_key
                 FROM competition_event_teachers recipient
@@ -462,6 +465,7 @@ export async function createCompetitionEvent(user, input, requestSignal) {
     const requestFingerprint = fingerprint(requestFields);
     const previous = await readMatchingRequest(user, input.requestId, requestFingerprint);
     if (previous) return prepareCompetitionEvent(user, previous, requestSignal);
+    await assertCompetitionAccess(user, input.competitionId);
 
     const [{ rows, profiles }, [teachers]] = await Promise.all([
         readCompetitionCardCatalog(),

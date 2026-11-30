@@ -36,6 +36,8 @@ export function attachSsoModuleInitRoutes(router, { resolvePlatformConfig, offic
                 [competitionId]
             );
             if (!cards.length) return res.status(404).json({ error: '竞赛卡片不存在' });
+            // Issuing a token replaces any pending one, so it needs the same card access as the wipe itself.
+            await assertCompetitionAccess(req.user, competitionId);
             if (cards[0].ssoMethod !== 'java') {
                 return res.status(400).json({ error: '当前接入方式不支持模块初始化' });
             }
@@ -54,8 +56,9 @@ export function attachSsoModuleInitRoutes(router, { resolvePlatformConfig, offic
             );
             return res.json({ success: true, confirmToken: token, expiresAt });
         } catch (error) {
-            console.error('[SSO] 申请模块初始化令牌失败：', error.message);
-            return res.status(500).json({ error: error.message || '申请模块初始化令牌失败' });
+            const status = Number(error.status) >= 400 && Number(error.status) < 500 ? Number(error.status) : 500;
+            if (status === 500) console.error('[SSO] 申请模块初始化令牌失败：', error.message);
+            return res.status(status).json({ error: error.message || '申请模块初始化令牌失败' });
         }
     });
 

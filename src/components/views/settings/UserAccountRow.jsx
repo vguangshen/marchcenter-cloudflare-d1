@@ -86,7 +86,8 @@ export default function UserAccountRow({ user, currentUser, classes, onLocation,
             {canManage && <div id={actionsId} hidden={!actionsOpen}>
                 {actionsOpen && (
                     <div role="group" aria-label={`${user.username} 的管理操作`} className="flex flex-wrap items-center gap-2 border-t border-slate-100 bg-slate-50/70 px-3 py-3 sm:px-4 dark:border-slate-800">
-                        {(isStudent || user.role === 'teacher') && <button type="button" onClick={() => onPermission(user)} className={`${ACTION_BUTTON} border-slate-200 text-slate-700 hover:border-indigo-300 hover:text-indigo-600`}><ShieldCheck className="h-4 w-4" />权限配置</button>}
+                        {/* canManage limits administrator targets to super administrators. */}
+                        {(isStudent || user.role === 'teacher' || user.role === 'admin') && <button type="button" onClick={() => onPermission(user)} className={`${ACTION_BUTTON} border-slate-200 text-slate-700 hover:border-indigo-300 hover:text-indigo-600`}><ShieldCheck className="h-4 w-4" />权限配置</button>}
                         <button type="button" onClick={() => onReset(user)} className={`${ACTION_BUTTON} border-slate-200 text-slate-700 hover:border-amber-300 hover:text-amber-700`}><KeyRound className="h-4 w-4" />重置密码</button>
                         <button type="button" onClick={() => onToggleStatus(user)} className={`${ACTION_BUTTON} ${user.is_disabled ? 'border-emerald-200 text-emerald-700 dark:text-emerald-300' : 'border-red-200 text-red-600 dark:text-red-300'}`}>
                             {user.is_disabled ? <CheckCircle2 className="h-4 w-4" /> : <Ban className="h-4 w-4" />}

@@ -32,6 +32,8 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
     const [loading, setLoading] = useState(false);
     const allowedRoles = useMemo(() => ROLE_OPTIONS[currentUser?.role] || [], [currentUser?.role]);
     const [selectedRole, setSelectedRole] = useState(() => defaultRoleFor(currentUser?.role));
+    // Teachers and administrators get an explicit module whitelist at creation.
+    const grantsPermissions = selectedRole === 'teacher' || selectedRole === 'admin';
     const [selectedClassId, setSelectedClassId] = useState('');
     const [showPassword, setShowPassword] = useState(false);
     const [permissionIds, setPermissionIds] = useState([]);
@@ -114,14 +116,14 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
                     username: singleForm.username.trim(),
                     email: singleForm.email.trim() || null,
                     password: singleForm.password,
-                    ...(selectedRole === 'teacher' ? { permissions: permissionIds, timeRules: permissionTimeRules } : {})
+                    ...(grantsPermissions ? { permissions: permissionIds, timeRules: permissionTimeRules } : {})
                 }];
             } else {
                 if (!batchPreview.length) throw new Error('请检查账号前缀、起始编号和生成数量');
                 if (batchForm.password.length < 6) throw new Error('统一密码至少需要 6 位');
                 usersToAdd = batchPreview.map(user => ({
                     ...user,
-                    ...(selectedRole === 'teacher' ? { permissions: permissionIds, timeRules: permissionTimeRules } : {})
+                    ...(grantsPermissions ? { permissions: permissionIds, timeRules: permissionTimeRules } : {})
                 }));
             }
 
@@ -147,18 +149,18 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
     const permissionCounts = getPermissionCounts(allLinks, permissionIds);
     const selectedPermissionCount = permissionCounts.selectedPlatform + permissionCounts.selectedAgent;
     const permissionControl = (
-        <section className={`flex min-h-0 h-full flex-col rounded-2xl border p-3 ${selectedRole === 'teacher' ? 'border-violet-100 bg-violet-50/30' : 'border-slate-200 bg-slate-50/80'}`} aria-labelledby="add-user-permission-title">
+        <section className={`flex min-h-0 h-full flex-col rounded-2xl border p-3 ${grantsPermissions ? 'border-violet-100 bg-violet-50/30' : 'border-slate-200 bg-slate-50/80'}`} aria-labelledby="add-user-permission-title">
             <div className="mb-2.5 flex items-start justify-between gap-3">
                 <div className="flex min-w-0 items-start gap-2">
-                    <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg ${selectedRole === 'teacher' ? 'bg-violet-100 text-violet-600' : 'bg-slate-200 text-slate-500'}`}><ShieldCheck className="h-3.5 w-3.5" /></span>
+                    <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg ${grantsPermissions ? 'bg-violet-100 text-violet-600' : 'bg-slate-200 text-slate-500'}`}><ShieldCheck className="h-3.5 w-3.5" /></span>
                     <div className="min-w-0">
                         <h4 id="add-user-permission-title" className="text-sm font-black text-slate-700">模块权限与时间控制</h4>
-                        <p className="mt-0.5 text-[10px] leading-4 text-slate-400">{selectedRole === 'teacher' ? '为新教师分配可见模块，并按需设置专属开放时间。' : selectedRole === 'student' ? '新建学生默认无模块权限，请创建后在用户列表中分配。' : `${ROLE_LABELS[selectedRole] || '当前角色'}账号默认拥有全部模块权限。`}</p>
+                        <p className="mt-0.5 text-[10px] leading-4 text-slate-400">{selectedRole === 'teacher' ? (currentUser?.role === 'admin' ? '从你被授权的模块中为新教师分配，并按需设置专属开放时间。' : '为新教师分配可见模块，并按需设置专属开放时间。') : selectedRole === 'admin' ? '新管理员默认没有任何模块；勾选的模块可供其使用，并可再分配给其创建的教师。' : selectedRole === 'student' ? '新建学生默认无模块权限，请创建后在用户列表中分配。' : `${ROLE_LABELS[selectedRole] || '当前角色'}账号拥有全部模块权限。`}</p>
                     </div>
                 </div>
-                {selectedRole === 'teacher' && <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 rounded-full bg-white/80 px-2 py-1 text-[10px] font-bold"><span className="text-slate-400">已选</span><span className="text-indigo-600">{permissionCounts.selectedPlatform} 个平台</span><span className="text-slate-300">·</span><span className="text-violet-600">{permissionCounts.selectedAgent} 个智能体</span></div>}
+                {grantsPermissions && <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 rounded-full bg-white/80 px-2 py-1 text-[10px] font-bold"><span className="text-slate-400">已选</span><span className="text-indigo-600">{permissionCounts.selectedPlatform} 个平台</span><span className="text-slate-300">·</span><span className="text-violet-600">{permissionCounts.selectedAgent} 个智能体</span></div>}
             </div>
-            {selectedRole === 'teacher' ? <>
+            {grantsPermissions ? <>
                 <div className="mb-2.5 flex flex-wrap items-center gap-2">
                     <div className="relative min-w-0 flex-1">
                         <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />

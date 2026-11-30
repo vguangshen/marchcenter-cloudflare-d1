@@ -256,10 +256,14 @@ test('administrator original password ciphertext roundtrips from the database bu
 
     await harness.seedUser({ id: 2, username: 'limited-admin', role: 'admin' });
     const limitedToken = await harness.issueToken({ id: 2, username: 'limited-admin', role: 'admin' });
-    const limitedResponse = await harness.miniflare.dispatchFetch('http://marchcenter.local/api/competitions', {
+    const listAsLimitedAdmin = async () => (await harness.miniflare.dispatchFetch('http://marchcenter.local/api/competitions', {
         headers: { Authorization: `Bearer ${limitedToken}` }
-    });
-    const limitedCards = await limitedResponse.json();
+    })).json();
+    // An administrator sees no cards until a super administrator grants them.
+    assert.deepEqual(await listAsLimitedAdmin(), []);
+    const granted = await harness.api('/api/users/2/permissions', { method: 'PATCH', body: { permissions: [created.data.id], timeRules: {} } });
+    assert.equal(granted.status, 200, granted.text);
+    const limitedCards = await listAsLimitedAdmin();
     const limitedCard = limitedCards.find(item => Number(item.id) === Number(created.data.id));
     assert.equal('restoreOriginalPasswordCiphertext' in limitedCard, false);
     assert.equal(Boolean(limitedCard.hasRestoreOriginalPasswordCiphertext), true);
