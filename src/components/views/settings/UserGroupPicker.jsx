@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Crown, Layers, Search, ShieldCheck, UsersRound } from 'lucide-react';
+import { Check, ChevronDown, Crown, Folder, Layers, Search, ShieldCheck, UsersRound } from 'lucide-react';
 import WindowTransition from '../../feedback/WindowTransition';
 
 const PANEL_GAP = 6;
@@ -10,11 +10,12 @@ const SEARCH_THRESHOLD = 6;
 function groupLabel(group) {
     if (group.id === 'all') return '全部账号';
     if (group.id === 'direct') return '超级管理员直属';
+    if (group.kind === 'custom') return group.name;
     return `${group.username} 的组`;
 }
 
 function GroupIcon({ id }) {
-    const Icon = id === 'all' ? Layers : id === 'direct' ? Crown : UsersRound;
+    const Icon = id === 'all' ? Layers : id === 'direct' ? Crown : String(id).startsWith('g') ? Folder : UsersRound;
     return <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />;
 }
 

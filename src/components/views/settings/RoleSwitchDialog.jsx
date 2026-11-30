@@ -20,14 +20,17 @@ export default function RoleSwitchDialog({ user, classes, groups, onClose, onSwi
     const currentRole = user.role === 'user' ? 'student' : user.role;
     const [role, setRole] = useState(currentRole === 'student' ? 'teacher' : currentRole === 'teacher' ? 'admin' : 'teacher');
     const [classId, setClassId] = useState('');
-    const [groupOwnerId, setGroupOwnerId] = useState(currentRole === 'teacher' && user.group_owner_name ? String(user.group_owner_id) : 'direct');
+    const ownGroup = currentRole === 'teacher'
+        ? (user.custom_group_id ? `g${user.custom_group_id}` : user.group_owner_name ? String(user.group_owner_id) : 'direct')
+        : 'direct';
+    const [groupOwnerId, setGroupOwnerId] = useState(ownGroup);
     const [saving, setSaving] = useState(false);
     const dialogRef = useModalAccessibility(true, () => { if (!saving) onClose(); });
 
-    const adminGroups = groups.filter(group => group.id !== 'direct' && Number(group.id) !== Number(user.id));
+    const adminGroups = groups.filter(group => group.id !== 'direct' && (group.kind === 'custom' || Number(group.id) !== Number(user.id)));
     const studentCount = Number(user.studentCount) || 0;
     const blockedByStudents = currentRole === 'teacher' && role !== 'teacher' && studentCount > 0;
-    const currentGroup = currentRole === 'teacher' && user.group_owner_name ? String(user.group_owner_id) : 'direct';
+    const currentGroup = ownGroup;
     const unchanged = role === currentRole && (role !== 'teacher' || groupOwnerId === currentGroup);
     const ownedTeachers = currentRole === 'admin' ? groups.find(group => Number(group.id) === Number(user.id))?.teacherCount || 0 : 0;
     const joinableClasses = classes.filter(item => Number(item.teacherUserId) !== Number(user.id));
@@ -42,7 +45,7 @@ export default function RoleSwitchDialog({ user, classes, groups, onClose, onSwi
             await api.patch(`/users/${user.id}/role`, {
                 role,
                 ...(role === 'student' ? { classId: Number(classId) } : {}),
-                ...(role === 'teacher' ? { groupOwnerId: groupOwnerId === 'direct' ? null : Number(groupOwnerId) } : {})
+                ...(role === 'teacher' ? { groupOwnerId: groupOwnerId === 'direct' ? null : groupOwnerId.startsWith('g') ? groupOwnerId : Number(groupOwnerId) } : {})
             }, { fallback: '切换身份失败', retry: 0 });
             notify(role === currentRole ? `已把 ${user.username} 移到新的用户组` : `${user.username} 已切换为${ROLE_LABELS[role]}`, 'success');
             onSwitched();
@@ -93,9 +96,9 @@ export default function RoleSwitchDialog({ user, classes, groups, onClose, onSwi
                             <span className="mb-1.5 block text-xs font-bold text-slate-500">所属用户组</span>
                             <select value={groupOwnerId} onChange={event => setGroupOwnerId(event.target.value)} className="mc-input w-full">
                                 <option value="direct">超级管理员直属</option>
-                                {adminGroups.map(group => <option key={group.id} value={String(group.id)}>{group.username} 的组</option>)}
+                                {adminGroups.map(group => <option key={group.id} value={String(group.id)}>{group.kind === 'custom' ? group.name : `${group.username} 的组`}</option>)}
                             </select>
-                            <span className="mt-1 block text-[11px] text-slate-500">所属管理员可以看到并管理这个教师及其学生。</span>
+                            <span className="mt-1 block text-[11px] text-slate-500">加入管理员的组后，该管理员可以看到并管理这个教师及其学生；独立用户组由超级管理员管理。</span>
                         </label>
                     )}
 

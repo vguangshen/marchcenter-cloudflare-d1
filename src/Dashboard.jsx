@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import {
     Sparkles, Network, Key, Users, Megaphone, Gift, Palette,
     RefreshCw, Quote,
-    Database, Loader2, AlertTriangle, Mail, Edit2, Trash2, Headset, SlidersHorizontal
+    Database, Loader2, AlertTriangle, Mail, Edit2, Trash2, Headset, Settings
 } from 'lucide-react';
 
 // --- 组件引入 ---
@@ -1004,7 +1004,7 @@ export default function Dashboard({ auth, site, appearance }) {
                         <div className="settings-shell min-w-0 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-24 sm:py-28 w-full flex flex-col md:flex-row gap-4 md:gap-6 relative z-10">
                             <aside className="settings-surface w-full md:w-56 rounded-3xl p-3 md:p-4 flex-shrink-0 h-fit overflow-hidden">
                                 <div className="settings-rail-heading">
-                                    <span className="settings-rail-icon" aria-hidden="true"><SlidersHorizontal className="h-[17px] w-[17px]" /></span>
+                                    <span className="settings-rail-icon" aria-hidden="true"><Settings className="h-[17px] w-[17px]" /></span>
                                     <h2 className="text-sm font-black text-slate-800 dark:text-slate-100">系统管理</h2>
                                 </div>
                                 <nav className="relative flex flex-row overflow-x-auto pb-1 md:pb-0 md:overflow-visible md:flex-col gap-1 text-sm">

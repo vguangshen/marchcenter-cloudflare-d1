@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from 'react';
-import { ChevronRight, Copy, Eye, EyeOff, KeyRound, Search, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { ChevronRight, Copy, Eye, EyeOff, FolderPlus, KeyRound, Search, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { PRIMARY_BTN, GLASS_INPUT } from '../../../constants/config';
 import { api } from '../../../utils/api';
 import { confirmAction, notify } from '../../../utils/uiFeedback';
@@ -11,6 +11,7 @@ import WindowTransition from '../../feedback/WindowTransition';
 import UserAccountRow from './UserAccountRow';
 import RoleSwitchDialog from './RoleSwitchDialog';
 import UserGroupPicker from './UserGroupPicker';
+import CreateGroupDialog from './CreateGroupDialog';
 
 const SECONDARY_BUTTON = 'inline-flex min-h-9 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-40';
 
@@ -73,6 +74,7 @@ const UserManager = ({
     const [locationUser, setLocationUser] = useState(null);
     const [roleSwitchUser, setRoleSwitchUser] = useState(null);
     const [groups, setGroups] = useState([]);
+    const [creatingGroup, setCreatingGroup] = useState(false);
     const isSuperAdmin = currentUser?.role === 'super_admin';
     const showsGroups = isSuperAdmin || currentUser?.role === 'admin';
 
@@ -86,6 +88,21 @@ const UserManager = ({
             .catch(() => {});
         return () => controller.abort();
     }, [showsGroups, listRevision]);
+    const selectedCustomGroup = isSuperAdmin ? groups.find(item => item.kind === 'custom' && String(item.id) === String(group)) : null;
+    const deleteCustomGroup = async () => {
+        if (!selectedCustomGroup) return;
+        if (!await confirmAction({
+            title: '删除用户组',
+            message: `确定删除用户组「${selectedCustomGroup.name}」吗？只有空的用户组可以删除。`,
+            confirmText: '删除'
+        })) return;
+        try {
+            await api.delete(`/users/groups/${selectedCustomGroup.id}`, { fallback: '删除用户组失败', retry: 0 });
+            notify('用户组已删除', 'success');
+            setGroups(items => items.filter(item => item.id !== selectedCustomGroup.id));
+            onGroupChange?.('all');
+        } catch (error) { notify(error.message || '删除用户组失败', 'error'); }
+    };
     const [resetCredential, setResetCredential] = useState(null);
     const [showResetPassword, setShowResetPassword] = useState(false);
     const resetCredentialDialogRef = useModalAccessibility(
@@ -147,6 +164,16 @@ const UserManager = ({
                     <input type="search" placeholder="搜索用户名、邮箱或 IP" className={`h-10 w-full rounded-xl pl-9 pr-3 text-sm ${GLASS_INPUT}`} value={searchTerm} onChange={e => onSearchChange(e.target.value)} />
                 </label>
                 {showsGroups && <UserGroupPicker groups={groups} selected={group} onSelect={onGroupChange} isSuperAdmin={isSuperAdmin} />}
+                {isSuperAdmin && (
+                    <button type="button" onClick={() => setCreatingGroup(true)} className={SECONDARY_BUTTON}>
+                        <FolderPlus className="h-4 w-4" aria-hidden="true" />新建用户组
+                    </button>
+                )}
+                {selectedCustomGroup && (
+                    <button type="button" onClick={deleteCustomGroup} className={SECONDARY_BUTTON} title="只能删除没有教师的用户组">
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />删除此组
+                    </button>
+                )}
                 <p role="status" className="ml-auto text-xs font-semibold text-slate-500">{loading ? '正在读取账号…' : `${appliedSearch ? '匹配' : '共'} ${total} 个账号`}</p>
             </div>
             {loadError && <div className="mb-3"><LoadErrorNotice message={loadError} onRetry={onRetry} /></div>}
@@ -175,6 +202,13 @@ const UserManager = ({
                 )}
             </div>
 
+            <WindowTransition>{creatingGroup && (
+                <CreateGroupDialog onClose={() => setCreatingGroup(false)}
+                    onCreated={created => {
+                        setGroups(items => [...items, created]);
+                        onGroupChange?.(String(created.id));
+                    }} />
+            )}</WindowTransition>
             <WindowTransition>{locationUser && (
                 <LoginLocationModal user={locationUser} onClose={() => setLocationUser(null)} />
             )}</WindowTransition>

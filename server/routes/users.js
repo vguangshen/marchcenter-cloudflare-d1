@@ -136,7 +136,15 @@ const IN_ADMIN_GROUP_SQL = "(u.role IN ('teacher', 'student', 'user') AND u.clas
 // Teachers and students not in any administrator's group.
 const DIRECT_GROUP_SQL = `(u.role IN ('teacher', 'student', 'user') AND NOT EXISTS (
     SELECT 1 FROM classes owner_class JOIN users owner ON owner.id = owner_class.created_by
-    WHERE owner_class.id = u.class_id AND owner.role = 'admin'))`;
+    WHERE owner_class.id = u.class_id AND owner.role = 'admin') AND NOT EXISTS (
+    SELECT 1 FROM classes custom_class WHERE custom_class.id = u.class_id AND custom_class.group_id IS NOT NULL))`;
+// Teachers and students in standalone group `?` (a group not tied to any administrator account).
+const IN_CUSTOM_GROUP_SQL = "(u.role IN ('teacher', 'student', 'user') AND u.class_id IN (SELECT id FROM classes WHERE group_id = ?))";
+
+/** Standalone group references look like "g12"; anything else is not one. */
+function customGroupRef(value) {
+    return typeof value === 'string' && /^g[1-9]\d{0,9}$/.test(value) ? Number(value.slice(1)) : null;
+}
 
 /**
  * Who `actor` sees in user management. A teacher sees its students, an
@@ -151,6 +159,11 @@ function userVisibility(actor, group) {
         return { sql: `(u.id = ? OR ${IN_ADMIN_GROUP_SQL})`, params: [actor.id, actor.id] };
     }
     if (group === 'direct') return { sql: DIRECT_GROUP_SQL, params: [] };
+    if (typeof group === 'string' && group.startsWith('g')) {
+        const customId = customGroupRef(group);
+        if (!customId) throw httpError('用户组参数无效');
+        return { sql: IN_CUSTOM_GROUP_SQL, params: [customId] };
+    }
     const adminId = Number(group);
     if (group !== undefined && group !== '' && group !== 'all') {
         if (!Number.isSafeInteger(adminId) || adminId < 1) throw httpError('用户组参数无效');
@@ -264,15 +277,20 @@ async function createUsersBatch(actorUser, inputUsers) {
         }
         // The super administrator may place new teachers straight into an administrator's group.
         let groupOwnerId = null;
+        let customGroupId = null;
         if (Object.hasOwn(item, 'groupOwnerId') && item.groupOwnerId !== null && item.groupOwnerId !== 'direct') {
             if (actor.role !== ROLES.SUPER_ADMIN) throw httpError('只有超级管理员可以指定用户组', 403);
             if (role !== ROLES.TEACHER) throw httpError(`第 ${index + 1} 个账号不是教师，不能指定用户组`);
-            groupOwnerId = Number(item.groupOwnerId);
-            if (!Number.isSafeInteger(groupOwnerId) || groupOwnerId < 1) throw httpError(`第 ${index + 1} 个账号的用户组无效`);
+            customGroupId = customGroupRef(item.groupOwnerId);
+            if (!customGroupId) {
+                groupOwnerId = Number(item.groupOwnerId);
+                if (!Number.isSafeInteger(groupOwnerId) || groupOwnerId < 1) throw httpError(`第 ${index + 1} 个账号的用户组无效`);
+            }
         }
         names.add(normalizedUsername);
         return {
             groupOwnerId,
+            customGroupId,
             username: normalizedUsername,
             email,
             password: item.password,
@@ -294,6 +312,12 @@ async function createUsersBatch(actorUser, inputUsers) {
     if (groupOwnerIds.length) {
         const [owners] = await pool.query("SELECT id FROM users WHERE role = 'admin' AND id IN (SELECT value FROM json_each(?))", [jsonList(groupOwnerIds)]);
         if (owners.length !== groupOwnerIds.length) throw httpError('所选用户组的管理员不存在', 404);
+    }
+
+    const customGroupIds = [...new Set(normalizedUsers.map(item => item.customGroupId).filter(Boolean))];
+    if (customGroupIds.length) {
+        const [groups] = await pool.query('SELECT id FROM user_groups WHERE id IN (SELECT value FROM json_each(?))', [jsonList(customGroupIds)]);
+        if (groups.length !== customGroupIds.length) throw httpError('所选用户组不存在', 404);
     }
 
     const studentClassIds = [...new Set(normalizedUsers.map(item => item.classId).filter(id => Number.isInteger(id) && id > 0))];
@@ -360,9 +384,9 @@ async function createUsersBatch(actorUser, inputUsers) {
         ]);
         if (item.role === ROLES.TEACHER) {
             statements.push([
-                `INSERT INTO classes (name, teacher_user_id, created_by)
-                 VALUES (?, (SELECT id FROM users WHERE username = ?), ?)`,
-                [item.username, item.username, item.groupOwnerId ?? actor.id]
+                `INSERT INTO classes (name, teacher_user_id, created_by, group_id)
+                 VALUES (?, (SELECT id FROM users WHERE username = ?), ?, ?)`,
+                [item.username, item.username, item.groupOwnerId ?? actor.id, item.customGroupId]
             ]);
             statements.push([
                 `UPDATE users SET class_id = (
@@ -419,7 +443,8 @@ const USER_LIST_FIELDS = `u.id, u.username, u.email, u.role, u.is_disabled, u.cr
     u.last_ip AS last_login_ip, u.last_latitude, u.last_longitude, u.last_city, u.last_country_code,
     u.last_region, u.last_timezone, u.last_organization, u.user_agent, u.screen_resolution,
     u.device_info, u.class_id, c.name AS class_name, c.teacher_user_id AS class_teacher_id,
-    c.created_by AS group_owner_id,
+    c.created_by AS group_owner_id, c.group_id AS custom_group_id,
+    (SELECT g.name FROM user_groups g WHERE g.id = c.group_id) AS custom_group_name,
     (SELECT owner.username FROM users owner WHERE owner.id = c.created_by AND owner.role = 'admin') AS group_owner_name`;
 const USER_LIST_FROM = 'FROM users u LEFT JOIN classes c ON c.id = u.class_id';
 const USER_ACTIVITY_ORDER = 'COALESCE(u.last_seen_at, u.last_login_at) DESC, u.id DESC';
@@ -540,13 +565,13 @@ router.get("/classes", authMiddleware, userManagerOnly, async (req, res) => {
             params.push(actor.id);
         }
         const [classes] = await pool.query(
-            `SELECT c.id, c.name, c.teacher_user_id AS teacherUserId, c.created_by AS groupOwnerId,
+            `SELECT c.id, c.name, c.teacher_user_id AS teacherUserId, c.created_by AS groupOwnerId, c.group_id AS groupId,
                     u.username AS teacherUsername, COUNT(s.id) AS studentCount
              FROM classes c
              JOIN users u ON u.id = c.teacher_user_id
              LEFT JOIN users s ON s.class_id = c.id AND s.role IN ('student', 'user')
              ${where}
-             GROUP BY c.id, c.name, c.teacher_user_id, c.created_by, u.username
+             GROUP BY c.id, c.name, c.teacher_user_id, c.created_by, c.group_id, u.username
              ORDER BY c.name`,
             params
         );
@@ -565,14 +590,20 @@ router.get('/groups', authMiddleware, userManagerOnly, async (req, res) => {
         const superAdmin = actor.role === ROLES.SUPER_ADMIN;
         const counts = `SUM(CASE WHEN u.role = 'teacher' THEN 1 ELSE 0 END) AS teacherCount,
                         SUM(CASE WHEN u.role IN ('student', 'user') THEN 1 ELSE 0 END) AS studentCount`;
-        const [[admins], [owned], [direct]] = await Promise.all([
+        const [[admins], [owned], [direct], [customGroups], [customCounts]] = await Promise.all([
             pool.query(`SELECT id, username, email, is_disabled FROM users WHERE role = 'admin' ${superAdmin ? '' : 'AND id = ?'}
                         ORDER BY username COLLATE NOCASE, id`, superAdmin ? [] : [actor.id]),
             pool.query(`SELECT owner_class.created_by AS ownerId, ${counts}
                         FROM users u JOIN classes owner_class ON owner_class.id = u.class_id
                         WHERE u.role IN ('teacher', 'student', 'user') GROUP BY owner_class.created_by`),
-            superAdmin ? pool.query(`SELECT ${counts} FROM users u WHERE ${DIRECT_GROUP_SQL}`) : Promise.resolve([[]])
+            superAdmin ? pool.query(`SELECT ${counts} FROM users u WHERE ${DIRECT_GROUP_SQL}`) : Promise.resolve([[]]),
+            superAdmin ? pool.query('SELECT id, name FROM user_groups ORDER BY name COLLATE NOCASE, id') : Promise.resolve([[]]),
+            superAdmin ? pool.query(`SELECT owner_class.group_id AS groupId, ${counts}
+                        FROM users u JOIN classes owner_class ON owner_class.id = u.class_id
+                        WHERE u.role IN ('teacher', 'student', 'user') AND owner_class.group_id IS NOT NULL
+                        GROUP BY owner_class.group_id`) : Promise.resolve([[]])
         ]);
+        const byCustom = new Map(customCounts.map(row => [Number(row.groupId), row]));
         const byOwner = new Map(owned.map(row => [Number(row.ownerId), row]));
         const groups = admins.map(admin => ({
             id: Number(admin.id), username: admin.username, email: admin.email, isDisabled: Boolean(admin.is_disabled),
@@ -584,12 +615,57 @@ router.get('/groups', authMiddleware, userManagerOnly, async (req, res) => {
                 id: 'direct', username: null,
                 teacherCount: Number(direct[0]?.teacherCount || 0), studentCount: Number(direct[0]?.studentCount || 0)
             });
+            for (const group of customGroups) {
+                groups.push({
+                    id: `g${group.id}`, kind: 'custom', name: group.name, username: null,
+                    teacherCount: Number(byCustom.get(Number(group.id))?.teacherCount || 0),
+                    studentCount: Number(byCustom.get(Number(group.id))?.studentCount || 0)
+                });
+            }
         }
         res.setHeader('Cache-Control', 'no-store');
         res.json({ groups });
     } catch (err) {
         if (!err.status) console.error(err);
         res.status(err.status || 500).json({ error: err.message || '读取用户组失败' });
+    }
+});
+
+// Create a standalone group (super administrator only). It needs no administrator account.
+router.post('/groups', authMiddleware, adminOnly, async (req, res) => {
+    try {
+        const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+        if (!name) throw httpError('请输入用户组名称');
+        if (name.length > 30) throw httpError('用户组名称不能超过 30 个字符');
+        let insertedId;
+        try {
+            await pool.query('INSERT INTO user_groups (name, created_by) VALUES (?, ?)', [name, req.user.id]);
+            [[{ id: insertedId }]] = await pool.query('SELECT id FROM user_groups WHERE name = ? LIMIT 1', [name]);
+        } catch (error) {
+            if (/UNIQUE/i.test(error.message || '')) throw httpError('已存在同名用户组', 409);
+            throw error;
+        }
+        res.status(201).json({ success: true, group: { id: `g${insertedId}`, kind: 'custom', name, teacherCount: 0, studentCount: 0 } });
+    } catch (err) {
+        if (!err.status) console.error(err);
+        res.status(err.status || 500).json({ error: err.message || '创建用户组失败' });
+    }
+});
+
+// Delete an empty standalone group (super administrator only).
+router.delete('/groups/:id', authMiddleware, adminOnly, async (req, res) => {
+    try {
+        const groupId = customGroupRef(req.params.id);
+        if (!groupId) throw httpError('用户组参数无效');
+        const [[group]] = await pool.query('SELECT id FROM user_groups WHERE id = ? LIMIT 1', [groupId]);
+        if (!group) throw httpError('用户组不存在', 404);
+        const [[used]] = await pool.query('SELECT 1 AS used FROM classes WHERE group_id = ? LIMIT 1', [groupId]);
+        if (used) throw httpError('该用户组下仍有教师，请先把他们调到其他用户组', 409);
+        await pool.query('DELETE FROM user_groups WHERE id = ?', [groupId]);
+        res.json({ success: true });
+    } catch (err) {
+        if (!err.status) console.error(err);
+        res.status(err.status || 500).json({ error: err.message || '删除用户组失败' });
     }
 });
 
@@ -609,10 +685,17 @@ router.patch('/:id/role', authMiddleware, adminOnly, async (req, res) => {
         if (nextRole === target.role && !(nextRole === ROLES.TEACHER && hasGroupInput)) throw httpError('该账号已经是这个身份');
 
         let groupOwnerId = actor.id;
+        let customGroupId = null;
         if (nextRole === ROLES.TEACHER && hasGroupInput && req.body.groupOwnerId !== null && req.body.groupOwnerId !== 'direct') {
-            groupOwnerId = Number(req.body.groupOwnerId);
-            const [[owner]] = await pool.query("SELECT id FROM users WHERE id = ? AND role = 'admin' LIMIT 1", [groupOwnerId]);
-            if (!owner || groupOwnerId === target.id) throw httpError('所选管理员组不存在');
+            customGroupId = customGroupRef(req.body.groupOwnerId);
+            if (customGroupId) {
+                const [[custom]] = await pool.query('SELECT id FROM user_groups WHERE id = ? LIMIT 1', [customGroupId]);
+                if (!custom) throw httpError('所选用户组不存在');
+            } else {
+                groupOwnerId = Number(req.body.groupOwnerId);
+                const [[owner]] = await pool.query("SELECT id FROM users WHERE id = ? AND role = 'admin' LIMIT 1", [groupOwnerId]);
+                if (!owner || groupOwnerId === target.id) throw httpError('所选管理员组不存在');
+            }
         }
         let classId = null;
         if (nextRole === ROLES.STUDENT) {
@@ -629,9 +712,9 @@ router.patch('/:id/role', authMiddleware, adminOnly, async (req, res) => {
 
         const statements = [];
         if (nextRole === ROLES.TEACHER && target.role === ROLES.TEACHER) {
-            statements.push(['UPDATE classes SET created_by = ?, updated_at = CURRENT_TIMESTAMP WHERE teacher_user_id = ?', [groupOwnerId, target.id]]);
+            statements.push(['UPDATE classes SET created_by = ?, group_id = ?, updated_at = CURRENT_TIMESTAMP WHERE teacher_user_id = ?', [groupOwnerId, customGroupId, target.id]]);
         } else if (nextRole === ROLES.TEACHER) {
-            statements.push(['INSERT INTO classes (name, teacher_user_id, created_by) VALUES (?, ?, ?)', [target.username, target.id, groupOwnerId]]);
+            statements.push(['INSERT INTO classes (name, teacher_user_id, created_by, group_id) VALUES (?, ?, ?, ?)', [target.username, target.id, groupOwnerId, customGroupId]]);
             statements.push(['UPDATE users SET role = ?, class_id = (SELECT id FROM classes WHERE teacher_user_id = ?) WHERE id = ?', [nextRole, target.id, target.id]]);
         } else {
             statements.push(['UPDATE users SET role = ?, class_id = ? WHERE id = ?', [nextRole, classId, target.id]]);
@@ -648,7 +731,7 @@ router.patch('/:id/role', authMiddleware, adminOnly, async (req, res) => {
             throw error;
         }
         const [[updated]] = await pool.query(`SELECT u.id, u.username, u.role, u.class_id AS classId, c.name AS className,
-                c.created_by AS groupOwnerId FROM users u LEFT JOIN classes c ON c.id = u.class_id WHERE u.id = ?`, [target.id]);
+                c.created_by AS groupOwnerId, c.group_id AS groupId FROM users u LEFT JOIN classes c ON c.id = u.class_id WHERE u.id = ?`, [target.id]);
         res.json({ success: true, user: { ...updated, role: normalizeRole(updated.role) } });
     } catch (err) {
         if (!err.status) console.error(err);

@@ -145,3 +145,50 @@ test('the super administrator creates teachers straight into an administrator gr
     await reject([account('placed-nowhere', 'teacher', { groupOwnerId: 999_999 })], undefined, 404);
     await reject([account('placed-under-teacher', 'teacher', { groupOwnerId: placed[0].id })], undefined, 404);
 });
+
+test('the super administrator creates standalone groups that need no administrator account', async () => {
+    const [admin] = await create([account('standalone-admin', 'admin', { permissions: [] })]);
+    const adminHeaders = { Authorization: `Bearer ${await harness.issueToken({ id: admin.id, username: admin.username, role: 'admin' })}` };
+
+    // Only the super administrator may create a group, with a unique, bounded name.
+    assert.equal((await harness.api('/api/users/groups', { headers: adminHeaders, body: { name: 'admin-made' } })).status, 403);
+    assert.equal((await harness.api('/api/users/groups', { body: { name: '   ' } })).status, 400);
+    assert.equal((await harness.api('/api/users/groups', { body: { name: 'x'.repeat(31) } })).status, 400);
+    const created = await harness.api('/api/users/groups', { body: { name: 'Spring Camp' } });
+    assert.equal(created.status, 201, created.text);
+    const groupRef = created.data.group.id;
+    assert.match(groupRef, /^g\d+$/);
+    assert.equal((await harness.api('/api/users/groups', { body: { name: 'spring camp' } })).status, 409);
+
+    // Teachers join it at creation and by role switch; students follow their class.
+    const [teacher] = await create([account('standalone-teacher', 'teacher', { groupOwnerId: groupRef })]);
+    const [student] = await create([account('standalone-student', 'student', { classId: teacher.classId })]);
+    const [mover] = await create([account('standalone-mover', 'teacher')]);
+    const moved = await harness.api(`/api/users/${mover.id}/role`, { method: 'PATCH', body: { role: 'teacher', groupOwnerId: groupRef } });
+    assert.equal(moved.status, 200, moved.text);
+    assert.equal(moved.data.user.groupId, Number(groupRef.slice(1)));
+
+    const listed = await harness.api('/api/users/groups');
+    assert.deepEqual(listed.data.groups.find(group => group.id === groupRef),
+        { id: groupRef, kind: 'custom', name: 'Spring Camp', username: null, teacherCount: 2, studentCount: 1 });
+    const members = await harness.api(`/api/users?view=hierarchy&group=${groupRef}`);
+    assert.deepEqual(ids(members.data.users), ids([teacher, mover]));
+    assert.equal(members.data.users.find(user => user.id === teacher.id).custom_group_name, 'Spring Camp');
+    const direct = await harness.api('/api/users?view=hierarchy&group=direct');
+    assert.ok(!direct.data.users.some(user => [teacher.id, mover.id, student.id].includes(user.id)));
+    assert.equal((await harness.api('/api/users/classes')).data.find(item => item.id === teacher.classId).groupId, Number(groupRef.slice(1)));
+
+    // Administrators never see it; invalid or missing groups are rejected.
+    const adminView = await harness.api('/api/users?view=hierarchy', { headers: adminHeaders });
+    assert.deepEqual(ids(adminView.data.users), ids([admin]));
+    assert.equal((await harness.api('/api/users?group=gabc')).status, 400);
+    const missing = await harness.api('/api/users/batch', { body: { users: [account('standalone-nowhere', 'teacher', { groupOwnerId: 'g999999' })] } });
+    assert.equal(missing.status, 404, missing.text);
+
+    // A group with teachers cannot be deleted; an empty one can.
+    assert.equal((await harness.api(`/api/users/groups/${groupRef}`, { method: 'DELETE' })).status, 409);
+    const empty = await harness.api('/api/users/groups', { body: { name: 'Empty Group' } });
+    assert.equal((await harness.api(`/api/users/groups/${empty.data.group.id}`, { method: 'DELETE', headers: adminHeaders })).status, 403);
+    assert.equal((await harness.api(`/api/users/groups/${empty.data.group.id}`, { method: 'DELETE' })).status, 200);
+    assert.equal((await harness.api('/api/users/groups')).data.groups.some(group => group.id === empty.data.group.id), false);
+});

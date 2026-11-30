@@ -51,9 +51,9 @@ export default function UserAccountRow({ user, currentUser, classes, onLocation,
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                             <span className="text-sm font-bold text-slate-900 [overflow-wrap:anywhere]">{user.username}</span>
                             <span className={`role-badge role-badge-${user.role} whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[11px] font-bold leading-tight ${role.badge}`}>{role.label}</span>
-                            {showGroup && user.role === 'teacher' && user.group_owner_name && (
-                                <span className="user-group-chip" title={`属于管理员 ${user.group_owner_name} 的用户组`}>
-                                    <UsersRound className="h-3 w-3" aria-hidden="true" />{user.group_owner_name} 的组
+                            {showGroup && user.role === 'teacher' && (user.custom_group_name || user.group_owner_name) && (
+                                <span className="user-group-chip" title={user.custom_group_name ? `属于用户组 ${user.custom_group_name}` : `属于管理员 ${user.group_owner_name} 的用户组`}>
+                                    <UsersRound className="h-3 w-3" aria-hidden="true" />{user.custom_group_name || `${user.group_owner_name} 的组`}
                                 </span>
                             )}
                         </div>

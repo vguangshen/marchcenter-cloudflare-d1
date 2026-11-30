@@ -41,16 +41,22 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
     const choosesGroup = currentUser?.role === 'super_admin' && (selectedRole === 'teacher' || selectedRole === 'student');
     const [adminGroups, setAdminGroups] = useState([]);
     const [groupChoice, setGroupChoice] = useState('direct');
-    const adminIds = useMemo(() => new Set(adminGroups.map(group => String(group.id))), [adminGroups]);
+    const adminIds = useMemo(() => new Set(adminGroups.filter(group => group.kind !== 'custom').map(group => String(group.id))), [adminGroups]);
     const teacherGroup = groupChoice === 'all' ? 'direct' : groupChoice;
     const studentClasses = useMemo(() => {
         if (currentUser?.role !== 'super_admin' || groupChoice === 'all') return classes;
-        return classes.filter(item => groupChoice === 'direct'
-            ? !adminIds.has(String(item.groupOwnerId))
-            : String(item.groupOwnerId) === groupChoice);
+        return classes.filter(item => {
+            if (groupChoice === 'direct') return !item.groupId && !adminIds.has(String(item.groupOwnerId));
+            if (groupChoice.startsWith('g')) return `g${item.groupId}` === groupChoice;
+            return !item.groupId && String(item.groupOwnerId) === groupChoice;
+        });
     }, [adminIds, classes, currentUser?.role, groupChoice]);
-    const groupName = choice => choice === 'direct' ? '超级管理员直属'
-        : `${adminGroups.find(group => String(group.id) === choice)?.username || '管理员'} 的组`;
+    const groupName = choice => {
+        if (choice === 'direct') return '超级管理员直属';
+        const found = adminGroups.find(group => String(group.id) === choice);
+        return found?.kind === 'custom' ? found.name : `${found?.username || '管理员'} 的组`;
+    };
+    const teacherGroupIsCustom = teacherGroup.startsWith('g');
 
     useEffect(() => {
         if (!isOpen || currentUser?.role !== 'super_admin') return undefined;
@@ -168,7 +174,7 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
                 ...user,
                 role: selectedRole,
                 classId: selectedRole === 'student' ? Number(selectedClassId) : null,
-                ...(choosesGroup && selectedRole === 'teacher' ? { groupOwnerId: teacherGroup === 'direct' ? null : Number(teacherGroup) } : {})
+                ...(choosesGroup && selectedRole === 'teacher' ? { groupOwnerId: teacherGroup === 'direct' ? null : teacherGroupIsCustom ? teacherGroup : Number(teacherGroup) } : {})
             })));
             onClose();
         } catch (error) {
@@ -264,13 +270,13 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
                                 value={selectedRole === 'teacher' ? teacherGroup : groupChoice} onChange={event => setGroupChoice(event.target.value)}>
                                 {selectedRole === 'student' && <option value="all">全部用户组</option>}
                                 <option value="direct">超级管理员直属</option>
-                                {adminGroups.map(group => <option key={group.id} value={String(group.id)}>{group.username} 的组{group.isDisabled ? '（已禁用）' : ''}</option>)}
+                                {adminGroups.map(group => <option key={group.id} value={String(group.id)}>{group.kind === 'custom' ? group.name : `${group.username} 的组`}{group.isDisabled ? '（已禁用）' : ''}</option>)}
                             </select>
                             <p className="mt-1.5 ml-1 text-[11px] leading-4 text-slate-500">
                                 {selectedRole === 'teacher'
                                     ? (teacherGroup === 'direct'
                                         ? '新教师直接由超级管理员管理。'
-                                        : `${mode === 'batch' ? '本次生成的全部教师' : '新教师'}将加入「${groupName(teacherGroup)}」，该管理员可以看到并管理他们及其学生。`)
+                                        : `${mode === 'batch' ? '本次生成的全部教师' : '新教师'}将加入「${groupName(teacherGroup)}」${teacherGroupIsCustom ? '，由超级管理员管理。' : '，该管理员可以看到并管理他们及其学生。'}`)
                                     : '学生随所在班级归组：先选用户组，再从该组的教师班级中选择。'}
                             </p>
                         </div>
