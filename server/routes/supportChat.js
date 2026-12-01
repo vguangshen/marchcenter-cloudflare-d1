@@ -177,22 +177,21 @@ router.get('/unread', endpoint('读取客服提醒失败', async (req, res) => {
     const { id } = req.user;
     const [[counts]] = await pool.query(
         `SELECT COALESCE((SELECT user_unread FROM support_chat_conversations WHERE user_id = ?), 0) AS mine,
-             CASE WHEN ? THEN COALESCE((SELECT SUM(staff_unread) FROM support_chat_conversations WHERE user_id <> ? AND staff_unread > 0), 0)
+             CASE WHEN ? THEN COALESCE((SELECT SUM(staff_unread) FROM support_chat_conversations WHERE staff_unread > 0), 0)
                   ELSE 0 END AS staff`,
-        [id, isStaff(req.user), id]
+        [id, isStaff(req.user)]
     );
     res.json({ ...counts, total: counts.mine + counts.staff });
 }));
 
 router.get('/management/overview', endpoint('读取客服概览失败', async (req, res) => {
     if (!isStaff(req.user)) throw httpError(403, '需要客服管理权限');
-    const userId = req.user.id;
     const [{ rows: [inbox] }, { rows: [recent] }] = await pool.batch([
         [
             `SELECT COUNT(*) AS totalConversations, COALESCE(SUM(human_requested), 0) AS humanConversations,
                     COALESCE(SUM(staff_unread), 0) AS unreadMessages
-             FROM support_chat_conversations WHERE user_id <> ?`,
-            [userId]
+             FROM support_chat_conversations`,
+            []
         ],
         [
             `SELECT COUNT(*) FILTER (WHERE m.author_role = 'user') AS recentUserMessages,
@@ -200,8 +199,8 @@ router.get('/management/overview', endpoint('读取客服概览失败', async (r
                     COUNT(*) FILTER (WHERE m.reply_source = 'ai') AS recentAiReplies,
                     COUNT(*) FILTER (WHERE m.author_role = 'staff' AND m.reply_source IS NULL AND m.author_id IS NOT NULL) AS recentHumanReplies
              FROM support_chat_messages m JOIN support_chat_conversations c ON c.id = m.conversation_id
-             WHERE c.user_id <> ? AND m.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day')`,
-            [userId]
+             WHERE m.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day')`,
+            []
         ]
     ]);
     res.json({ ...inbox, ...recent });
@@ -215,8 +214,8 @@ router.get('/conversations', endpoint('读取客服会话失败', async (req, re
     const rawPage = req.query.page;
     const page = rawPage === undefined ? 1 : positiveId(rawPage, '页码无效');
     if (page > 10000) throw httpError(400, '页码无效');
-    const conditions = [scope === 'mine' ? 'c.user_id = ?' : 'c.user_id <> ?'];
-    const params = [req.user.id];
+    const conditions = scope === 'mine' ? ['c.user_id = ?'] : [];
+    const params = scope === 'mine' ? [req.user.id] : [];
     if (scope === 'all') {
         const queue = req.query.queue || 'all';
         const search = String(req.query.q || '').trim();
@@ -229,7 +228,7 @@ router.get('/conversations', endpoint('读取客服会话失败', async (req, re
             params.push(search, search.replace(/^#/, ''));
         }
     }
-    const where = `WHERE ${conditions.join(' AND ')}`;
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const [{ rows: [{ total }] }, { rows: conversations }] = await pool.batch([
         [`SELECT COUNT(*) AS total FROM support_chat_conversations c JOIN users u ON u.id = c.user_id ${where}`, params],
         [

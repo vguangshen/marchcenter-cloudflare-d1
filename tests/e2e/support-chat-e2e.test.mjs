@@ -172,11 +172,12 @@ test('staff can review queue totals and find conversations by status, name or nu
 
     const overview = await call('chat-super-admin', overviewPath);
     assert.equal(overview.status, 200);
+    // The super administrator's own conversation (2000) is part of the inbox too, so it can be tested end to end.
     assert.deepEqual(overview.data, {
-        totalConversations: baseline.data.totalConversations + 33,
-        humanConversations: baseline.data.humanConversations + 31,
-        unreadMessages: baseline.data.unreadMessages + 6,
-        recentUserMessages: baseline.data.recentUserMessages + 1,
+        totalConversations: baseline.data.totalConversations + 34,
+        humanConversations: baseline.data.humanConversations + 32,
+        unreadMessages: baseline.data.unreadMessages + 16,
+        recentUserMessages: baseline.data.recentUserMessages + 2,
         recentTemplateReplies: baseline.data.recentTemplateReplies + 1,
         recentAiReplies: baseline.data.recentAiReplies + 1,
         recentHumanReplies: baseline.data.recentHumanReplies + 1
@@ -204,4 +205,13 @@ test('staff can review queue totals and find conversations by status, name or nu
     assert.equal(byNumber.status, 200);
     assert.equal(byNumber.data.total, 1);
     assert.equal(byNumber.data.conversations[0].ownerUsername, 'queue-test-32');
+});
+
+test('the super administrator sees their own conversation in the staff list and unread badge', async () => {
+    const own = await call('chat-super-admin', base + '/conversations?scope=all&q=chat-super-admin');
+    assert.equal(own.status, 200);
+    assert.ok(own.data.conversations.some(conversation => conversation.ownerUsername === 'chat-super-admin'));
+    const unread = await call('chat-super-admin', base + '/unread');
+    assert.equal(unread.status, 200);
+    assert.ok(unread.data.staff >= 10, 'own staff_unread counts in the staff inbox');
 });
