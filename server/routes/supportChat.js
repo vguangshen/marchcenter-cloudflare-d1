@@ -5,6 +5,7 @@ import { authMiddleware } from '../middleware/auth.js';
 import { maybeReplyToSupportMessage } from '../services/supportChatAutomation.js';
 import { isAttachmentForm, readAttachmentForm, readAttachments, saveWithAttachments, streamPrivateAttachment } from '../utils/privateAttachments.js';
 import { ROLES } from '../utils/roleAccess.js';
+import { HANDOFF_OFFLINE_NOTICE, STAFF_ONLINE_SQL } from '../utils/supportStaffPresence.js';
 import supportChatOptionsRoutes from './supportChatOptions.js';
 import supportChatKnowledgeRoutes from './supportChatKnowledge.js';
 
@@ -14,7 +15,8 @@ const MESSAGES_PER_PAGE = 50;
 const MAX_MESSAGE_LENGTH = 2000;
 const CONVERSATION_SQL = `SELECT c.*, u.username AS owner_username,
     CASE WHEN latest.body = '' THEN '（附件）' ELSE substr(latest.body, 1, 160) END AS last_message,
-    latest.author_role AS last_author_role, latest.reply_source AS last_reply_source
+    latest.author_role AS last_author_role, latest.reply_source AS last_reply_source,
+    ${STAFF_ONLINE_SQL} AS staff_online
     FROM support_chat_conversations c JOIN users u ON u.id = c.user_id
     LEFT JOIN support_chat_messages latest ON latest.id = (
         SELECT id FROM support_chat_messages WHERE conversation_id = c.id ORDER BY id DESC LIMIT 1
@@ -68,6 +70,7 @@ function conversationDto(row) {
         userUnread: row.user_unread,
         staffUnread: row.staff_unread,
         humanRequested: Boolean(row.human_requested),
+        staffOnline: Boolean(row.staff_online),
         lastMessage: row.last_message,
         lastAuthorRole: row.last_author_role,
         lastReplySource: row.last_reply_source || null,
@@ -298,6 +301,17 @@ router.patch('/automation', endpoint('更新客服回复方式失败', async (re
     if (typeof humanRequested !== 'boolean') throw httpError(400, '请选择有效的客服回复方式');
     if (humanRequested) {
         const result = await sendMessage(req.user, { body: '请求人工客服', humanHandoff: true });
+        // With nobody online, say so right away and ask for details instead of leaving the user waiting in silence.
+        if (result.message && !result.conversation.staffOnline) {
+            const batch = await pool.batch([
+                [`INSERT INTO support_chat_messages (conversation_id, author_role, body) VALUES (?, 'staff', ?)`,
+                    [result.conversation.id, HANDOFF_OFFLINE_NOTICE]],
+                [`UPDATE support_chat_conversations SET user_unread = user_unread + 1,
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`, [result.conversation.id]],
+                [`${CONVERSATION_SQL} WHERE c.id = ?`, [result.conversation.id]]
+            ]);
+            result.conversation = conversationDto(batch.at(-1).rows[0]);
+        }
         return res.json(result);
     }
     const [, { rows: [conversation] }] = await pool.batch([

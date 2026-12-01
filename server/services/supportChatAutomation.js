@@ -1,5 +1,6 @@
 import pool from '../config/db.js';
 import { requestAi, resolveAiEndpoint } from '../utils/aiHttpClient.js';
+import { HANDOFF_OFFLINE_NOTICE, HANDOFF_ONLINE_NOTICE, STAFF_ONLINE_SQL } from '../utils/supportStaffPresence.js';
 import { isSupportAcknowledgment, isUnresolvedSupportFollowup, supportHandoffIntent } from '../utils/supportChatLanguage.js';
 import { readAiSettings } from './aiSettings.js';
 import { readSupportKnowledge, recognizeKnowledge } from './supportChatKnowledge.js';
@@ -33,7 +34,6 @@ const NO_NEW_HUMAN_REPLY = `c.human_requested = 0 AND NOT EXISTS (
     SELECT 1 FROM support_chat_messages WHERE conversation_id = c.id
     AND id > ? AND author_role = 'staff' AND reply_source IS NULL
 )`;
-const HANDOFF_NOTICE = '已转接人工客服，请稍候。你可以继续补充信息。';
 const AI_MIN_INTERVAL_SECONDS = 8;
 const AI_DAILY_LIMIT = 20;
 
@@ -99,10 +99,11 @@ async function storeHandoff(conversationId, messageId, explicit = false) {
     const eligible = explicit ? NO_NEW_HUMAN_REPLY : LATEST_USER_MESSAGE;
     await pool.batch([
         [
+            // Tell the user plainly whether anyone can answer right now.
             `INSERT INTO support_chat_messages (conversation_id, author_role, body)
-             SELECT c.id, 'staff', ? FROM support_chat_conversations c
+             SELECT c.id, 'staff', CASE WHEN ${STAFF_ONLINE_SQL} THEN ? ELSE ? END FROM support_chat_conversations c
              WHERE c.id = ? AND ${eligible}`,
-            [HANDOFF_NOTICE, conversationId, messageId]
+            [HANDOFF_ONLINE_NOTICE, HANDOFF_OFFLINE_NOTICE, conversationId, messageId]
         ],
         [
             `UPDATE support_chat_conversations SET human_requested = 1,
