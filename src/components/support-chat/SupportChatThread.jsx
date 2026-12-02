@@ -38,7 +38,7 @@ function ChatMessage({ conversationId, message, own, onPreview, onChoose }) {
     const automation = message.knowledge?.intentId ? '语料库回复' : AUTOMATION_LABELS[message.replySource];
     const author = automation || (own
         ? (mine ? '我' : '客服')
-        : message.authorRole === 'staff' ? ['客服', message.authorUsername].filter(Boolean).join(' · ') : (message.authorUsername || '用户'));
+        : message.authorRole === 'staff' ? ['客服', message.authorUsername].filter(Boolean).join(' · ') : ['用户', message.authorUsername].filter(Boolean).join(' · '));
     const attachments = message.attachments || [];
     return (
         <li className={`flex max-w-[86%] flex-col ${mine ? 'self-end items-end' : 'self-start items-start'}`}>
