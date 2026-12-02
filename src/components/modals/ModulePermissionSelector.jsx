@@ -87,7 +87,7 @@ export const BatchPermissionTimeEditor = ({ selectedCount = 0, selectedPlatformC
             })}
         </div>
         <div className="mt-2 flex items-center justify-between gap-2">
-            <span className="text-[9px] leading-4 text-slate-400">未填写的时间项会保留各模块原设置。</span>
+            <span className="text-[10px] leading-4 text-slate-400">未填写的时间项会保留各模块原设置。</span>
             <button type="button" onClick={onApply} disabled={disabled || selectedCount === 0 || (!unlockTime && !lockTime)} className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[10px] font-bold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"><CheckCheck className="h-3.5 w-3.5" />应用到已选</button>
         </div>
     </div>

@@ -275,7 +275,7 @@ const WallpaperManager = ({ settings, onSave, token }) => {
                                 <span className="text-[10px] font-bold uppercase tracking-wider">Bing 每日</span>
                             </div>
                             {isBingActive && (
-                                <span className="rounded-full bg-white/20 px-2 py-1 text-[9px] font-bold backdrop-blur-md">
+                                <span className="rounded-full bg-white/20 px-2 py-1 text-[10px] font-bold backdrop-blur-md">
                                     自动更新中
                                 </span>
                             )}
@@ -315,9 +315,9 @@ const WallpaperManager = ({ settings, onSave, token }) => {
             <div className="mt-6 flex items-center justify-between">
                 <div>
                     <div className="text-xs font-black text-slate-800">壁纸图库</div>
-                    <div className="mt-0.5 text-[9px] text-slate-400">Bing 历史与上传图片都会保存到 Cloudflare 对象存储</div>
+                    <div className="mt-0.5 text-[10px] text-slate-400">Bing 历史与上传图片都会保存到 Cloudflare 对象存储</div>
                 </div>
-                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[9px] font-bold text-slate-500">
+                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-bold text-slate-500">
                     {libraryWallpapers.length} 张
                 </span>
             </div>
@@ -360,14 +360,14 @@ const WallpaperManager = ({ settings, onSave, token }) => {
                                     />
                                     <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/90 to-transparent px-3 pb-2.5 pt-8 text-white">
                                         <span className="block truncate text-[10px] font-bold">{wallpaper.title || '自定义壁纸'}</span>
-                                        <span className="mt-0.5 block text-[8px] text-white/60">{formatBytes(wallpaper.byte_size)}</span>
+                                        <span className="mt-0.5 block text-[10px] text-white/60">{formatBytes(wallpaper.byte_size)}</span>
                                     </span>
                                     {active && (
                                         <span className="absolute left-2 top-2 grid h-6 w-6 place-items-center rounded-full bg-indigo-500 text-white shadow">
                                             <Check className="h-3.5 w-3.5"/>
                                         </span>
                                     )}
-                                    <span className="absolute bottom-2 right-2 rounded-md bg-slate-950/55 px-1.5 py-1 text-[7px] font-bold uppercase tracking-wider text-white backdrop-blur-sm">
+                                    <span className="absolute bottom-2 right-2 rounded-md bg-slate-950/55 px-1.5 py-1 text-[10px] font-bold uppercase tracking-wider text-white backdrop-blur-sm">
                                         {wallpaper.source_type === 'bing' ? 'Bing' : '上传'}
                                     </span>
                                 </button>

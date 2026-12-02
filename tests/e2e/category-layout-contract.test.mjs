@@ -131,7 +131,7 @@ test('manual teacher credential drawer has a framework-independent hover entranc
     assert.match(styles, /\.contest-card-glass::before \{[\s\S]*background:\s*rgba\(255,\s*255,\s*255,\s*0\.78\)[\s\S]*backdrop-filter:\s*blur\(18px\) saturate\(92%\)[\s\S]*clip-path:\s*inset\(0 round 24px\)/);
     assert.match(styles, /\.competition-flow-card\.manual-column-moving \.contest-card-glass::before[\s\S]*backdrop-filter:\s*none\s*!important/);
     assert.doesNotMatch(styles, /\.competition-flow-card \{[\s\S]*top:\s*var\(--manual-column-offset/);
-    assert.match(styles, /\.manual-login-trigger--open \{[\s\S]*color:\s*rgb\(79 70 229\)\s*!important/);
+    assert.match(styles, /\.manual-login-trigger--open \{[\s\S]*color:\s*var\(--color-indigo-600, #4f46e5\)\s*!important/);
     assert.doesNotMatch(contestCard, /密码已加密保存在服务端，重新进入网页时仍会显示/);
     assert.doesNotMatch(contestCard, /再由教师分配和管理具体学生账号/);
     assert.match(contestCard, /再由教师分配学生账号/);
@@ -139,7 +139,7 @@ test('manual teacher credential drawer has a framework-independent hover entranc
     assert.match(contestCard, /handleIssueManualCredential[\s\S]*setManualPanelOpen\(true\)[\s\S]*onRequestManualCredential[\s\S]*setManualPanelOpen\(true\)/);
     assert.doesNotMatch(contestCard, /document\.addEventListener\('pointerdown', handlePointerDown\)/);
     assert.match(contestCard, /min-w-0 items-center gap-2/);
-    assert.match(contestCard, /truncate whitespace-nowrap text-\[9px\]/);
+    assert.match(contestCard, /truncate whitespace-nowrap text-\[10px\]/);
     assert.match(contestCard, /copiedField/);
     assert.match(contestCard, /已复制/);
     assert.match(contestCard, /CheckCircle2/);
@@ -152,7 +152,7 @@ test('competition action buttons keep an explicit dark hover state', () => {
     assert.match(contestCard, /contest-card-action--guide-default/);
     assert.match(contestCard, /contest-card-action--teacher/);
     assert.match(contestCard, /contest-card-action--student/);
-    assert.match(styles, /\.contest-card-action--guide-default:not\(:disabled\):is\(:hover, :focus-visible\)[\s\S]*background-color:\s*#4f46e5/);
+    assert.match(styles, /\.contest-card-action--guide-default:not\(:disabled\):is\(:hover, :focus-visible\)[\s\S]*background-color:\s*var\(--color-indigo-600, #4f46e5\)/);
     assert.match(styles, /\.contest-card-action--teacher:not\(:disabled\):is\(:hover, :focus-visible\)[\s\S]*background-color:\s*#2563eb/);
     assert.match(styles, /\.contest-card-action--student:not\(:disabled\):is\(:hover, :focus-visible\)[\s\S]*background-color:\s*#059669/);
     assert.match(styles, /\.contest-card-action--admin:not\(:disabled\):is\(:hover, :focus-visible\)[\s\S]*background-color:\s*#d97706/);

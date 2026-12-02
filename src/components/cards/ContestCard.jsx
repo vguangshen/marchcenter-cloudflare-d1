@@ -1163,7 +1163,7 @@ const ContestCard = ({
                                                                 title={`评审 ${target.displayName || target.accountName}`}
                                                                 onClick={(e) => handleRoleOpen(e, 'expert', target)}
                                                                 disabled={isExpertOpening}
-                                                                className="h-7 w-full truncate rounded-xl border border-violet-200/80 bg-white/80 px-1 text-[9px] font-bold text-violet-700 shadow-lg backdrop-blur-md transition-all hover:border-violet-600 hover:bg-violet-600 hover:text-white disabled:cursor-wait disabled:opacity-60"
+                                                                className="h-7 w-full truncate rounded-xl border border-violet-200/80 bg-white/80 px-1 text-[10px] font-bold text-violet-700 shadow-lg backdrop-blur-md transition-all hover:border-violet-600 hover:bg-violet-600 hover:text-white disabled:cursor-wait disabled:opacity-60"
                                                             >
                                                                 {target.displayName || target.accountName}
                                                             </button>
@@ -1228,7 +1228,7 @@ const ContestCard = ({
                                                             type="button"
                                                             title={`进入 ${account.accountName}`}
                                                             onClick={(e) => handleRoleOpen(e, 'student', account.studentIndex)}
-                                                            className="w-full h-7 px-1 rounded-xl border border-emerald-200/80 bg-white/75 backdrop-blur-md text-[9px] font-bold text-emerald-700 shadow-lg hover:bg-emerald-600 hover:text-white transition-all truncate"
+                                                            className="w-full h-7 px-1 rounded-xl border border-emerald-200/80 bg-white/75 backdrop-blur-md text-[10px] font-bold text-emerald-700 shadow-lg hover:bg-emerald-600 hover:text-white transition-all truncate"
                                                         >
                                                             {account.accountName}
                                                         </button>
@@ -1325,16 +1325,16 @@ const ContestCard = ({
                 <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5 text-xs font-black text-slate-800 dark:text-white"><KeyRound className="h-4 w-4 text-indigo-500" />教师账号登录信息</div>
                     <div className="flex min-w-0 items-center gap-1.5">
-                        {copiedField && <span role="status" aria-live="polite" className={`max-w-[112px] truncate rounded-md px-1.5 py-0.5 text-[9px] font-bold ${copiedField === '复制失败' ? 'bg-red-50 text-red-500 dark:bg-red-950/40 dark:text-red-300' : 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-300'}`} title={copiedField === '复制失败' ? copiedField : `已复制${copiedField}`}>{copiedField === '复制失败' ? copiedField : `已复制${copiedField}`}</span>}
+                        {copiedField && <span role="status" aria-live="polite" className={`max-w-[112px] truncate rounded-md px-1.5 py-0.5 text-[10px] font-bold ${copiedField === '复制失败' ? 'bg-red-50 text-red-500 dark:bg-red-950/40 dark:text-red-300' : 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-300'}`} title={copiedField === '复制失败' ? copiedField : `已复制${copiedField}`}>{copiedField === '复制失败' ? copiedField : `已复制${copiedField}`}</span>}
                         <button type="button" onClick={() => setManualPanelVisibility(false)} className="shrink-0 text-slate-400 hover:text-slate-600"><X className="h-4 w-4" /></button>
                     </div>
                 </div>
                 {manualCredential && <>
                     <div className="mt-2 flex min-w-0 items-center gap-2 rounded-xl border border-indigo-100 bg-indigo-50/70 px-2.5 py-1.5 dark:border-indigo-900/60 dark:bg-indigo-950/30">
                         <span className="shrink-0 whitespace-nowrap text-[10px] font-black text-indigo-700 dark:text-indigo-300">教师主账号</span>
-                        <span className="min-w-0 truncate whitespace-nowrap text-[9px] leading-4 text-slate-500 dark:text-slate-400" title="进入目标系统后，再由教师分配学生账号。">进入目标系统后，再由教师分配学生账号。</span>
+                        <span className="min-w-0 truncate whitespace-nowrap text-[10px] leading-4 text-slate-500 dark:text-slate-400" title="进入目标系统后，再由教师分配学生账号。">进入目标系统后，再由教师分配学生账号。</span>
                     </div>
-                    <p className="mt-1.5 text-[9px] leading-4 text-amber-600 dark:text-amber-300">密码长期加密存储，仅在目标系统修改或重置后失效。</p>
+                    <p className="mt-1.5 text-[10px] leading-4 text-amber-600 dark:text-amber-300">密码长期加密存储，仅在目标系统修改或重置后失效。</p>
                 </>}
                 {manualError && <div className="mt-2 rounded-lg bg-red-50 p-2 text-[10px] leading-4 text-red-600 dark:bg-red-950/40 dark:text-red-300">{manualError}</div>}
                 {!manualCredential && (

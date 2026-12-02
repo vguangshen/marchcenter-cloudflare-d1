@@ -734,7 +734,7 @@ const LoginPage = ({
                                 }`}
                             >
                                 {text('loginCodeTabText', '免密验证码登录')}
-                                {verificationCodeEnabled === false && <span className="ml-1 text-[9px] font-bold opacity-60">待配置</span>}
+                                {verificationCodeEnabled === false && <span className="ml-1 text-[10px] font-bold opacity-60">待配置</span>}
                             </button>
                         </div>
 
@@ -872,7 +872,7 @@ const LoginPage = ({
                                                     id="login-code-status"
                                                     role={codeError ? 'alert' : 'status'}
                                                     title={codeStatusText}
-                                                    className={`h-4 min-w-0 max-w-[72%] truncate rounded-full px-2 text-[9px] font-bold leading-4 ${
+                                                    className={`h-4 min-w-0 max-w-[72%] truncate rounded-full px-2 text-[10px] font-bold leading-4 ${
                                                         codeError
                                                             ? 'bg-red-100/90 text-red-600 dark:bg-red-950/70 dark:text-red-300'
                                                             : 'bg-slate-100/80 text-slate-500 dark:bg-slate-800/80 dark:text-slate-400'

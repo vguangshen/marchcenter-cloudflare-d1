@@ -7,7 +7,7 @@ import {
 // 引入常量
 import { THEMES } from '../../constants/themes';
 import { SYSTEM_ICONS } from '../../constants/icons';
-import { GLASS_INPUT, PRIMARY_BTN, DEFAULT_PROMPT_TEMPLATE } from '../../constants/config';
+import { GLASS_INPUT, DEFAULT_PROMPT_TEMPLATE } from '../../constants/config';
 import { api } from '../../utils/api';
 import { notify } from '../../utils/uiFeedback';
 import { getNowString, incrementPermissionTime, inputTimeFromStored, storedTimeFromInput } from '../../utils/permissionTime';
@@ -578,17 +578,17 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
     if (!isOpen) return null;
 
     return (
-        <div className="mc-window-backdrop fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
-            <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="edit-competition-title" tabIndex={-1} className="edit-competition-modal flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/20 bg-white shadow-2xl outline-none">
-                <div className="edit-competition-modal__header flex items-center justify-between border-b border-slate-100 bg-slate-50/50 px-6 py-4 backdrop-blur-md">
-                    <h3 id="edit-competition-title" className="text-lg font-bold text-slate-800 flex items-center gap-2">
+        <div className="mc-modal-backdrop">
+            <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="edit-competition-title" tabIndex={-1} className="edit-competition-modal mc-modal max-w-lg">
+                <div className="edit-competition-modal__header mc-modal__header">
+                    <h3 id="edit-competition-title" className="flex items-center gap-2 text-base font-bold text-slate-800">
                         {initialData ? <Edit2 className="w-5 h-5 text-indigo-500"/> : <Plus className="w-5 h-5 text-indigo-500"/>}
                         {initialData ? '编辑竞赛卡片' : '添加新竞赛'}
                     </h3>
-                    <button onClick={onClose} aria-label="关闭竞赛卡片编辑窗口" className="bg-slate-200/50 hover:bg-slate-300/50 p-1.5 rounded-full transition-colors"><X className="w-4 h-4 text-slate-600" /></button>
+                    <button type="button" onClick={onClose} aria-label="关闭竞赛卡片编辑窗口" className="mc-icon-button mc-modal__close"><X className="h-5 w-5" /></button>
                 </div>
 
-                <div className="edit-competition-modal__body custom-scrollbar space-y-6 overflow-y-auto bg-white p-6">
+                <div className="edit-competition-modal__body mc-modal__body custom-scrollbar space-y-6 sm:p-6">
                     {/* 1. 图标选择 */}
                     <div className="flex gap-4">
                         <div className={`edit-logo-preview ${formData.logoBackground === 'white' ? 'edit-logo-white-surface bg-white' : ''} w-20 h-20 rounded-2xl border-2 flex items-center justify-center shrink-0 overflow-hidden ${formData.logoBackground !== 'white' && formData.logoBackground !== 'transparent' ? `bg-gradient-to-br ${THEMES[formData.logoBackground]?.gradient || THEMES.blue.gradient}` : formData.logoBackground === 'transparent' ? 'bg-transparent' : ''} ${formData.customIcon ? 'border-indigo-500' : 'border-dashed border-slate-300'}`}>
@@ -616,7 +616,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                     <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-2">
                                         <div className="mb-1.5 flex items-center justify-between">
                                             <span className="text-[10px] font-bold text-slate-500">已上传 Logo</span>
-                                            <span className="text-[9px] text-slate-400">点击即可复用</span>
+                                            <span className="text-[10px] text-slate-400">点击即可复用</span>
                                         </div>
                                         {logoLibraryLoading ? (
                                             <div className="flex h-10 items-center justify-center gap-1.5 text-[10px] text-slate-400"><Loader2 className="h-3.5 w-3.5 animate-spin" />正在加载素材</div>
@@ -638,7 +638,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                         ) : (
                                             <div className="flex h-10 items-center justify-center text-[10px] text-slate-400">上传后的 Logo 会保存在这里</div>
                                         )}
-                                        {logoLibraryError && <p className="mt-1 text-[9px] leading-3 text-amber-600">{logoLibraryError}</p>}
+                                        {logoLibraryError && <p className="mt-1 text-[10px] leading-3 text-amber-600">{logoLibraryError}</p>}
                                     </div>
                                 </div>
                             )}
@@ -802,11 +802,11 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                     <Network className="h-4 w-4 shrink-0" />
                                     <div className="min-w-0">
                                         <div className="text-[10px] font-black">请求方式：{linkTransport.label}</div>
-                                        <div className="mt-0.5 truncate text-[9px] opacity-75">{linkTransport.detail}</div>
+                                        <div className="mt-0.5 truncate text-[10px] opacity-75">{linkTransport.detail}</div>
                                     </div>
                                 </div>
                                 {['标准 Fetch', '受限服务端 Fetch'].includes(linkTransport.label) && (
-                                    <span className="shrink-0 rounded-full bg-blue-200/70 px-2 py-1 font-mono text-[8px] font-black">FETCH</span>
+                                    <span className="shrink-0 rounded-full bg-blue-200/70 px-2 py-1 font-mono text-[10px] font-black">FETCH</span>
                                 )}
                             </div>
                         </div>
@@ -898,11 +898,11 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                     <div className="min-w-0">
                                         <div className="flex items-center gap-2 text-xs font-black text-violet-950">
                                             <Key className="h-4 w-4 text-violet-500" />管理员接口账户服务
-                                            <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[9px] text-violet-700">{formData.ssoMethod === 'java' ? 'Admin' : 'Root'}</span>
+                                            <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] text-violet-700">{formData.ssoMethod === 'java' ? 'Admin' : 'Root'}</span>
                                         </div>
                                         <p className="mt-1 text-[10px] leading-relaxed text-slate-500">为该卡片单独保存平台管理员账号；仅超级管理员可读取和使用。</p>
                                         {formData.adminEntryEnabled && adminEntryUsesPlainHttp && (
-                                            <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[9px] font-bold leading-4 text-amber-700">
+                                            <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[10px] font-bold leading-4 text-amber-700">
                                                 兼容性提示：该旧平台仅支持通过 HTTP GET 登录，账号凭据会短暂出现在目标地址中。请使用专用、最小权限且可定期更换的 Admin/Root 账号。
                                             </p>
                                         )}
@@ -918,7 +918,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                     <div className="min-h-0 overflow-hidden">
                                         <div className="grid gap-3 border-t border-violet-100 pt-3 sm:grid-cols-2">
                                             <div>
-                                                <label className="mb-1 block text-[9px] font-bold text-slate-500">{formData.ssoMethod === 'java' ? 'Admin' : 'Root'} 账号</label>
+                                                <label className="mb-1 block text-[10px] font-bold text-slate-500">{formData.ssoMethod === 'java' ? 'Admin' : 'Root'} 账号</label>
                                                 <input
                                                     value={formData.adminEntryUsername}
                                                     onChange={event => setFormData(previous => ({ ...previous, adminEntryUsername: event.target.value }))}
@@ -928,11 +928,11 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                             </div>
                                             <div>
                                                 <div className="mb-1 flex items-center justify-between gap-2">
-                                                    <label className="text-[9px] font-bold text-slate-500">账户密码</label>
+                                                    <label className="text-[10px] font-bold text-slate-500">账户密码</label>
                                                     {adminEntryPasswordLoading ? (
-                                                        <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[8px] font-black text-indigo-600"><Loader2 className="h-2.5 w-2.5 animate-spin" />读取中</span>
+                                                        <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-black text-indigo-600"><Loader2 className="h-2.5 w-2.5 animate-spin" />读取中</span>
                                                     ) : formData.hasAdminEntryPassword && (
-                                                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[8px] font-black text-emerald-600">{formData.adminEntryPassword ? '已回显' : '已保存'}</span>
+                                                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-black text-emerald-600">{formData.adminEntryPassword ? '已回显' : '已保存'}</span>
                                                     )}
                                                 </div>
                                                 <div className="relative">
@@ -954,7 +954,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                                         {showAdminEntryPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                                                     </button>
                                                 </div>
-                                                {adminEntryPasswordError && <p className="mt-1 text-[9px] font-bold text-amber-600">{adminEntryPasswordError}；留空保存不会覆盖原密码。</p>}
+                                                {adminEntryPasswordError && <p className="mt-1 text-[10px] font-bold text-amber-600">{adminEntryPasswordError}；留空保存不会覆盖原密码。</p>}
                                             </div>
                                         </div>
                                     </div>
@@ -990,7 +990,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                         <p className="mt-1 text-[10px] text-slate-500">先选服务与数据库；AI 仅分析表名与字段名，不读取账号内容，也可随时手动调整。</p>
                                     </div>
                                     <div className="flex shrink-0 items-center gap-1.5">
-                                        <span className="hidden rounded-full border border-indigo-100 bg-white/80 px-2.5 py-1 text-[9px] font-black text-indigo-600 sm:inline-flex">{formData.accountTableName ? '映射已就绪' : '2 步连接'}</span>
+                                        <span className="hidden rounded-full border border-indigo-100 bg-white/80 px-2.5 py-1 text-[10px] font-black text-indigo-600 sm:inline-flex">{formData.accountTableName ? '映射已就绪' : '2 步连接'}</span>
                                         <button
                                             type="button"
                                             onClick={() => runAiMapping('account')}
@@ -1014,7 +1014,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                                 <option value="">-- 请选择账号服务 --</option>
                                                 {accountApiServices.map(service => <option key={service.id} value={service.id} disabled={!service.enabled}>{service.name} · {service.endpointUrl || '未填写地址'}{service.enabled ? '' : '（已停用）'}</option>)}
                                             </select>
-                                            {accountApiServicesError && <p className="mt-1 text-[9px] text-red-600">{accountApiServicesError}</p>}
+                                            {accountApiServicesError && <p className="mt-1 text-[10px] text-red-600">{accountApiServicesError}</p>}
                                         </div>
                                         <div>
                                             <label className="mb-1 block text-[10px] font-bold text-slate-600">数据库类型</label>
@@ -1035,7 +1035,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                                 <option value="">{accountDatabasesLoading ? '读取中…' : !formData.accountApiId ? '-- 请先选择 API --' : '-- 请选择数据库 --'}</option>
                                                 {accountDatabases.map(name => <option key={name} value={name}>{name}</option>)}
                                             </select>
-                                            {accountDatabasesError && <p className="mt-1 text-[9px] text-red-600">{accountDatabasesError}</p>}
+                                            {accountDatabasesError && <p className="mt-1 text-[10px] text-red-600">{accountDatabasesError}</p>}
                                         </div>
                                         <div>
                                             <label className="mb-1 block text-[10px] font-bold text-slate-600">对应账号数据表</label>
@@ -1043,7 +1043,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                                 <option value="">{accountTablesLoading ? '读取中…' : !formData.accountDbName ? '-- 请先选择数据库 --' : '-- 请选择账号表 --'}</option>
                                                 {accountTables.map(name => <option key={name} value={name}>{name}</option>)}
                                             </select>
-                                            {accountTablesError && <p className="mt-1 text-[9px] text-red-600">{accountTablesError}</p>}
+                                            {accountTablesError && <p className="mt-1 text-[10px] text-red-600">{accountTablesError}</p>}
                                         </div>
                                     </div>
 
@@ -1051,44 +1051,44 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                         <div className="mb-2 flex items-center justify-between gap-2">
                                             <div>
                                                 <div className="text-[10px] font-black text-slate-700">账号定位字段</div>
-                                                <p className="mt-0.5 text-[9px] text-slate-400">AI 一次识别账号表、用户名、密码字段和算法。</p>
+                                                <p className="mt-0.5 text-[10px] text-slate-400">AI 一次识别账号表、用户名、密码字段和算法。</p>
                                             </div>
                                             {(accountTablesLoading || accountColumnsLoading) && <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" />}
                                         </div>
                                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                                             <div>
-                                                <label className="mb-1 block text-[9px] font-bold text-slate-500">用户名字段</label>
+                                                <label className="mb-1 block text-[10px] font-bold text-slate-500">用户名字段</label>
                                                 <select value={formData.accountUsernameColumn} onChange={event => setFormData(previous => ({ ...previous, accountUsernameColumn: event.target.value }))} disabled={!formData.accountTableName || accountColumnsLoading} className={`w-full rounded-lg px-2.5 py-2 text-[10px] font-bold ${GLASS_INPUT} disabled:cursor-not-allowed disabled:opacity-50`}>
                                                     <option value="">{accountColumnsLoading ? '读取中…' : !formData.accountTableName ? '-- 请先选择账号表 --' : '-- 请选择用户名字段 --'}</option>
                                                     {accountColumns.map(name => <option key={`username-${name}`} value={name}>{name}</option>)}
                                                 </select>
                                             </div>
                                             <div>
-                                                <label className="mb-1 block text-[9px] font-bold text-slate-500">密码字段</label>
+                                                <label className="mb-1 block text-[10px] font-bold text-slate-500">密码字段</label>
                                                 <select value={formData.accountPasswordColumn} onChange={event => setFormData(previous => ({ ...previous, accountPasswordColumn: event.target.value }))} disabled={!formData.accountTableName || accountColumnsLoading} className={`w-full rounded-lg px-2.5 py-2 text-[10px] font-bold ${GLASS_INPUT} disabled:cursor-not-allowed disabled:opacity-50`}>
                                                     <option value="">{accountColumnsLoading ? '读取中…' : !formData.accountTableName ? '-- 请先选择账号表 --' : '-- 请选择密码字段 --'}</option>
                                                     {accountColumns.map(name => <option key={`password-${name}`} value={name}>{name}</option>)}
                                                 </select>
                                             </div>
                                             <div>
-                                                <label className="mb-1 block text-[9px] font-bold text-slate-500">密码算法</label>
+                                                <label className="mb-1 block text-[10px] font-bold text-slate-500">密码算法</label>
                                                 <select value={formData.accountPasswordAlgorithm} onChange={event => setFormData(previous => ({ ...previous, accountPasswordAlgorithm: event.target.value }))} disabled={!formData.accountTableName} className={`w-full rounded-lg px-2.5 py-2 text-[10px] font-bold ${GLASS_INPUT} disabled:cursor-not-allowed disabled:opacity-50`}>
                                                     <option value="">{!formData.accountTableName ? '-- 请先选择账号表 --' : '-- 请选择密码算法 --'}</option>
                                                     {PASSWORD_ALGORITHM_OPTIONS.map(option => <option key={option.id} value={option.id}>{option.name} · {option.detail}</option>)}
                                                 </select>
                                             </div>
                                         </div>
-                                        {accountColumnsError && <p className="mt-1.5 text-[9px] text-red-600">{accountColumnsError}</p>}
+                                        {accountColumnsError && <p className="mt-1.5 text-[10px] text-red-600">{accountColumnsError}</p>}
                                     </div>
 
-                                    {connectionAutoMessage && <div className="flex items-center gap-1.5 rounded-lg bg-emerald-50/80 px-2.5 py-1.5 text-[9px] font-bold text-emerald-700 animate-in fade-in"><CheckCircle2 className="h-3 w-3 shrink-0" /><span>{connectionAutoMessage}</span></div>}
-                                    {aiMappingMessage?.scope === 'account' && <p className={`rounded-lg px-2.5 py-1.5 text-[9px] font-bold animate-in fade-in ${aiMappingMessage.type === 'error' ? 'bg-red-50 text-red-600' : aiMappingMessage.type === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-violet-50/80 text-violet-700'}`}>{aiMappingMessage.text}</p>}
+                                    {connectionAutoMessage && <div className="flex items-center gap-1.5 rounded-lg bg-emerald-50/80 px-2.5 py-1.5 text-[10px] font-bold text-emerald-700 animate-in fade-in"><CheckCircle2 className="h-3 w-3 shrink-0" /><span>{connectionAutoMessage}</span></div>}
+                                    {aiMappingMessage?.scope === 'account' && <p className={`rounded-lg px-2.5 py-1.5 text-[10px] font-bold animate-in fade-in ${aiMappingMessage.type === 'error' ? 'bg-red-50 text-red-600' : aiMappingMessage.type === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-violet-50/80 text-violet-700'}`}>{aiMappingMessage.text}</p>}
 
                                     <div className="rounded-xl border border-indigo-100 bg-white/55 px-2.5 py-2 transition-colors hover:border-indigo-200">
                                         <label className="flex cursor-pointer items-center justify-between gap-3">
                                             <span className="min-w-0">
                                                 <span className="block text-[10px] font-bold text-slate-700">提取密码后自动恢复免密登录</span>
-                                                <span className="block truncate text-[9px] text-slate-400">未手动填写时，首次提取会自动备份并回填原始密文</span>
+                                                <span className="block truncate text-[10px] text-slate-400">未手动填写时，首次提取会自动备份并回填原始密文</span>
                                             </span>
                                             <input
                                                 type="checkbox"
@@ -1108,9 +1108,9 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                             <div className="min-h-0 overflow-hidden">
                                                 <div className="border-t border-indigo-100/80 pt-2">
                                                     <div className="mb-1 flex items-center justify-between gap-2">
-                                                        <label htmlFor="restore-original-password-ciphertext" className="text-[9px] font-bold text-slate-500">原始密码密文（可选）</label>
+                                                        <label htmlFor="restore-original-password-ciphertext" className="text-[10px] font-bold text-slate-500">原始密码密文（可选）</label>
                                                         {formData.hasRestoreOriginalPasswordCiphertext && (
-                                                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[8px] font-black text-emerald-600">已保存</span>
+                                                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-black text-emerald-600">已保存</span>
                                                         )}
                                                     </div>
                                                     <div className="relative">
@@ -1134,7 +1134,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                                             {showRestoreCiphertext ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                                                         </button>
                                                     </div>
-                                                    <p className="mt-1 text-[8px] leading-relaxed text-slate-400">该值按目标系统的原始密文直接保存；留空时由执行端首次提取后自动写入，仅管理员可查看。</p>
+                                                    <p className="mt-1 text-[10px] leading-relaxed text-slate-400">该值按目标系统的原始密文直接保存；留空时由执行端首次提取后自动写入，仅管理员可查看。</p>
                                                 </div>
                                             </div>
                                         </div>
@@ -1162,7 +1162,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                         <p className="mt-1 text-[10px] leading-relaxed text-slate-500">四项始终展示。先选 API 与数据库，再由 AI 自动识别班级表和字段，或直接手动选择。</p>
                                     </div>
                                     <div className="flex shrink-0 items-center gap-1.5">
-                                        <span className={`hidden rounded-full px-2 py-1 text-[9px] font-black sm:inline-flex ${hasCompleteClassDeleteMapping ? 'bg-emerald-100 text-emerald-700' : 'bg-indigo-100 text-indigo-600'}`}>
+                                        <span className={`hidden rounded-full px-2 py-1 text-[10px] font-black sm:inline-flex ${hasCompleteClassDeleteMapping ? 'bg-emerald-100 text-emerald-700' : 'bg-indigo-100 text-indigo-600'}`}>
                                             {hasCompleteClassDeleteMapping ? '映射已就绪' : '等待配置'}
                                         </span>
                                         <button
@@ -1180,14 +1180,14 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                 <div className="space-y-3 p-4">
                                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                     <div>
-                                        <label className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold text-slate-600"><span className="grid h-5 w-5 place-items-center rounded-full bg-indigo-100 text-[9px] text-indigo-700">1</span>账号管理 API 服务器</label>
+                                        <label className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold text-slate-600"><span className="grid h-5 w-5 place-items-center rounded-full bg-indigo-100 text-[10px] text-indigo-700">1</span>账号管理 API 服务器</label>
                                         <select value={formData.classDeleteMapping?.apiId || ''} onChange={e => updateClassDelete('apiId', e.target.value)} className={`w-full rounded-xl px-3 py-2.5 text-xs font-bold ${GLASS_INPUT}`}>
                                             <option value="">-- 请选择软件所在的 API 服务器 --</option>
                                             {accountApiServices.map(service => <option key={service.id} value={service.id} disabled={!service.enabled}>{service.name} · {service.endpointUrl || '未填写地址'}{service.enabled ? '' : '（已停用）'}</option>)}
                                         </select>
                                     </div>
                                     <div>
-                                            <label className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold text-slate-600"><span className="grid h-5 w-5 place-items-center rounded-full bg-indigo-100 text-[9px] text-indigo-700">2</span>班级所在数据库</label>
+                                            <label className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold text-slate-600"><span className="grid h-5 w-5 place-items-center rounded-full bg-indigo-100 text-[10px] text-indigo-700">2</span>班级所在数据库</label>
                                             <select value={formData.classDeleteMapping?.databaseName || ''} onChange={e => updateClassDelete('databaseName', e.target.value)} disabled={!classDeleteApiId || classDeleteDatabasesLoading} className={`w-full rounded-xl px-3 py-2.5 text-xs font-bold transition-all duration-300 ${GLASS_INPUT} disabled:cursor-not-allowed disabled:opacity-50`}>
                                                 <option value="">{classDeleteDatabasesLoading ? '正在读取数据库列表…' : !classDeleteApiId ? '-- 请先选择 API 服务器 --' : '-- 请选择班级所在数据库 --'}</option>
                                                 {classDeleteDatabases.map(name => <option key={name} value={name}>{name}</option>)}
@@ -1195,7 +1195,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                             {classDeleteDatabasesError && <p className="mt-2 text-[10px] text-red-600">{classDeleteDatabasesError}</p>}
                                     </div>
                                     <div>
-                                            <label className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold text-slate-600"><span className="grid h-5 w-5 place-items-center rounded-full bg-indigo-100 text-[9px] text-indigo-700">3</span>班级数据表</label>
+                                            <label className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold text-slate-600"><span className="grid h-5 w-5 place-items-center rounded-full bg-indigo-100 text-[10px] text-indigo-700">3</span>班级数据表</label>
                                             <select value={formData.classDeleteMapping?.classTable || ''} onChange={e => updateClassDelete('classTable', e.target.value)} disabled={!classDeleteDatabaseName || classDeleteTablesLoading} className={`w-full rounded-xl px-3 py-2.5 text-xs font-bold transition-all duration-300 ${GLASS_INPUT} disabled:cursor-not-allowed disabled:opacity-50`}>
                                                 <option value="">{classDeleteTablesLoading ? '正在读取数据表列表…' : !classDeleteDatabaseName ? '-- 请先选择数据库 --' : '-- 请选择班级数据表 --'}</option>
                                                 {classDeleteTables.map(name => <option key={name} value={name}>{name}</option>)}
@@ -1203,7 +1203,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                             {classDeleteTablesError && <p className="mt-2 text-[10px] text-red-600">{classDeleteTablesError}</p>}
                                     </div>
                                     <div>
-                                            <label className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold text-slate-600"><span className="grid h-5 w-5 place-items-center rounded-full bg-indigo-100 text-[9px] text-indigo-700">4</span>班级名称字段</label>
+                                            <label className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold text-slate-600"><span className="grid h-5 w-5 place-items-center rounded-full bg-indigo-100 text-[10px] text-indigo-700">4</span>班级名称字段</label>
                                             <select value={formData.classDeleteMapping?.classNameColumn || ''} onChange={e => updateClassDelete('classNameColumn', e.target.value)} disabled={!classDeleteClassTable || classDeleteColumnsLoading} className={`w-full rounded-xl px-3 py-2.5 text-xs font-bold transition-all duration-300 ${GLASS_INPUT} disabled:cursor-not-allowed disabled:opacity-50`}>
                                                 <option value="">{classDeleteColumnsLoading ? '正在读取字段列表…' : !classDeleteClassTable ? '-- 请先选择班级表 --' : '-- 请选择存放班级名称的字段 --'}</option>
                                                 {classDeleteColumns.map(name => <option key={name} value={name}>{name}</option>)}
@@ -1211,15 +1211,15 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                             {classDeleteColumnsError && <p className="mt-2 text-[10px] text-red-600">{classDeleteColumnsError}</p>}
                                     </div>
                                     </div>
-                                    <p className="text-[9px] leading-relaxed text-slate-400">班级名称字段用于按真实班级名找到班级行，例如 class_name 或 uc_name；班级主键用于关联账号表，两者含义不同。</p>
-                                    {aiMappingMessage?.scope === 'classDelete' && <p className={`rounded-lg px-2.5 py-2 text-[9px] font-bold animate-in fade-in slide-in-from-top-1 ${aiMappingMessage.type === 'error' ? 'bg-red-50 text-red-600' : aiMappingMessage.type === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-violet-50/80 text-violet-700'}`}>{aiMappingMessage.text}</p>}
+                                    <p className="text-[10px] leading-relaxed text-slate-400">班级名称字段用于按真实班级名找到班级行，例如 class_name 或 uc_name；班级主键用于关联账号表，两者含义不同。</p>
+                                    {aiMappingMessage?.scope === 'classDelete' && <p className={`rounded-lg px-2.5 py-2 text-[10px] font-bold animate-in fade-in slide-in-from-top-1 ${aiMappingMessage.type === 'error' ? 'bg-red-50 text-red-600' : aiMappingMessage.type === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-violet-50/80 text-violet-700'}`}>{aiMappingMessage.text}</p>}
                                     <div className="rounded-xl border border-indigo-100 bg-white/70">
                                             <div className="flex items-center justify-between gap-3 border-b border-indigo-100 p-3 text-[11px] font-bold text-slate-600">
                                                 <span>同时删除关联账号</span>
-                                                {classDeleteCascadeReady && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[9px] font-black text-emerald-700">已配置</span>}
+                                                {classDeleteCascadeReady && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-black text-emerald-700">已配置</span>}
                                             </div>
                                             <div className="px-3 pb-3 pt-2">
-                                                <p className="mb-3 text-[9px] leading-relaxed text-slate-400">删除班级时会同步删除该班级关联的学生、教师账号。AI 自动填充会一次识别下方三项，也可手动调整。</p>
+                                                <p className="mb-3 text-[10px] leading-relaxed text-slate-400">删除班级时会同步删除该班级关联的学生、教师账号。AI 自动填充会一次识别下方三项，也可手动调整。</p>
                                                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                                                     <div>
                                                         <label className="mb-1 block text-[10px] font-bold text-slate-500">班级主键字段</label>
@@ -1241,11 +1241,11 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                                             <option value="">{classDeleteUserColumnsLoading ? '读取中…' : !classDeleteUserTable ? '-- 请先选择账号表 --' : '-- 请选择关联字段 --'}</option>
                                                             {classDeleteUserColumns.map(name => <option key={`uc-${name}`} value={name}>{name}</option>)}
                                                         </select>
-                                                        {classDeleteUserColumnsError && <p className="mt-1 text-[9px] text-red-600">{classDeleteUserColumnsError}</p>}
+                                                        {classDeleteUserColumnsError && <p className="mt-1 text-[10px] text-red-600">{classDeleteUserColumnsError}</p>}
                                                     </div>
                                                 </div>
                                                 {!classDeleteCascadeReady && (
-                                                    <p className="mt-2 rounded-lg bg-amber-50 px-2.5 py-2 text-[9px] font-bold text-amber-700">关联账号三项属于完整删除映射，需由 AI 一次识别或手动全部填写后才能保存。</p>
+                                                    <p className="mt-2 rounded-lg bg-amber-50 px-2.5 py-2 text-[10px] font-bold text-amber-700">关联账号三项属于完整删除映射，需由 AI 一次识别或手动全部填写后才能保存。</p>
                                                 )}
                                             </div>
                                     </div>
@@ -1268,9 +1268,10 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                 </div>
 
                 {/* 底部按钮 */}
-                <div className="edit-competition-modal__footer flex justify-end gap-3 border-t border-slate-100 bg-slate-50 px-6 py-4">
-                    <button onClick={onClose} className="px-5 py-2.5 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-200 transition-colors">取消</button>
+                <div className="edit-competition-modal__footer mc-modal__footer">
+                    <button type="button" onClick={onClose} className="mc-button mc-button--secondary">取消</button>
                     <button
+                        type="button"
                         onClick={() => {
                             const payload = {
                                 ...formData,
@@ -1285,11 +1286,9 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                             onSave(payload);
                         }}
                         disabled={!canSave}
-                        className={`edit-competition-save flex items-center rounded-xl px-6 py-2.5 text-sm font-bold ${PRIMARY_BTN} ${
-                            !canSave && 'opacity-50 cursor-not-allowed'
-                        }`}
+                        className="edit-competition-save mc-button mc-button--primary"
                     >
-                        <Save className="w-4 h-4 mr-2" /> 保存
+                        <Save className="mr-2 h-4 w-4" /> 保存
                     </button>
                 </div>
             </div>

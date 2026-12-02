@@ -35,21 +35,21 @@ const AiGuideModal = ({ isOpen, onClose, link, aiConfig }) => {
     if (!isOpen) return null;
 
     return (
-        <div className="mc-window-backdrop fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/60 backdrop-blur-md p-4">
-            <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="ai-guide-title" tabIndex={-1} className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-white/20 bg-white shadow-2xl outline-none dark:border-slate-700 dark:bg-slate-900">
-                <div className="px-6 py-5 bg-gradient-to-r from-indigo-600 to-purple-600 flex justify-between items-center text-white shrink-0 relative overflow-hidden">
-                    <div className="flex items-center gap-3 relative z-10">
-                        <div className="p-2.5 bg-white/20 rounded-xl backdrop-blur-md border border-white/10">
-                            <Bot className="w-6 h-6 text-white" />
+        <div className="mc-modal-backdrop mc-modal-backdrop--elevated">
+            <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="ai-guide-title" tabIndex={-1} className="mc-modal max-w-2xl">
+                <div className="mc-modal__header">
+                    <div className="flex items-center gap-2">
+                        <div className="rounded-lg bg-indigo-100 p-1.5 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
+                            <Bot className="h-4 w-4" />
                         </div>
                         <div>
-                            <h3 id="ai-guide-title" className="text-lg font-bold tracking-tight">AI 备赛助手</h3>
-                            <p className="text-xs text-indigo-100 opacity-90 font-medium">Powered by {aiConfig?.modelName || 'GLM'}</p>
+                            <h3 id="ai-guide-title" className="text-base font-bold text-slate-800 dark:text-slate-100">AI 备赛助手</h3>
+                            <p className="text-xs text-slate-400">Powered by {aiConfig?.modelName || 'GLM'}</p>
                         </div>
                     </div>
-                    <button onClick={onClose} aria-label="关闭 AI 备赛助手" className="relative z-10 text-white/80 hover:text-white hover:bg-white/20 rounded-full p-2 transition-colors"><X className="w-5 h-5" /></button>
+                    <button type="button" onClick={onClose} aria-label="关闭 AI 备赛助手" className="mc-icon-button mc-modal__close"><X className="h-5 w-5" /></button>
                 </div>
-                <div className="custom-scrollbar flex-grow overflow-y-auto bg-slate-50 p-8 dark:bg-slate-950">
+                <div className="mc-modal__body custom-scrollbar sm:p-6">
                     {loading ? (
                         <div className="flex flex-col items-center justify-center py-16 space-y-6">
                             <div className="relative"><div className="w-16 h-16 border-4 border-indigo-100 border-t-indigo-500 rounded-full animate-spin"></div><Sparkle className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-indigo-500 w-6 h-6 animate-pulse" /></div>
@@ -70,8 +70,8 @@ const AiGuideModal = ({ isOpen, onClose, link, aiConfig }) => {
                         </div>
                     )}
                 </div>
-                <div className="flex shrink-0 justify-end border-t border-slate-100 bg-white px-6 py-4 dark:border-slate-700 dark:bg-slate-900">
-                    <button onClick={onClose} className="rounded-xl bg-slate-100 px-6 py-2.5 font-bold text-slate-700 transition-colors hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700">知道了</button>
+                <div className="mc-modal__footer">
+                    <button type="button" onClick={onClose} className="mc-button mc-button--secondary">知道了</button>
                 </div>
             </div>
         </div>

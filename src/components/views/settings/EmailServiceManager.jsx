@@ -290,7 +290,7 @@ const Field = ({ label, hint, children }) => (
     <label className="block">
         <span className="mb-1.5 block text-xs font-bold text-slate-600 dark:text-slate-300">{label}</span>
         {children}
-        {hint && <span className="mt-1.5 block text-[9px] leading-4 text-slate-400">{hint}</span>}
+        {hint && <span className="mt-1.5 block text-[10px] leading-4 text-slate-400">{hint}</span>}
     </label>
 );
 

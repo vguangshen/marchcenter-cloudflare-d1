@@ -170,7 +170,12 @@ export default function App() {
         && ['bing', 'wallpaper'].includes(uiThemeSettings.backgroundMode)
         && wallpaperAccent?.rgb
     ) ? { ...paletteTheme, rgb: wallpaperAccent.rgb } : paletteTheme;
-    const accentStyle = { '--system-accent-rgb': currentTheme.rgb || THEMES.blue.rgb };
+    const accentRgb = currentTheme.rgb || THEMES.blue.rgb;
+    const accentStyle = { '--system-accent-rgb': accentRgb };
+    // Root copy lets the theme-mapped indigo palette reach portals and :root tokens.
+    useEffect(() => {
+        document.documentElement.style.setProperty('--system-accent-rgb', accentRgb);
+    }, [accentRgb]);
     const renderBackground = (suspendImmersive = false) => (
         <SystemBackgroundLayers
             effectMode={effectMode}
