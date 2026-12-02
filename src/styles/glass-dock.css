@@ -143,13 +143,14 @@
     .mc-edge-tab { transition: none; }
 }
 
+/* The collapsed account reminder takes the edge slot above the support launcher. */
+body:has(.account-reminder-dock[data-state="edge"]) :is(.competition-notice-dock, .gift-notice-dock) {
+    --mc-dock-account-offset: calc(var(--mc-dock-tab-height) + var(--mc-dock-tab-gap));
+}
+
 @media (width < 53rem) {
     body:has(.competition-notice-dock, .gift-notice-dock:not([data-state="empty"])) .account-reminder-dock > section {
         max-height: min(10rem, 27dvh);
-    }
-
-    body:has(.account-reminder-dock > button) :is(.competition-notice-dock, .gift-notice-dock) {
-        --mc-dock-account-offset: 2.75rem;
     }
 
     body:has(.account-reminder-dock > section) :is(.competition-notice-dock, .gift-notice-dock) {

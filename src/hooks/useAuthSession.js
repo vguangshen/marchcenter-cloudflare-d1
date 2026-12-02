@@ -3,6 +3,7 @@ import { api, onTokenRotated, onUnauthorized, revokeSession } from '../utils/api
 import { getTabToken, setTabToken } from '../utils/tabSession';
 import { prefersReducedMotion } from '../utils/motionPreferences';
 import { notify } from '../utils/uiFeedback';
+import { resetAccountReminder } from '../components/views/accountSecurity';
 
 function readCachedUser(token) {
     if (!token) return null;
@@ -105,6 +106,7 @@ export function useAuthSession() {
             && !prefersReducedMotion()
             && document.visibilityState !== 'hidden'
         );
+        resetAccountReminder();
         cacheUser(tokenValue, user);
         localStorage.setItem('authToken', tokenValue);
         setTabToken(tokenValue);

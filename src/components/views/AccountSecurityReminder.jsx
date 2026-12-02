@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, KeyRound, ShieldAlert } from 'lucide-react';
 import { EmailBindForm, PasswordChangeForm } from './AccountSecurityForms';
-import { passwordChangeDue, remainingDaysLabel } from './accountSecurity';
+import { ACCOUNT_REMINDER_COLLAPSED_KEY, passwordChangeDue, remainingDaysLabel } from './accountSecurity';
 
-const collapsedKey = userId => `marchcenter:account-reminder-collapsed:${userId}`;
+// Remembered for the rest of this sign-in only: every new login opens the card once.
+const collapsedKey = userId => `${ACCOUNT_REMINDER_COLLAPSED_KEY}${userId}`;
 
 function readCollapsed(userId) {
     try { return sessionStorage.getItem(collapsedKey(userId)) === '1'; } catch { return false; }
@@ -95,16 +96,19 @@ export default function AccountSecurityReminder({ user, isDarkMode, onUserUpdate
     };
 
     if (phase === 'collapsed') {
+        // Tucked into the right window edge like the support and notice tabs.
         return (
-            <div className={`${isDarkMode ? 'dark' : ''} account-reminder-dock fixed bottom-5 right-5 z-[150]`}>
-                <button type="button" onClick={expand} aria-expanded="false"
-                    className="acct-glass acct-pill--enter flex items-center gap-2 rounded-full px-4 py-2.5 text-xs font-black text-amber-700 transition-transform duration-200 hover:-translate-y-0.5 dark:text-amber-300">
-                    <span className="relative flex h-2 w-2">
-                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-60" />
-                        <span className="relative inline-flex h-2 w-2 rounded-full bg-amber-500" />
+            <div className={`${isDarkMode ? 'dark' : ''} account-reminder-dock`} data-state="edge">
+                <button type="button" onClick={expand} aria-expanded="false" data-attention
+                    aria-label={`账号安全待完善${needsPassword && countdown ? `，${countdown}` : ''}，点击展开`}
+                    className="account-reminder-tab mc-edge-tab mc-glass">
+                    <span className="mc-edge-tab__icon">
+                        <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+                        <span className="mc-edge-tab__badge" aria-hidden="true">!</span>
                     </span>
-                    <ShieldAlert className="h-4 w-4" />
-                    账号安全待完善{needsPassword && countdown ? ` · ${countdown}` : ''}
+                    <span className="mc-edge-tab__label" aria-hidden="true">
+                        账号安全{needsPassword && countdown ? ` · ${countdown}` : ''}
+                    </span>
                 </button>
             </div>
         );
@@ -112,7 +116,7 @@ export default function AccountSecurityReminder({ user, isDarkMode, onUserUpdate
 
     const animation = phase === 'enter' ? 'acct-card--enter' : phase === 'open' ? '' : 'acct-card--exit';
     return (
-        <div className={`${isDarkMode ? 'dark' : ''} account-reminder-dock fixed bottom-5 right-5 z-[150] w-[min(calc(100vw-2.5rem),360px)]`}>
+        <div className={`${isDarkMode ? 'dark' : ''} account-reminder-dock fixed bottom-5 right-5 z-[150] w-[min(calc(100vw-2.5rem),360px)]`} data-state="open">
             <section role="region" aria-labelledby="account-reminder-title" onAnimationEnd={onCardAnimationEnd}
                 className={`acct-glass ${animation} max-h-[calc(100vh-2.5rem)] overflow-y-auto rounded-3xl p-5`}>
                 <header className="flex items-start gap-3">

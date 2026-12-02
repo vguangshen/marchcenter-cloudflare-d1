@@ -12,6 +12,7 @@ import { ConnectorLine, StepItem, STEP_HEIGHT, TOTAL_ITEM_HEIGHT } from './Compe
 import ClassActionOverlay from './ClassActionOverlay';
 import WindowTransition from '../feedback/WindowTransition';
 import { createRoleMenuPress } from '../../utils/roleMenuPress';
+import { prefersReducedMotion } from '../../utils/motionPreferences';
 
 const MANUAL_PANEL_TOP_OFFSET = 36;
 const MANUAL_PANEL_FALLBACK_HEIGHT = 112;
@@ -239,6 +240,15 @@ const ContestCard = ({
             }
         }
     }, []);
+
+    // Bring the panel's bottom into view when it opens or grows with the credentials.
+    useEffect(() => {
+        if (!manualPanelOpen) return undefined;
+        const timer = window.setTimeout(() => {
+            manualPanelRef.current?.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+        }, 340);
+        return () => window.clearTimeout(timer);
+    }, [manualPanelOpen, manualCredential]);
 
     useLayoutEffect(() => {
         const flowCard = cardRootRef.current?.closest('.competition-flow-card');

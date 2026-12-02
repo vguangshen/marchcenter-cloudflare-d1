@@ -666,9 +666,12 @@ body {
     }
 }
 
+/* The page switch slides sideways, so only the x-axis is clipped: a card's
+   detached credential panel near the bottom must still extend the page. */
 .dashboard-view-stage {
     position: relative;
-    overflow: clip;
+    overflow-x: clip;
+    overflow-y: visible;
 }
 
 .dashboard-view {
@@ -4048,7 +4051,6 @@ html:has(.dashboard-navbar) {
 
 .acct-card--enter { animation: acct-card-in 460ms cubic-bezier(.22, 1, .36, 1) both; }
 .acct-card--exit { animation: acct-card-out 280ms cubic-bezier(.4, 0, .7, .2) both; pointer-events: none; }
-.acct-pill--enter { animation: acct-pill-in 360ms cubic-bezier(.34, 1.56, .64, 1) both; }
 
 @keyframes acct-card-in {
   0% { opacity: 0; transform: translate(10px, 14px) scale(.55); border-radius: 999px; }
@@ -4059,11 +4061,6 @@ html:has(.dashboard-navbar) {
 @keyframes acct-card-out {
   0% { opacity: 1; transform: none; }
   100% { opacity: 0; transform: translate(10px, 14px) scale(.55); border-radius: 999px; }
-}
-
-@keyframes acct-pill-in {
-  0% { opacity: 0; transform: translateY(8px) scale(.6); }
-  100% { opacity: 1; transform: none; }
 }
 
 .acct-collapse-toggle svg {
@@ -4086,7 +4083,7 @@ html:has(.dashboard-navbar) {
 
 /* Keep animationend firing so the state machine still advances. */
 @media (prefers-reduced-motion: reduce) {
-  .acct-card--enter, .acct-card--exit, .acct-pill--enter { animation-duration: 1ms; }
+  .acct-card--enter, .acct-card--exit { animation-duration: 1ms; }
   .acct-section { transition-duration: 1ms; }
 }
 

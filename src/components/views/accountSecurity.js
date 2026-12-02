@@ -1,6 +1,18 @@
 // Shared rules for the account-security reminder (initial/reset password and
 // missing email). The server enforces the same deadline in authMiddleware.
 export const RESET_DEFAULT_PASSWORD = '123456';
+/** sessionStorage prefix for "the reminder was collapsed during this sign-in". */
+export const ACCOUNT_REMINDER_COLLAPSED_KEY = 'marchcenter:account-reminder-collapsed:';
+
+/** A new sign-in shows the reminder card again, even if it was collapsed before. */
+export function resetAccountReminder() {
+    try {
+        for (let index = sessionStorage.length - 1; index >= 0; index -= 1) {
+            const key = sessionStorage.key(index);
+            if (key?.startsWith(ACCOUNT_REMINDER_COLLAPSED_KEY)) sessionStorage.removeItem(key);
+        }
+    } catch { /* storage unavailable: nothing is remembered anyway */ }
+}
 const DAY_MS = 24 * 60 * 60 * 1000;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 

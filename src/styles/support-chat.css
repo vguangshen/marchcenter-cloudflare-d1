@@ -126,9 +126,9 @@
     }
 }
 
-/* The account reminder sits in the bottom-right corner, just left of the
+/* The open account reminder sits in the bottom-right corner, just left of the
    window-edge tabs (support launcher, notices), bottom-aligned with them. */
-body:has(.support-chat-dock) .account-reminder-dock {
+body:has(.support-chat-dock) .account-reminder-dock[data-state="open"] {
     --account-reminder-bottom: max(var(--support-chat-gap), env(safe-area-inset-bottom));
     position: fixed;
     z-index: 75;
@@ -138,12 +138,32 @@ body:has(.support-chat-dock) .account-reminder-dock {
 }
 
 @media (width < 53rem) {
-    body:has(.support-chat-dock) .account-reminder-dock {
+    body:has(.support-chat-dock) .account-reminder-dock[data-state="open"] {
         --account-reminder-bottom: calc(max(var(--support-chat-gap), env(safe-area-inset-bottom)) + var(--support-chat-launcher-size) + .65rem);
         right: max(1.25rem, env(safe-area-inset-right));
         left: auto;
     }
 }
+
+/* Collapsed, it is a window-edge tab in the slot right above the support
+   launcher; the notice tabs move up one slot (see glass-dock.css). */
+.account-reminder-dock[data-state="edge"] {
+    position: fixed;
+    z-index: 85;
+    right: 0;
+    bottom: var(--mc-dock-secondary-bottom);
+}
+
+.account-reminder-tab {
+    --mc-edge-badge: #d97706;
+}
+
+.account-reminder-tab .mc-edge-tab__icon {
+    background: rgb(245 158 11 / .16);
+    color: #d97706;
+}
+
+.dark .account-reminder-tab .mc-edge-tab__icon { color: #fbbf24; }
 
 .account-reminder-dock > section {
     max-height: calc(100dvh - var(--account-reminder-bottom, 1.25rem) - 1.25rem);

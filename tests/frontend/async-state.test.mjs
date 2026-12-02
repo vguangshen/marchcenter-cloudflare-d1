@@ -703,7 +703,7 @@ test('during the reminder period the workbench keeps the security card clear of 
     const page = await browser.newPage();
     try {
         await page.goto(`${origin}/?mode=app&remind=1`);
-        await page.addStyleTag({ path: path.resolve('src/styles/support-chat.css') });
+        for (const sheet of ['src/styles/glass-dock.css', 'src/styles/support-chat.css']) await page.addStyleTag({ path: path.resolve(sheet) });
         await page.getByRole('button', { name: '打开个人资料', exact: true }).waitFor();
         assert.equal(await page.getByRole('dialog', { name: '请先修改登录密码' }).count(), 0, 'no lock before the deadline');
         const card = page.getByRole('region', { name: '完善账号安全', exact: true });
@@ -718,7 +718,10 @@ test('during the reminder period the workbench keeps the security card clear of 
         await card.getByRole('button', { name: '收起提醒', exact: true }).click();
         assert.match(await card.getAttribute('class'), /acct-card--exit/, 'collapsing plays the fold-away animation');
         await card.waitFor({ state: 'detached' });
-        await page.getByRole('button', { name: /账号安全待完善 · 剩余 3 天/ }).click();
+        const edgeTab = page.getByRole('button', { name: /^账号安全待完善，剩余 3 天/ });
+        const edgeBox = await edgeTab.boundingBox();
+        assert.ok(edgeBox.y + edgeBox.height <= launcherBox.y, 'the collapsed reminder is an edge tab right above the support launcher');
+        await edgeTab.click();
         await card.waitFor();
         assert.match(await card.getAttribute('class'), /acct-card--enter/, 'expanding grows the card back out');
 
