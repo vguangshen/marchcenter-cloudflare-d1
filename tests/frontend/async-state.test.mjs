@@ -622,7 +622,7 @@ test('saving the card binding updates maintenance on the normal catalog refresh'
         await title.waitFor();
         await toolsTrigger.click();
         await toolsMenu.getByRole('button', { name: '编辑', exact: true }).click();
-        await card.getByRole('button', { name: '', exact: true }).first().click();
+        await card.getByRole('button', { name: '编辑「已绑定实训」', exact: true }).click();
         const editor = page.getByRole('dialog');
         const mapping = editor.getByRole('checkbox', { name: /Java 班级删除映射/ });
         assert.equal(await mapping.isChecked(), true);

@@ -5637,3 +5637,57 @@ html:has(.dashboard-navbar) {
   .nav-btn__icon--swap, .nav-btn__icon--pop { animation: none; }
   .nav-tools__surface, .nav-tools__row, .nav-tools__disclosure, .nav-tools__disclosure svg, .nav-tools__menu-toggle, .nav-tools__caret { transition: none; }
 }
+
+/* ===== Phones and touch screens ===================================== */
+
+/* Fixed navbar: anything scrolled into view stops below it. */
+html { scroll-padding-top: 6rem; }
+
+@media (pointer: coarse) {
+  /* iOS Safari zooms the page into any field under 16px. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+
+  /* Small text buttons get a finger-sized hit area without changing their look. */
+  .touch-target-inline {
+    position: relative;
+    display: inline-flex;
+    min-height: 2.25rem;
+    align-items: center;
+  }
+
+  .ticket-scope > button, .ticket-filters > button, .ticket-status-switch > button {
+    min-height: 2.25rem;
+  }
+
+  .contest-card-guide-viewport { height: 2.25rem; }
+  .contest-card-guide-action { min-height: 2.25rem; }
+}
+
+@media (max-width: 639px) {
+  /* One card per row: use the whole row instead of a 280px column. */
+  .competition-flow-items { justify-items: stretch; }
+  .competition-flow-card,
+  .competition-flow-card > .contest-card-shell,
+  .competition-flow-card > :last-child,
+  .competition-flow-card > .mc-window-transition > .manual-login-panel {
+    width: 100%;
+  }
+
+  /* There is no room beside the card, so the launch progress covers it instead. */
+  .contest-side-panel[data-visible="true"] {
+    inset: 0;
+    z-index: 30;
+    width: auto;
+    border-radius: 1.5rem;
+    transform: none;
+    translate: none;
+  }
+
+  /* Settings pages carry long hints; keep them readable on a phone. */
+  .settings-surface .text-\[9px\] { font-size: 11px; }
+  .settings-surface .text-\[10px\] { font-size: 11.5px; }
+}

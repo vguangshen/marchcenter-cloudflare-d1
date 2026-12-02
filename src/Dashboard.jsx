@@ -213,6 +213,18 @@ export default function Dashboard({ auth, site, appearance }) {
     const [categoryArrangeEnabled, setCategoryArrangeEnabled] = useState(false);
     const categoryGridRef = useRef(null);
     const [settingsTab, setSettingsTab] = useState(() => currentUser?.role === 'super_admin' ? 'api' : 'users');
+    const settingsNavRef = useRef(null);
+    // On phones the tab strip scrolls sideways: keep the current tab in view
+    // (only the strip moves, never the page).
+    useEffect(() => {
+        const nav = settingsNavRef.current;
+        const active = nav?.querySelector('[aria-current="page"]');
+        if (!nav || !active || nav.scrollWidth <= nav.clientWidth) return;
+        const left = active.getBoundingClientRect().left - nav.getBoundingClientRect().left + nav.scrollLeft;
+        if (left < nav.scrollLeft || left + active.offsetWidth > nav.scrollLeft + nav.clientWidth) {
+            nav.scrollTo({ left: Math.max(0, left - 16), behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+        }
+    }, [settingsTab, activePage]);
     const [usersLoading, setUsersLoading] = useState(false);
 
     // Modals
@@ -958,7 +970,7 @@ export default function Dashboard({ auth, site, appearance }) {
 
 
     return (
-        <div className={`${isDarkMode ? 'dark' : ''} min-h-screen w-full relative ${
+        <div className={`${isDarkMode ? 'dark' : ''} min-h-dvh w-full relative ${
             systemEffects.dashboardCardReveal === false ? 'system-effects-no-card-reveal' : ''
         } ${uiThemeSettings.effectMode === 'default' ? 'system-background-default' : ''}`} style={accentStyle}>
 
@@ -968,7 +980,7 @@ export default function Dashboard({ auth, site, appearance }) {
             </div>
             {renderBackground(activePage === 'settings')}
 
-            <div className="relative z-10 min-h-screen flex flex-col">
+            <div className="relative z-10 min-h-dvh flex flex-col">
                 <Navbar
                     isAdmin={isAdmin} canManageUsers={canManageUsers} user={currentUser} onLogout={handleLogout}
                     onOpenProfile={() => setIsProfileModalOpen(true)}
@@ -1005,7 +1017,7 @@ export default function Dashboard({ auth, site, appearance }) {
                                     <span className="settings-rail-icon" aria-hidden="true"><Settings className="h-[17px] w-[17px]" /></span>
                                     <h2 className="text-sm font-black text-slate-800 dark:text-slate-100">系统管理</h2>
                                 </div>
-                                <nav className="relative flex flex-row overflow-x-auto pb-1 md:pb-0 md:overflow-visible md:flex-col gap-1 text-sm">
+                                <nav ref={settingsNavRef} className="relative flex flex-row overflow-x-auto pb-1 md:pb-0 md:overflow-visible md:flex-col gap-1 text-sm">
                                     <div
                                         className={`hidden md:block absolute left-0 rounded-xl transition-all duration-500 ease-[cubic-bezier(0.34,1.56,0.64,1)] shadow-lg ${
                                             THEMES[activeThemeColor]?.shadow || 'shadow-slate-900/20'
@@ -1023,7 +1035,8 @@ export default function Dashboard({ auth, site, appearance }) {
                                     {ADMIN_TABS.map(tab => {
                                         const isActive = settingsTab === tab.id;
                                         return (
-                                            <button key={tab.id} onClick={() => setSettingsTab(tab.id)} className={`relative z-10 min-w-max md:min-w-0 px-4 py-3 rounded-xl font-bold flex items-center gap-3 md:justify-between transition-colors duration-300 ${isActive ? `settings-nav-active bg-gradient-to-r ${THEMES[activeThemeColor]?.gradient || 'from-slate-800 to-slate-900'} text-white md:bg-none` : 'text-slate-600 hover:bg-slate-50/50'}`}>
+                                            <button key={tab.id} onClick={() => setSettingsTab(tab.id)} aria-current={isActive ? 'page' : undefined}
+                                                className={`relative z-10 min-w-max md:min-w-0 px-4 py-3 rounded-xl font-bold flex items-center gap-3 md:justify-between transition-colors duration-300 ${isActive ? `settings-nav-active bg-gradient-to-r ${THEMES[activeThemeColor]?.gradient || 'from-slate-800 to-slate-900'} text-white md:bg-none` : 'text-slate-600 hover:bg-slate-50/50'}`}>
                                                 <span>{tab.label}</span><tab.icon className="w-4 h-4" />
                                             </button>
                                         );
@@ -1122,8 +1135,8 @@ export default function Dashboard({ auth, site, appearance }) {
                                         <span className="text-xs font-bold text-indigo-600/90">{siteConfig.dailyQuote}</span>
                                     </div>
                                 )}
-                                <h1 className={`font-black text-4xl ${hasImmersiveWallpaper ? 'text-white' : 'text-slate-900 dark:text-white'} ${INK_TEXT_SHADOW}`}>
-                                    {(siteConfig.welcomeTitle || "Hello, {username} 👋").replace('{username}', currentUser?.username || 'User')}
+                                <h1 className={`font-black text-3xl sm:text-4xl ${hasImmersiveWallpaper ? 'text-white' : 'text-slate-900 dark:text-white'} ${INK_TEXT_SHADOW}`}>
+                                    {(siteConfig.welcomeTitle || "Hello, {username} 👋").replace('{username}', currentUser?.username || 'User').replace(/\s+(\p{Extended_Pictographic})/gu, '\u00a0$1')}
                                 </h1>
                                 {siteConfig.welcomeSubtitle && (
                                     <p className={`mt-2 font-medium ${hasImmersiveWallpaper ? 'text-slate-100' : 'text-slate-500 dark:text-slate-400'}`}>

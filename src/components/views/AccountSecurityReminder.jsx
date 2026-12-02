@@ -118,7 +118,7 @@ export default function AccountSecurityReminder({ user, isDarkMode, onUserUpdate
     return (
         <div className={`${isDarkMode ? 'dark' : ''} account-reminder-dock fixed bottom-5 right-5 z-[150] w-[min(calc(100vw-2.5rem),360px)]`} data-state="open">
             <section role="region" aria-labelledby="account-reminder-title" onAnimationEnd={onCardAnimationEnd}
-                className={`acct-glass ${animation} max-h-[calc(100vh-2.5rem)] overflow-y-auto rounded-3xl p-5`}>
+                className={`acct-glass ${animation} max-h-[calc(100dvh-2.5rem)] overflow-y-auto rounded-3xl p-5`}>
                 <header className="flex items-start gap-3">
                     <div className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-lg shadow-amber-400/30">
                         <KeyRound className="h-5 w-5" />

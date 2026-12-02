@@ -375,7 +375,7 @@ const WallpaperManager = ({ settings, onSave, token }) => {
                                     type="button"
                                     title="删除壁纸"
                                     onClick={(event) => removeWallpaper(event, wallpaper)}
-                                    className="absolute right-2 top-2 grid h-7 w-7 place-items-center rounded-lg bg-slate-950/60 text-white opacity-0 backdrop-blur-sm transition hover:bg-red-500 group-hover:opacity-100 focus:opacity-100"
+                                    className="absolute right-2 top-2 grid h-7 w-7 place-items-center rounded-lg bg-slate-950/60 text-white opacity-0 backdrop-blur-sm transition hover:bg-red-500 group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100"
                                 >
                                     {busy === `delete-${wallpaper.id}`
                                         ? <Loader2 className="h-3.5 w-3.5 animate-spin"/>

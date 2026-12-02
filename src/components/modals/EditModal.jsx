@@ -601,7 +601,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                 <button type="button" onClick={() => setIconMode('upload')} className={`flex-1 py-1.5 text-xs font-bold rounded-md transition-colors duration-300 z-10 relative ${iconMode === 'upload' ? 'text-indigo-600' : 'text-slate-500 hover:text-slate-700'}`}>上传图片</button>
                             </div>
                             {iconMode === 'system' ? (
-                                <div className="grid grid-cols-6 gap-2 h-20 overflow-y-auto custom-scrollbar p-1">
+                                <div className="grid grid-cols-6 gap-2 p-1 sm:h-20 sm:overflow-y-auto custom-scrollbar">
                                     {Object.entries(SYSTEM_ICONS).map(([k, {icon: I}]) => (
                                         <button key={k} onClick={() => setFormData({...formData, customIcon: `sys:${k}`})} className={`p-1.5 rounded-lg hover:bg-slate-100 flex justify-center ${formData.customIcon === `sys:${k}` ? 'bg-indigo-50 text-indigo-600' : 'text-slate-400'}`}><I className="w-4 h-4"/></button>
                                     ))}
@@ -754,8 +754,8 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                     <div className="flex justify-between items-center">
                                         <label className="text-xs font-bold text-slate-500">开始时间</label>
                                         <div className="flex items-center gap-2">
-                                            <button onClick={() => setFormData({ ...formData, unlockTime: getNowString() })} className="text-[10px] text-blue-600 hover:underline font-bold">此刻</button>
-                                            <button onClick={() => setFormData({ ...formData, unlockTime: incrementPermissionTime(formData.unlockTime) })} className="text-[10px] text-blue-600 hover:underline font-bold">+1小时</button>
+                                            <button onClick={() => setFormData({ ...formData, unlockTime: getNowString() })} className="touch-target-inline text-[10px] text-blue-600 hover:underline font-bold">此刻</button>
+                                            <button onClick={() => setFormData({ ...formData, unlockTime: incrementPermissionTime(formData.unlockTime) })} className="touch-target-inline text-[10px] text-blue-600 hover:underline font-bold">+1小时</button>
                                         </div>
                                     </div>
                                     <input type="datetime-local" value={formData.unlockTime} onChange={e => setFormData({ ...formData, unlockTime: e.target.value })} className="theme-form-control w-full text-xs bg-white border border-slate-200 rounded-lg px-2 py-1.5 focus:border-orange-400 outline-none" />
@@ -764,8 +764,8 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                     <div className="flex justify-between items-center">
                                         <label className="text-xs font-bold text-slate-500">结束时间</label>
                                         <div className="flex items-center gap-2">
-                                            <button onClick={() => setFormData({ ...formData, lockTime: getNowString() })} className="text-[10px] text-blue-600 hover:underline font-bold">此刻</button>
-                                            <button onClick={() => setFormData({ ...formData, lockTime: incrementPermissionTime(formData.lockTime) })} className="text-[10px] text-blue-600 hover:underline font-bold">+1小时</button>
+                                            <button onClick={() => setFormData({ ...formData, lockTime: getNowString() })} className="touch-target-inline text-[10px] text-blue-600 hover:underline font-bold">此刻</button>
+                                            <button onClick={() => setFormData({ ...formData, lockTime: incrementPermissionTime(formData.lockTime) })} className="touch-target-inline text-[10px] text-blue-600 hover:underline font-bold">+1小时</button>
                                         </div>
                                     </div>
                                     <input type="datetime-local" value={formData.lockTime} onChange={e => setFormData({ ...formData, lockTime: e.target.value })} className="theme-form-control w-full text-xs bg-white border border-slate-200 rounded-lg px-2 py-1.5 focus:border-orange-400 outline-none" />

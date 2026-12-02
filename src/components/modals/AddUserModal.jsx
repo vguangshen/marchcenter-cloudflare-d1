@@ -237,7 +237,7 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
                         <div className="rounded-lg bg-indigo-100 p-1.5 text-indigo-600"><UserPlus className="h-4 w-4" /></div>
                         <div>
                             <h3 id="add-user-title" className="text-base font-bold text-slate-800">添加账号</h3>
-                            <p className="text-[11px] text-slate-400">左侧创建账号，右侧配置模块权限与时间控制。</p>
+                            <p className="text-[11px] text-slate-400"><span className="lg:hidden">先创建账号，再在下方配置模块权限与时间控制。</span><span className="hidden lg:inline">左侧创建账号，右侧配置模块权限与时间控制。</span></p>
                         </div>
                     </div>
                     <button type="button" onClick={onClose} aria-label="关闭添加账号窗口" className="mc-icon-button mc-modal__close"><X className="h-5 w-5" /></button>

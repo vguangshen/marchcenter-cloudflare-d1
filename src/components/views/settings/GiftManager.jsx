@@ -106,9 +106,9 @@ const GiftManager = ({
                             <Users className="w-3 h-3"/> 选择接收用户
                         </label>
                         <div className="flex gap-2 text-[10px]">
-                            <button onClick={selectAll} className="text-rose-600 hover:bg-rose-100 px-2 py-1 rounded transition-colors font-bold">全选</button>
+                            <button type="button" onClick={selectAll} className="touch-target-inline text-rose-600 hover:bg-rose-100 px-2 py-1 rounded transition-colors font-bold">全选</button>
                             <span className="text-rose-200">|</span>
-                            <button onClick={clearAll} className="text-slate-400 hover:bg-slate-100 px-2 py-1 rounded transition-colors">清空</button>
+                            <button type="button" onClick={clearAll} className="touch-target-inline text-slate-400 hover:bg-slate-100 px-2 py-1 rounded transition-colors">清空</button>
                         </div>
                     </div>
 

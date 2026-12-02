@@ -881,9 +881,9 @@ const ContestCard = ({
 
                 {/* 管理员按钮 */}
                 {isAdmin && isCardEditMode && !isClassRemoved && (
-                    <div className="absolute top-2 right-2 flex gap-1 z-30 animate-in fade-in zoom-in duration-300">
-                        <button onClick={(e) => { e.preventDefault(); onEdit(link); }} className="p-1.5 bg-white/90 hover:bg-indigo-50 text-indigo-600 rounded-lg shadow-sm border border-slate-200"><Edit2 className="w-3 h-3" /></button>
-                        <button onClick={(e) => { e.preventDefault(); onDelete(link.id); }} className="p-1.5 bg-white/90 hover:bg-red-50 text-red-600 rounded-lg shadow-sm border border-slate-200"><Trash2 className="w-3 h-3" /></button>
+                    <div className="absolute top-2 right-2 flex gap-2 sm:gap-1 z-30 animate-in fade-in zoom-in duration-300">
+                        <button type="button" onClick={(e) => { e.preventDefault(); onEdit(link); }} aria-label={`编辑「${link.title}」`} title="编辑" className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white/90 text-indigo-600 shadow-sm hover:bg-indigo-50 sm:h-7 sm:w-7"><Edit2 className="h-4 w-4 sm:h-3 sm:w-3" /></button>
+                        <button type="button" onClick={(e) => { e.preventDefault(); onDelete(link.id); }} aria-label={`删除「${link.title}」`} title="删除" className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white/90 text-red-600 shadow-sm hover:bg-red-50 sm:h-7 sm:w-7"><Trash2 className="h-4 w-4 sm:h-3 sm:w-3" /></button>
                     </div>
                 )}
 
@@ -1284,7 +1284,7 @@ const ContestCard = ({
             )}
 
             {/* ② ✨ 侧滑面板 */}
-            <div className={`absolute left-0 top-4 bottom-4 w-[280px] bg-white/95 backdrop-blur-xl border border-slate-200/50 shadow-2xl rounded-r-2xl glass-motion-surface z-0 flex flex-col transition-all duration-500 overflow-hidden ${isPanelVisible ? 'translate-x-[calc(100%-10px)] opacity-100 visible' : 'translate-x-0 opacity-0 invisible'}`}>
+            <div data-visible={isPanelVisible} className={`contest-side-panel absolute left-0 top-4 bottom-4 w-[280px] bg-white/95 backdrop-blur-xl border border-slate-200/50 shadow-2xl rounded-r-2xl glass-motion-surface z-0 flex flex-col transition-all duration-500 overflow-hidden ${isPanelVisible ? 'translate-x-[calc(100%-10px)] opacity-100 visible' : 'translate-x-0 opacity-0 invisible'}`}>
                 <div className={`px-4 py-3 border-b flex justify-between items-center ${isError ? 'bg-red-50' : 'bg-slate-50'}`}>
                     <span className={`text-xs font-bold ${isError ? 'text-red-500' : isReady ? 'text-emerald-600' : 'text-slate-700'}`}>{isError ? '出错了' : isReady ? '准备完成' : '正在准备环境...'}</span>
                     <button onClick={(e) => { e.stopPropagation(); setCreatePanel({ visible: false, step: 0 }); }} className="text-slate-400 hover:text-slate-600"><X className="w-4 h-4" /></button>

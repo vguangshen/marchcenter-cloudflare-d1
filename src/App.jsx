@@ -190,9 +190,9 @@ export default function App() {
     );
 
     const renderLoading = label => (
-        <div className={`${isDarkMode ? 'dark' : ''} min-h-screen w-full relative`} style={accentStyle}>
+        <div className={`${isDarkMode ? 'dark' : ''} min-h-dvh w-full relative`} style={accentStyle}>
             {renderBackground()}
-            <div className="relative z-10 flex min-h-screen items-center justify-center px-6">
+            <div className="relative z-10 flex min-h-dvh items-center justify-center px-6">
                 <div role="status" aria-live="polite" className={`${GLASS_CARD} flex items-center gap-3 rounded-2xl px-5 py-4 text-sm font-bold text-slate-600 shadow-xl dark:text-slate-200`}>
                     <Loader2 className="h-5 w-5 animate-spin text-indigo-500" />
                     {label}
@@ -205,7 +205,7 @@ export default function App() {
 
     if (!currentUser) {
         return (
-            <div className={`${isDarkMode ? 'dark' : ''} min-h-screen w-full relative ${
+            <div className={`${isDarkMode ? 'dark' : ''} min-h-dvh w-full relative ${
                 systemEffects.loginEntrance === false ? 'system-effects-no-login-entrance' : ''
             } ${effectMode === 'default' ? 'system-background-default' : ''}`} style={accentStyle}>
 
@@ -215,7 +215,7 @@ export default function App() {
                 </div>
                 {renderBackground()}
 
-                <div className="relative z-10 min-h-screen flex flex-col">
+                <div className="relative z-10 min-h-dvh flex flex-col">
                     <div className="flex-grow flex items-center justify-center">
                         <LoginPage
                             onLogin={(user, authToken) => {
@@ -242,7 +242,7 @@ export default function App() {
     // replaced before the workbench (and every request it makes) can load.
     if (passwordChangeEnforced) {
         return (
-            <div className={`${isDarkMode ? 'dark' : ''} min-h-screen w-full relative`} style={accentStyle}>
+            <div className={`${isDarkMode ? 'dark' : ''} min-h-dvh w-full relative`} style={accentStyle}>
                 <FeedbackCenter />
                 {renderBackground()}
                 <WindowTransition><PasswordChangeReminder

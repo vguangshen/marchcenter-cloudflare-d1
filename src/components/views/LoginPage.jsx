@@ -612,7 +612,7 @@ const LoginPage = ({
         : '');
 
     return (
-        <div className={`login-portal relative z-50 flex min-h-screen w-full flex-col overflow-x-hidden px-4 pb-14 pt-24 sm:px-6 ${
+        <div className={`login-portal relative z-50 flex min-h-dvh w-full flex-col overflow-x-hidden px-4 pb-14 pt-24 sm:px-6 ${
             systemEffects.loginVisualFloat === false ? 'system-effects-no-login-visual-float' : ''
         }`}>
             <header className={`login-portal-header fixed inset-x-0 top-0 z-[70] ${
@@ -936,7 +936,7 @@ const LoginPage = ({
                             <button
                                 type="button"
                                 onClick={openRegisterModal}
-                                className={`ml-1 font-bold hover:underline ${styles.activeTab}`}
+                                className={`touch-target-inline ml-1 font-bold hover:underline ${styles.activeTab}`}
                             >
                                 {text('loginRegisterText', '立即注册')}
                             </button>
