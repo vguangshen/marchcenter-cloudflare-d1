@@ -246,7 +246,9 @@ router.get('/conversations/:id', endpoint('读取客服消息失败', async (req
     const id = positiveId(req.params.id, '会话编号无效');
     const before = req.query.before === undefined ? null : positiveId(req.query.before, '消息编号无效');
     const viewer = await loadViewer(req.user, id);
-    const unread = viewer.staff ? 'staff_unread' : 'user_unread';
+    // A super administrator reads their own conversation either as its user
+    // ("我的客服", view=own) or as staff ("用户会话"); each clears its own side.
+    const unread = viewer.owner && (!viewer.staff || req.query.view === 'own') ? 'user_unread' : 'staff_unread';
     const markRead = before === null ? [[
         `UPDATE support_chat_conversations SET ${unread} = 0 WHERE id = ? AND ${unread} > 0`,
         [id]

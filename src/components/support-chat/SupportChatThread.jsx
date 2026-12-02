@@ -128,7 +128,7 @@ export default function SupportChatThread({
             }
             if (signal.aborted) return;
             if (current) {
-                const result = await api.get(`/support-chat/conversations/${current.id}`, { signal, retry: 0, fallback: '读取客服消息失败' });
+                const result = await api.get(`/support-chat/conversations/${current.id}${own ? '?view=own' : ''}`, { signal, retry: 0, fallback: '读取客服消息失败' });
                 if (signal.aborted) return;
                 const newest = result.messages.at(-1)?.id ?? 0;
                 if (revision === conversationRevision.current) setConversation(result.conversation);

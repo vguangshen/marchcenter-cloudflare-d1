@@ -223,3 +223,22 @@ test('a super administrator answering their own conversation from the staff inbo
     assert.equal(sent.status, 201, JSON.stringify(sent.data));
     assert.equal(sent.data.message.authorRole, 'staff');
 });
+
+test('opening a conversation marks it read for the side that opened it, without replying', async () => {
+    const own = await call('chat-super-admin', base + '/conversations?scope=all&q=chat-super-admin');
+    const id = own.data.conversations.find(conversation => conversation.ownerUsername === 'chat-super-admin').id;
+    await harness.run('UPDATE support_chat_conversations SET user_unread = 2, staff_unread = 3 WHERE id = ?', id);
+    const unreadOf = async () => (await harness.rows('SELECT user_unread, staff_unread FROM support_chat_conversations WHERE id = ?', id))[0];
+
+    assert.equal((await call('chat-super-admin', `${base}/conversations/${id}?view=own`)).status, 200);
+    assert.deepEqual(await unreadOf(), { user_unread: 0, staff_unread: 3 }, '"我的客服" clears the user side');
+    assert.equal((await call('chat-super-admin', `${base}/conversations/${id}`)).status, 200);
+    assert.deepEqual(await unreadOf(), { user_unread: 0, staff_unread: 0 }, '"用户会话" clears the staff side');
+
+    const student = (await call('chat-student', base + '/conversations?scope=mine')).data.conversations[0];
+    await harness.run('UPDATE support_chat_conversations SET user_unread = 1, staff_unread = 1 WHERE id = ?', student.id);
+    await call('chat-student', `${base}/conversations/${student.id}?view=own`);
+    await call('chat-student', `${base}/conversations/${student.id}`);
+    assert.equal((await harness.rows('SELECT staff_unread FROM support_chat_conversations WHERE id = ?', student.id))[0].staff_unread, 1,
+        'a user reading their own conversation never clears the staff side');
+});
