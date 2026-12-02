@@ -126,13 +126,14 @@
     }
 }
 
-/* Give the account reminder and the support launcher separate corners. */
+/* The account reminder sits in the bottom-right corner, just left of the
+   window-edge tabs (support launcher, notices), bottom-aligned with them. */
 body:has(.support-chat-dock) .account-reminder-dock {
-    --account-reminder-bottom: max(1.25rem, env(safe-area-inset-bottom));
+    --account-reminder-bottom: max(var(--support-chat-gap), env(safe-area-inset-bottom));
     position: fixed;
     z-index: 75;
-    right: auto;
-    left: max(1.25rem, env(safe-area-inset-left));
+    right: calc(max(var(--support-chat-gap), env(safe-area-inset-right)) + var(--mc-edge-peek-width, 3.1rem) + .75rem);
+    left: auto;
     bottom: var(--account-reminder-bottom);
 }
 
