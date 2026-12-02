@@ -246,7 +246,7 @@ router.get('/conversations/:id', endpoint('读取客服消息失败', async (req
     const id = positiveId(req.params.id, '会话编号无效');
     const before = req.query.before === undefined ? null : positiveId(req.query.before, '消息编号无效');
     const viewer = await loadViewer(req.user, id);
-    const unread = viewer.owner ? 'user_unread' : 'staff_unread';
+    const unread = viewer.staff ? 'staff_unread' : 'user_unread';
     const markRead = before === null ? [[
         `UPDATE support_chat_conversations SET ${unread} = 0 WHERE id = ? AND ${unread} > 0`,
         [id]
@@ -280,13 +280,13 @@ router.post('/messages', endpoint('发送客服消息失败', (req, res) => post
 router.post('/conversations/:id/messages', endpoint('发送客服消息失败', async (req, res) => {
     const id = positiveId(req.params.id, '会话编号无效');
     const viewer = await loadViewer(req.user, id);
-    await postMessage(req, res, id, viewer.owner ? 'user' : 'staff');
+    await postMessage(req, res, id, viewer.staff ? 'staff' : 'user');
 }));
 
 router.post('/conversations/:id/finish-handoff', endpoint('结束人工接待失败', async (req, res) => {
     const id = positiveId(req.params.id, '会话编号无效');
     const viewer = await loadViewer(req.user, id);
-    if (!viewer.staff || viewer.owner) throw httpError(403, '需要客服管理权限');
+    if (!viewer.staff) throw httpError(403, '需要客服管理权限');
     const [, { rows: [conversation] }] = await pool.batch([
         ['UPDATE support_chat_conversations SET human_requested = 0 WHERE id = ? AND human_requested = 1', [id]],
         [`${CONVERSATION_SQL} WHERE c.id = ?`, [id]]

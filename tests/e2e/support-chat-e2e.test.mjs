@@ -215,3 +215,11 @@ test('the super administrator sees their own conversation in the staff list and 
     assert.equal(unread.status, 200);
     assert.ok(unread.data.staff >= 10, 'own staff_unread counts in the staff inbox');
 });
+
+test('a super administrator answering their own conversation from the staff inbox writes as staff', async () => {
+    const own = await call('chat-super-admin', base + '/conversations?scope=all&q=chat-super-admin');
+    const id = own.data.conversations.find(conversation => conversation.ownerUsername === 'chat-super-admin').id;
+    const sent = await call('chat-super-admin', `${base}/conversations/${id}/messages`, { body: '客服自测回复' });
+    assert.equal(sent.status, 201, JSON.stringify(sent.data));
+    assert.equal(sent.data.message.authorRole, 'staff');
+});
