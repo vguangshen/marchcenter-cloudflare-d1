@@ -34,7 +34,7 @@ const ALLOWED_THEME_KEYS = new Set([
 ]);
 const ALLOWED_ACCENT_KEYS = new Set(['themeKey', 'rgb']);
 const ALLOWED_SYSTEM_EFFECT_KEYS = new Set([
-    'loginVisualFloat', 'loginEntrance', 'dashboardCardReveal', 'wallpaperReveal'
+    'loginVisualFloat', 'loginEntrance', 'dashboardCardReveal', 'wallpaperReveal', 'wallpaperFlow'
 ]);
 const ALLOWED_RICH_TEXT_KEYS = new Set(['text', 'align', 'fontSize']);
 const RICH_TEXT_TOP_LEVEL_KEYS = new Set(['loginTitle', 'loginSubtitle', 'homeWelcomeTitle', 'homeSubtitle']);

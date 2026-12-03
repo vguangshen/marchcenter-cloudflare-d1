@@ -4,6 +4,7 @@ import { IMMERSIVE_WALLPAPERS } from '../../constants/immersiveWallpapers';
 import { prefersReducedMotion } from '../../utils/motionPreferences';
 import AccentRaceScene from '../branding/AccentRaceScene';
 import LayeredSvgScene from './LayeredSvgScene';
+import CompetitionFlowLight from './CompetitionFlowLight';
 import { useSceneIntro } from './layeredScene';
 import dawnScene from '../../../public/default-scene/competition-dawn.svg?raw';
 import nightScene from '../../../public/default-scene/competition-night.svg?raw';
@@ -60,6 +61,7 @@ export default function SystemBackgroundLayers({
     const showDefault = effectMode === 'default';
     const showNeutral = showDefault || effectMode === 'immersive' || (effectMode === 'wallpaper' && !hasWallpaper);
     const animateScene = systemEffects.wallpaperReveal !== false && !prefersReducedMotion();
+    const showFlowLight = systemEffects.wallpaperFlow !== false && !prefersReducedMotion();
 
     return (
         <>
@@ -77,6 +79,7 @@ export default function SystemBackgroundLayers({
                         source={isDarkMode ? nightScene : dawnScene}
                         animate={animateScene}
                         focusY="58%"
+                        overlay={showFlowLight ? <CompetitionFlowLight sceneKey="competition" variant={isDarkMode ? 'night' : 'dawn'} /> : null}
                     />
                 </div>
             )}

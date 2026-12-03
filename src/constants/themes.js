@@ -115,5 +115,6 @@ export const DEFAULT_SYSTEM_EFFECTS = Object.freeze({
     loginVisualFloat: true,
     loginEntrance: true,
     dashboardCardReveal: true,
-    wallpaperReveal: true
+    wallpaperReveal: true,
+    wallpaperFlow: true
 });

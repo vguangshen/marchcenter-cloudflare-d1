@@ -80,6 +80,12 @@ const SYSTEM_EFFECT_OPTIONS = [
         icon: Image,
         label: '壁纸景深过渡',
         desc: '控制登录后壁纸由深度模糊平滑过渡到主页轻柔焦'
+    },
+    {
+        key: 'wallpaperFlow',
+        icon: Sparkles,
+        label: '默认壁纸流光',
+        desc: '赛场天际线加载后，流光沿赛道线条汇向赛场'
     }
 ];
 

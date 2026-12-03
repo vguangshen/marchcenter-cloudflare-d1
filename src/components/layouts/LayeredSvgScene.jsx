@@ -24,7 +24,7 @@ function loadSource(url) {
  * Each layer is an <img> so the browser rasterises it once and the entrance
  * only animates transform/opacity on those images.
  */
-export default function LayeredSvgScene({ sceneKey, source = null, url = null, animate, focusY = '50%', variant = '' }) {
+export default function LayeredSvgScene({ sceneKey, source = null, url = null, animate, focusY = '50%', variant = '', overlay = null }) {
     const [fetched, setFetched] = useState(null);
     useEffect(() => {
         if (source || !url) return undefined;
@@ -39,7 +39,7 @@ export default function LayeredSvgScene({ sceneKey, source = null, url = null, a
     const ready = useCallback(() => Promise.all(
         [...rootRef.current.querySelectorAll('img')].map(image => image.decode().catch(() => {}))
     ), []);
-    const { rootProps } = useSceneIntro(sceneKey, animate, layers.length ? ready : null);
+    const { phase, rootProps } = useSceneIntro(sceneKey, animate, layers.length ? ready : null);
 
     return (
         <div
@@ -70,6 +70,8 @@ export default function LayeredSvgScene({ sceneKey, source = null, url = null, a
                     />
                 )
             ))}
+            {/* Effects drawn over the scene appear once its layers can paint. */}
+            {overlay && layers.length > 0 && phase !== 'waiting' && overlay}
         </div>
     );
 }

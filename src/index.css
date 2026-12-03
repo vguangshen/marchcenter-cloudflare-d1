@@ -4496,6 +4496,141 @@ html:has(.dashboard-navbar) {
   .layered-scene--playing .layered-scene-track-image { animation: none; }
 }
 
+/* ── Default skyline flow light ──────────────────────────────────────────────
+   Streaks of light run along the scene's own lines, outside → in, and gather
+   at the stadium. The overlay SVG uses the artwork's 1600×900 space and is
+   sized like the layers' object-fit: cover / object-position (centre,
+   --scene-focus-y), so each streak sits on its line at any window size.
+   A streak is three dashes on a pathLength=1 path whose fronts line up: a long
+   faint tail, a soft blurred glow and a short white-hot head. Every dash runs
+   from just before the start (offset = its length) to the same front position
+   past the end (offset = its length − 1.3), so they move as one comet. The
+   keyframes multiply by 1px so both ends are lengths and interpolate (a bare
+   var() number against a calc() falls back to a discrete jump). */
+.scene-flow {
+  --flow-head: #ffffff;
+  --flow-glow: rgb(255 240 214 / .95);
+  --flow-tail: rgb(255 196 120 / .55);
+  --flow-bloom: #fff1d6;
+  --flow-rim: #ffffff;
+  --flow-strip: #ffd08a;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  container-type: size;
+  pointer-events: none;
+}
+.scene-flow[data-flow-variant="night"] {
+  --flow-head: #ffffff;
+  --flow-glow: rgb(178 220 255 / .95);
+  --flow-tail: rgb(86 160 255 / .6);
+  --flow-bloom: #86c4ff;
+  --flow-rim: #e6f4ff;
+  --flow-strip: #ffd49c;
+  mix-blend-mode: screen;
+}
+.scene-flow__canvas {
+  position: absolute;
+  top: var(--scene-focus-y, 50%);
+  left: 50%;
+  width: max(100cqw, 100cqh * 16 / 9);
+  height: max(100cqh, 100cqw * 9 / 16);
+  overflow: visible;
+  transform: translate(-50%, calc(var(--scene-focus-y, 50%) * -1));
+}
+.scene-flow__streak path,
+.scene-flow__rim,
+.scene-flow__strip {
+  fill: none;
+  stroke-linecap: round;
+  opacity: 0;
+}
+.scene-flow__tail {
+  --flow-len: .3;
+  stroke: var(--flow-tail);
+  stroke-width: 3.2;
+}
+.scene-flow__glow {
+  --flow-len: .12;
+  stroke: var(--flow-glow);
+  stroke-width: 7;
+  filter: blur(2.5px);
+}
+.scene-flow__core {
+  --flow-len: .035;
+  stroke: var(--flow-head);
+  stroke-width: 2.6;
+}
+.scene-flow__streak path {
+  stroke-dasharray: var(--flow-len) 3;
+  stroke-dashoffset: var(--flow-len);
+}
+.scene-flow__streak--rail .scene-flow__glow,
+.scene-flow__streak--ground .scene-flow__glow { stroke-width: 5; }
+.scene-flow__streak--rail :is(.scene-flow__core, .scene-flow__tail),
+.scene-flow__streak--ground :is(.scene-flow__core, .scene-flow__tail) { stroke-width: 1.8; }
+.scene-flow__streak--crest .scene-flow__tail { --flow-len: .45; stroke-width: 3; }
+.scene-flow__bloom-stop { stop-color: var(--flow-bloom); }
+.scene-flow__bloom { opacity: 0; }
+.scene-flow__rim { stroke: var(--flow-rim); stroke-width: 3; filter: blur(1px); }
+.scene-flow__strip { stroke: var(--flow-strip); stroke-width: 4.5; filter: blur(1.5px); }
+
+/* Intro: one pass per page load. Lanes recede into the distance, so streaks
+   start quick and slow down as they near the stadium. */
+.scene-flow__intro .scene-flow__streak path {
+  animation: scene-flow-run var(--flow-duration) cubic-bezier(.22, .55, .35, 1) var(--flow-delay) both;
+}
+.scene-flow__intro :is(.scene-flow__streak--rail, .scene-flow__streak--ground, .scene-flow__streak--crest) path {
+  animation-timing-function: cubic-bezier(.45, 0, .3, 1);
+}
+.scene-flow__intro .scene-flow__bloom { animation: scene-flow-bloom 2000ms ease-out var(--flow-delay) both; }
+.scene-flow__rim { animation: scene-flow-flash 1400ms ease-out var(--flow-delay) both; }
+.scene-flow__strip { animation: scene-flow-flash 1800ms ease-out var(--flow-delay) both; }
+
+@keyframes scene-flow-run {
+  0% { stroke-dashoffset: calc(var(--flow-len) * 1px); opacity: 0; }
+  10% { opacity: 1; }
+  70% { opacity: 1; }
+  100% { stroke-dashoffset: calc((var(--flow-len) - 1.3) * 1px); opacity: 0; }
+}
+@keyframes scene-flow-bloom {
+  0% { opacity: 0; }
+  30% { opacity: .85; }
+  100% { opacity: 0; }
+}
+@keyframes scene-flow-flash {
+  0% { opacity: 0; }
+  28% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* Ambient: two faint streaks half a 12s cycle apart, each ending in a soft
+   glow on the stadium. Most of the cycle nothing changes. */
+.scene-flow__ambient { opacity: .65; }
+.scene-flow__ambient .scene-flow__streak path {
+  animation: scene-flow-ambient-run 12s cubic-bezier(.22, .55, .35, 1) var(--flow-ambient-delay) infinite both;
+}
+.scene-flow__ambient .scene-flow__streak--late path { animation-delay: calc(var(--flow-ambient-delay) + 6s); }
+.scene-flow__bloom--ambient {
+  animation: scene-flow-ambient-bloom 6s ease-in-out var(--flow-ambient-delay) infinite both;
+}
+
+@keyframes scene-flow-ambient-run {
+  0% { stroke-dashoffset: calc(var(--flow-len) * 1px); opacity: 0; }
+  2% { opacity: 1; }
+  12% { opacity: 1; }
+  17%, 100% { stroke-dashoffset: calc((var(--flow-len) - 1.3) * 1px); opacity: 0; }
+}
+@keyframes scene-flow-ambient-bloom {
+  0%, 26% { opacity: 0; }
+  36% { opacity: .45; }
+  60%, 100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scene-flow { display: none; }
+}
+
 /* ── Brand: vector wordmark + entrance ───────────────────────────────────────
    The mcgo.app wordmark is traced vector art whose gradient stops come from
    these variables: the original colours in the light theme, and a light "mc"

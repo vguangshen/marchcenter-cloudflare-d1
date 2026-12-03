@@ -9,7 +9,7 @@ export const SCENE_INTRO_MS = 2300;
 // Each scene plays once per page load. A remount part-way through (login →
 // dashboard swaps the background) resumes from the same point.
 const introStarts = new Map();
-function introElapsed(sceneKey) {
+export function introElapsed(sceneKey) {
     if (!introStarts.has(sceneKey)) return null;
     const elapsed = performance.now() - introStarts.get(sceneKey);
     return elapsed < SCENE_INTRO_MS ? elapsed : Infinity;
