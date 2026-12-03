@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { ArrowUpRight, ChevronLeft, ChevronRight, Headset, Inbox, Loader2, MessageCircle, RefreshCw, Search, Users, X } from 'lucide-react';
+import SettingsPageHeader from './SettingsPageHeader';
 import { api } from '../../../utils/api';
 import SupportChatKnowledge from '../../support-chat/SupportChatKnowledge';
 import SupportChatSettings from '../../support-chat/SupportChatSettings';
@@ -166,17 +167,13 @@ export default function SupportChatManager({ active = true, canConfigure, onOpen
 
     return (
         <section className="min-w-0 space-y-4" aria-labelledby="support-management-title">
-            <header className="settings-surface flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3.5 sm:px-5">
-                <div className="flex min-w-0 items-center gap-3">
-                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[rgb(var(--system-accent-rgb)/.12)] text-[rgb(var(--system-accent-rgb))]"><Headset className="h-5 w-5" aria-hidden="true" /></span>
-                    <h2 id="support-management-title" className="text-lg font-bold text-slate-900 dark:text-white">客服管理</h2>
-                </div>
-                <div role="group" aria-label="客服管理视图" className="flex flex-wrap gap-1.5">
+            <SettingsPageHeader icon={Headset} title="客服管理" titleId="support-management-title"
+                description="处理用户会话、维护问答语料并配置自动回复。"
+                actions={<div role="group" aria-label="客服管理视图" className="flex flex-wrap gap-1.5">
                     <button type="button" aria-pressed={inbox} onClick={() => setTab('inbox')} className={`mc-button mc-button--compact ${inbox ? 'mc-button--secondary' : 'mc-button--ghost'}`}>用户会话</button>
                     <button type="button" aria-pressed={knowledge} onClick={() => { setTab('knowledge'); setKnowledgeOpened(true); }} className={`mc-button mc-button--compact ${knowledge ? 'mc-button--secondary' : 'mc-button--ghost'}`}>问答语料</button>
                     {canConfigure && <button type="button" aria-pressed={automation} onClick={() => { setTab('automation'); setSettingsOpened(true); }} className={`mc-button mc-button--compact ${automation ? 'mc-button--secondary' : 'mc-button--ghost'}`}>自动回复</button>}
-                </div>
-            </header>
+                </div>} />
 
             <div className={inbox ? 'space-y-3' : 'hidden'}>
                 <Overview data={overview} error={overviewError} onRetry={refresh} />

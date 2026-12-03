@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
-import { Clock, ExternalLink, Edit2, Trash2, RotateCcw } from 'lucide-react';
+import { Clock, ExternalLink, Edit2, Trash2, RotateCcw, Megaphone } from 'lucide-react';
+import SettingsPageHeader from './SettingsPageHeader';
 import { GLASS_INPUT, PRIMARY_BTN } from '../../../constants/config';
 import { confirmAction, notify } from '../../../utils/uiFeedback';
 import LoadErrorNotice from '../../feedback/LoadErrorNotice';
@@ -85,7 +86,7 @@ const AnnouncementManager = ({ announcements, onUpdate, loadError = '', onRetry 
 
     return (
         <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-            <h1 className="text-2xl font-black text-slate-900 dark:text-white">公告管理</h1>
+            <SettingsPageHeader icon={Megaphone} title="系统公告" description="发布首页公告，可设置展示时长、关闭时间和可见对象。" />
             <LoadErrorNotice message={loadError} onRetry={onRetry} />
 
             {/* 编辑表单 */}

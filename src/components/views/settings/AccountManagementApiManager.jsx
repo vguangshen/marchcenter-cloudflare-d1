@@ -3,6 +3,7 @@ import {
     Activity, AlertTriangle, CheckCircle2, ChevronDown, Clock3, KeyRound, Loader2,
     Database, Eye, EyeOff, Plus, Save, ServerCog, Trash2
 } from 'lucide-react';
+import SettingsPageHeader from './SettingsPageHeader';
 import { api } from '../../../utils/api';
 import { confirmAction } from '../../../utils/uiFeedback';
 import LoadErrorNotice from '../../feedback/LoadErrorNotice';
@@ -175,10 +176,9 @@ const AccountManagementApiManager = ({ token, onBindingsChange }) => {
     if (loading) return <div className="flex min-h-[420px] items-center justify-center text-slate-500"><Loader2 className="mr-2 h-5 w-5 animate-spin" />正在读取 API 服务列表…</div>;
 
     return <div className="space-y-6 animate-in fade-in duration-500">
-        <header className="flex flex-wrap items-start justify-between gap-4">
-            <div><h1 className="flex items-center gap-2 text-2xl font-black text-slate-900 dark:text-white"><ServerCog className="h-7 w-7 text-indigo-500" />账号管理 API</h1><p className="mt-1 text-sm text-slate-500 dark:text-slate-400">集中管理多个服务器执行端；每个 API 都可独立启用、检测和绑定竞赛卡片。</p></div>
-            <button onClick={() => { setForm({ ...EMPTY_SERVICE }); setDatabases(structuredClone(EMPTY_DATABASES)); setExpanded(true); }} className="flex h-11 items-center gap-2 rounded-xl bg-slate-950 px-5 text-xs font-black text-white shadow-lg dark:bg-indigo-600"><Plus className="h-4 w-4" />新增 API</button>
-        </header>
+        <SettingsPageHeader icon={ServerCog} title="账号管理 API"
+            description="集中管理多个服务器执行端；每个 API 都可独立启用、检测和绑定竞赛卡片。"
+            actions={<button onClick={() => { setForm({ ...EMPTY_SERVICE }); setDatabases(structuredClone(EMPTY_DATABASES)); setExpanded(true); }} className="flex h-11 items-center gap-2 rounded-xl bg-slate-950 px-5 text-xs font-black text-white shadow-lg dark:bg-indigo-600"><Plus className="h-4 w-4" />新增 API</button>} />
 
         <LoadErrorNotice message={loadError} onRetry={() => load()} />
         {notice && <div className={`flex gap-3 rounded-2xl border p-4 text-sm ${notice.type === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : notice.type === 'warning' ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-red-200 bg-red-50 text-red-700'}`}>{notice.type === 'success' ? <CheckCircle2 className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}{notice.text}</div>}

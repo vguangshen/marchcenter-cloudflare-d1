@@ -3,6 +3,7 @@ import {
     Boxes, Check, CircleDot, Code2, Database, ExternalLink, Eye, EyeOff,
     KeyRound, Link2, Loader2, Network, RadioTower, Save, ServerCog, ShieldCheck
 } from 'lucide-react';
+import SettingsPageHeader from './SettingsPageHeader';
 import { api } from '../../../utils/api';
 import { notify } from '../../../utils/uiFeedback';
 import LoadErrorNotice from '../../feedback/LoadErrorNotice';
@@ -372,19 +373,12 @@ const SsoManager = ({ configs = [], token, fetchConfigs, onBindingsChange, loadE
                 <LoadErrorNotice message={loadError} onRetry={onRetry} />
                 <LoadErrorNotice message={defaultsLoadError} onRetry={loadCredentialDefaults} compact />
             </div>
-            <div className="sso-hero mb-6 overflow-hidden rounded-[28px] border border-indigo-100 bg-gradient-to-br from-white via-indigo-50/70 to-blue-50/80 p-6 shadow-sm">
-                <div className="flex flex-wrap items-start justify-between gap-5">
-                    <div className="max-w-2xl">
-                        <div className="mb-3 flex items-center gap-2 text-[11px] font-black tracking-[0.2em] text-indigo-500"><KeyRound className="h-4 w-4" /> ACCESS GATEWAY</div>
-                        <h1 className="text-3xl font-black tracking-tight text-slate-900">免密登录配置</h1>
-                        <p className="mt-2 text-sm leading-6 text-slate-500">竞赛地址由卡片自动提供，这里统一管理官方兼容接入、账号规则和服务端凭据。</p>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
+            <SettingsPageHeader icon={KeyRound} title="免密登录配置"
+                description="竞赛地址由卡片自动提供，这里统一管理官方兼容接入、账号规则和服务端凭据。"
+                actions={<>
                         <span className="flex items-center gap-2 rounded-full border border-white bg-white/80 px-3 py-2 text-[10px] font-bold text-slate-600 shadow-sm"><Check className="h-3.5 w-3.5 text-emerald-500" />9 种内置适配器</span>
                         <span className="flex items-center gap-2 rounded-full border border-white bg-white/80 px-3 py-2 text-[10px] font-bold text-slate-600 shadow-sm"><ShieldCheck className="h-3.5 w-3.5 text-indigo-500" />凭据仅服务端使用</span>
-                    </div>
-                </div>
-            </div>
+                </>} />
 
             <div className="grid items-start gap-5 xl:grid-cols-[260px_minmax(0,1fr)]">
                 <section className="rounded-3xl border border-white bg-white/85 p-3 shadow-lg shadow-slate-200/40 backdrop-blur-xl xl:sticky xl:top-6">

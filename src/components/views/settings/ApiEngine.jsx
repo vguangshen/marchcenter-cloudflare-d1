@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Save, Check, Settings, Cpu, Sparkles, Key, Globe, Activity, Loader2, RefreshCw } from 'lucide-react';
+import SettingsPageHeader from './SettingsPageHeader';
 import { GLASS_INPUT, PRIMARY_BTN } from '../../../constants/config';
 
 const OpenAILogo = () => (
@@ -230,14 +231,9 @@ const ApiEngine = ({ aiConfig, setAiConfig, onSave, onTest, onDiscoverModels }) 
 
     return (
         <div className="space-y-8 animate-in fade-in duration-500">
-            <div className="flex justify-between items-center">
-                <div>
-                    <h1 className="text-2xl font-black text-slate-900 dark:text-white flex items-center gap-2">
-                        <Sparkles className="w-6 h-6 text-indigo-500"/> AI 引擎中枢 <span className="text-xs bg-indigo-100 text-indigo-600 px-2 py-0.5 rounded-full font-bold">PRO</span>
-                    </h1>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">配置 LLM 核心参数，支持一键接入主流模型厂商。</p>
-                </div>
-                <div className="flex items-center gap-3">
+            <SettingsPageHeader icon={Sparkles} title="API 设置" badge="AI"
+                description="配置 LLM 核心参数，支持一键接入主流模型厂商。"
+                actions={<>
                     <button
                         onClick={handleTest}
                         disabled={testing || saving}
@@ -254,8 +250,7 @@ const ApiEngine = ({ aiConfig, setAiConfig, onSave, onTest, onDiscoverModels }) 
                         {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin"/> : <Save className="w-4 h-4 mr-2"/>}
                         {saving ? '保存中…' : '保存配置'}
                     </button>
-                </div>
-            </div>
+                </>} />
 
             {feedback && (
                 <div className={`rounded-xl border px-4 py-3 text-xs font-bold animate-in fade-in slide-in-from-top-2 duration-200 ${

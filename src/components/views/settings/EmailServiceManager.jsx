@@ -3,6 +3,7 @@ import {
     AlertTriangle, AtSign, CheckCircle2, Clock3, Loader2,
     KeyRound, Mail, RefreshCw, Save, Send, Eye, EyeOff
 } from 'lucide-react';
+import SettingsPageHeader from './SettingsPageHeader';
 import { BRAND_NAME } from '../../../constants/brand';
 import { api } from '../../../utils/api';
 
@@ -147,20 +148,9 @@ const EmailServiceManager = () => {
 
     return (
         <div className="space-y-6">
-            <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white/85 shadow-sm dark:border-slate-700 dark:bg-slate-900/75">
-                <div className="flex flex-col gap-5 border-b border-slate-100 p-6 dark:border-slate-800 lg:flex-row lg:items-center lg:justify-between">
-                    <div className="flex items-start gap-4">
-                        <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
-                            <Mail className="h-6 w-6" />
-                        </span>
-                        <div>
-                            <h2 className="text-xl font-black text-slate-900 dark:text-white">邮件服务</h2>
-                            <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
-                                管理登录验证码邮件的发件身份、模板与安全频率。
-                            </p>
-                        </div>
-                    </div>
-                    <div className="flex items-center gap-3">
+            <SettingsPageHeader icon={Mail} title="邮件服务"
+                description="管理登录验证码邮件的发件身份、模板与安全频率。"
+                actions={<>
                         <button type="button" onClick={load} className="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 text-slate-500 transition hover:border-indigo-200 hover:text-indigo-600 dark:border-slate-700 dark:text-slate-300" title="刷新状态">
                             <RefreshCw className="h-4 w-4" />
                         </button>
@@ -171,9 +161,8 @@ const EmailServiceManager = () => {
                                 <span className={`absolute top-1 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${settings.enabled ? 'translate-x-6' : 'translate-x-1'}`} />
                             </span>
                         </label>
-                    </div>
-                </div>
-
+                </>} />
+            <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white/85 shadow-sm dark:border-slate-700 dark:bg-slate-900/75">
                 <div className="grid gap-3 p-6 md:grid-cols-3">
                     {stateItems.map(item => (
                         <div key={item.label} className={`rounded-2xl border p-4 ${item.ok ? 'border-emerald-200 bg-emerald-50/60 dark:border-emerald-900/60 dark:bg-emerald-950/20' : 'border-amber-200 bg-amber-50/60 dark:border-amber-900/60 dark:bg-amber-950/20'}`}>

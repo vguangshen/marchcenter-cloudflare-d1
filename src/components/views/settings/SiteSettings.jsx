@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useState } from 'react';
 import { Loader2, Palette, Type } from 'lucide-react';
+import SettingsPageHeader from './SettingsPageHeader';
 
 const ContentManager = lazy(() => import('./ContentManager'));
 const AppearanceManager = lazy(() => import('./AppearanceManager'));
@@ -24,7 +25,7 @@ export default function SiteSettings({ config, onSaveContent, settings, effectiv
 
     return (
         <div className="flex min-w-0 flex-col gap-5">
-            <h1 className="text-2xl font-black text-slate-900 dark:text-white">站点设置</h1>
+            <SettingsPageHeader icon={Palette} title="站点设置" description="管理站点名称、首页文案与外观主题。" />
             <div className="grid max-w-sm grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100/70 p-1 dark:border-slate-700 dark:bg-slate-900/50" role="group" aria-label="站点设置分类">
                 {SECTIONS.map(({ id, label, icon: Icon }) => {
                     const selected = section === id;

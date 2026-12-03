@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useState } from 'react';
 import { ChevronRight, Copy, Eye, EyeOff, FolderPlus, KeyRound, Loader2, Search, Trash2, UserPlus, Users, X } from 'lucide-react';
+import SettingsPageHeader from './SettingsPageHeader';
 import { PRIMARY_BTN, GLASS_INPUT } from '../../../constants/config';
 import { api } from '../../../utils/api';
 import { confirmAction, notify } from '../../../utils/uiFeedback';
@@ -176,13 +177,8 @@ const UserManager = ({
 
     return (
         <div className="user-directory animate-in fade-in duration-500">
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-                <div className="flex items-center gap-2.5">
-                    <Users aria-hidden="true" className="h-6 w-6 text-indigo-600 dark:text-indigo-400" />
-                    <h2 className="text-2xl font-black text-slate-900">用户管理</h2>
-                </div>
-                <p role="status" className="text-xs font-semibold text-slate-500">{loading ? '正在读取账号…' : `${appliedSearch ? '匹配' : '共'} ${total} 个账号`}</p>
-            </div>
+            <SettingsPageHeader icon={Users} title="用户管理"
+                description={<span role="status">{loading ? '正在读取账号…' : `${appliedSearch ? '匹配' : '共'} ${total} 个账号`}</span>} />
 
             <div className="user-directory-toolbar mb-3 flex flex-wrap items-center gap-2">
                 <label className="relative w-full sm:w-72">

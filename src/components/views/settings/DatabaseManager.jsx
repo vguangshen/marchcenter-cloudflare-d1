@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Activity, AlertTriangle, CheckCircle2, Cloud, Database, Download, HardDrive, Loader2, RefreshCw, Server } from 'lucide-react';
+import SettingsPageHeader from './SettingsPageHeader';
 import { api } from '../../../utils/api';
 import { notify } from '../../../utils/uiFeedback';
 
@@ -51,16 +52,12 @@ const DatabaseManager = ({ token }) => {
     ];
 
     return <div className="space-y-6 animate-in fade-in duration-500">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-                <h1 className="flex items-center gap-2 text-2xl font-black text-slate-900 dark:text-white"><Database className="h-6 w-6 text-indigo-500" />Cloudflare D1</h1>
-                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">数据库连接由 Cloudflare Worker 的 DB binding 管理。</p>
-            </div>
-            <div className="flex gap-2">
+        <SettingsPageHeader icon={Database} title="数据库配置" badge="Cloudflare D1"
+            description="数据库连接由 Cloudflare Worker 的 DB binding 管理。"
+            actions={<>
                 <button onClick={loadStatus} disabled={loading} className="flex h-10 items-center gap-2 rounded-xl border border-slate-200 px-4 text-xs font-bold text-slate-600 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300"><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />刷新</button>
                 <button onClick={downloadBackup} disabled={backingUp || !status?.connected} className="flex h-10 items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 text-xs font-bold text-emerald-700 disabled:opacity-50 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">{backingUp ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}下载 SQL 备份</button>
-            </div>
-        </div>
+            </>} />
 
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{metrics.map(item => <div key={item.label} className="rounded-2xl border border-slate-200 bg-white/80 p-4 dark:border-slate-700 dark:bg-slate-900/70"><div className="flex items-center gap-2"><item.icon className="h-4 w-4 text-indigo-500" /><span className="text-[10px] font-bold text-slate-400">{item.label}</span></div><div className="mt-2 text-lg font-black text-slate-800 dark:text-slate-100">{item.value}</div></div>)}</div>
 

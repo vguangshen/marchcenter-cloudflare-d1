@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Gift, Edit2, Trash2, Eye, EyeOff, Users, Check, X, Loader2 } from 'lucide-react';
+import SettingsPageHeader from './SettingsPageHeader';
 import { GLASS_INPUT } from '../../../constants/config';
 import LoadErrorNotice from '../../feedback/LoadErrorNotice';
 
@@ -67,7 +68,7 @@ const GiftManager = ({
 
     return (
         <div className="settings-theme-aware space-y-8 animate-in fade-in duration-500">
-            <h1 className="text-2xl font-black text-slate-900">礼物管理</h1>
+            <SettingsPageHeader icon={Gift} title="赠送礼物" description="向指定用户发送链接或文本礼物，并管理已发送记录。" />
             <LoadErrorNotice message={loadError} onRetry={onRetry} />
 
             {/* 发送表单 */}

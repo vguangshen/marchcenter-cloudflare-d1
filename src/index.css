@@ -722,6 +722,85 @@ body {
     color: var(--mc-color-accent);
 }
 
+/* 系统管理各页统一标题行：同一图标尺寸、标题字号、说明字号和操作区位置。 */
+.settings-page-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 16px;
+    margin-bottom: 24px;
+    padding-bottom: 20px;
+    border-bottom: 1px solid rgb(148 163 184 / .22);
+}
+
+.settings-page-header__main {
+    display: flex;
+    min-width: 0;
+    flex: 1 1 18rem;
+    align-items: center;
+    gap: 14px;
+}
+
+.settings-page-header__icon {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+    place-items: center;
+    border-radius: 14px;
+    background: rgb(var(--system-accent-rgb, 99 102 241) / .12);
+    color: var(--mc-color-accent);
+    box-shadow: inset 0 0 0 1px rgb(var(--system-accent-rgb, 99 102 241) / .16);
+}
+
+.settings-page-header__title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    font-size: 1.25rem;
+    line-height: 1.75rem;
+    font-weight: 800;
+    letter-spacing: -.01em;
+    color: #0f172a;
+}
+
+.settings-page-header__badge {
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-size: 11px;
+    line-height: 16px;
+    font-weight: 700;
+    letter-spacing: .02em;
+    background: rgb(var(--system-accent-rgb, 99 102 241) / .12);
+    color: var(--mc-color-accent);
+}
+
+.settings-page-header__desc {
+    margin-top: 2px;
+    font-size: 13px;
+    line-height: 20px;
+    color: #64748b;
+}
+
+.settings-page-header__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.dark .settings-page-header { border-bottom-color: rgb(100 116 139 / .3); }
+.dark .settings-page-header__title { color: #f8fafc; }
+.dark .settings-page-header__desc { color: #94a3b8; }
+
+@media (max-width: 639px) {
+    .settings-page-header { margin-bottom: 18px; padding-bottom: 16px; }
+    .settings-page-header__icon { width: 40px; height: 40px; border-radius: 12px; }
+    .settings-page-header__title { font-size: 1.125rem; line-height: 1.625rem; }
+}
+
 @media (prefers-reduced-motion: reduce) {
     .dashboard-view { transition: none; }
 }
