@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
     LogOut, Search, LayoutDashboard, Settings,
-    Pencil, Check, Megaphone, LayoutGrid, Rows3, Bot, LifeBuoy, ChevronDown, ChevronRight, SquarePlus, Trophy
+    Pencil, Check, Megaphone, LayoutGrid, Rows3, Bot, LifeBuoy, ChevronDown, ChevronRight, SquarePlus, Trophy, Users
 } from 'lucide-react';
 import { DEFAULT_SITE_CONFIG, GLASS_INPUT } from '../../constants/config';
 import { THEMES } from '../../constants/themes';
@@ -52,7 +52,7 @@ function NavButton({
     );
 }
 
-function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, editing, onEdit, onAddContest, onAddAgent, onStartCompetition }) {
+function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, editing, onEdit, onAddContest, onAddAgent, onStartCompetition, onOpenUsers }) {
     const menuId = useId();
     const creationId = useId();
     const root = useRef(null);
@@ -61,6 +61,7 @@ function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, 
     const menu = useRef(null);
     const editButton = useRef(null);
     const startButton = useRef(null);
+    const usersButton = useRef(null);
     const disclosure = useRef(null);
     const firstCreation = useRef(null);
     const menuLeaveTimer = useRef(null);
@@ -70,7 +71,14 @@ function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, 
     const [placement, setPlacement] = useState({ side: 'below', offset: 0 });
     const label = settingsActive ? '退出设置' : '系统工具';
     const editLabel = editing ? '完成编辑' : '编辑';
-    const hasMenu = canEdit || Boolean(onStartCompetition);
+    const hasMenu = canEdit || Boolean(onStartCompetition) || Boolean(onOpenUsers);
+    // Rows after the first stack below the menu box as separate pills.
+    const competitionRow = canEdit ? 1 : 0;
+    const usersRow = competitionRow + (onStartCompetition ? 1 : 0);
+    const extraRows = Math.max(usersRow + (onOpenUsers ? 1 : 0) - 1, 0);
+    const stackedRow = index => (index > 0
+        ? { className: ' nav-tools__competition--below', style: { '--nav-tools-row': index } }
+        : { className: '', style: undefined });
     const canOpenMenu = hasMenu && !settingsActive;
     const open = canOpenMenu && menuMode !== null;
 
@@ -130,7 +138,7 @@ function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, 
         if (canOpenMenu && event.key === 'ArrowDown' && (event.target === trigger.current || event.target === menuToggle.current)) {
             event.preventDefault();
             revealMenu('explicit');
-            requestAnimationFrame(() => (editButton.current || startButton.current)?.focus());
+            requestAnimationFrame(() => (editButton.current || startButton.current || usersButton.current)?.focus());
             return;
         }
         if (!open || (event.key !== 'Escape' && event.key !== 'ArrowLeft')) return;
@@ -176,6 +184,7 @@ function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, 
                         <ChevronDown className="nav-tools__caret" aria-hidden="true" />
                     </button>
                     <div ref={menu} id={menuId} role="group" aria-label="系统工具菜单" className="nav-tools__menu nav-tools__surface"
+                        style={{ '--nav-tools-extra-row': `calc(${extraRows} * (2.25rem + 7px))` }}
                         data-open={open} aria-hidden={!open || undefined} inert={!open}>
                         {canEdit && <div className="nav-tools__edit"
                             onPointerEnter={event => {
@@ -219,10 +228,20 @@ function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, 
                         </div>}
                         {onStartCompetition && (
                             <button ref={startButton} type="button"
-                                className={`nav-tools__row nav-tools__competition${canEdit ? ' nav-tools__competition--below' : ''}`}
+                                className={`nav-tools__row nav-tools__competition${stackedRow(competitionRow).className}`}
+                                style={stackedRow(competitionRow).style}
                                 onClick={() => finish(onStartCompetition)}>
                                 <span className="nav-tools__icon" aria-hidden="true"><Trophy /></span>
                                 开启竞赛
+                            </button>
+                        )}
+                        {onOpenUsers && (
+                            <button ref={usersButton} type="button"
+                                className={`nav-tools__row nav-tools__competition${stackedRow(usersRow).className}`}
+                                style={stackedRow(usersRow).style}
+                                onClick={() => finish(onOpenUsers)}>
+                                <span className="nav-tools__icon" aria-hidden="true"><Users /></span>
+                                用户管理
                             </button>
                         )}
                     </div>
@@ -243,7 +262,7 @@ const Navbar = ({
     onEntryTransitionEnd,
     activeThemeColor = 'blue',
     ticketUnread = 0,
-    onOpenTickets, onStartCompetition
+    onOpenTickets, onStartCompetition, onOpenUsers
 }) => {
     const isChristmas = immersiveMode === 'christmas';
     const isLunar = immersiveMode === 'lunar_new_year';
@@ -438,7 +457,7 @@ const Navbar = ({
                             <SystemToolsMenu settingsActive={activePage === 'settings'} onSettings={() => setActivePage('settings')}
                                 onExitSettings={() => setActivePage('dashboard')} canEdit={isAdmin}
                                 editing={isCardEditMode} onEdit={() => setIsCardEditMode(value => !value)}
-                                onAddContest={onAdd} onAddAgent={onAddTaskApp} onStartCompetition={onStartCompetition} />
+                                onAddContest={onAdd} onAddAgent={onAddTaskApp} onStartCompetition={onStartCompetition} onOpenUsers={onOpenUsers} />
                         )}
 
                         {onOpenTickets && (

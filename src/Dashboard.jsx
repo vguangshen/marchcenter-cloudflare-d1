@@ -1003,6 +1003,7 @@ export default function Dashboard({ auth, site, appearance }) {
                     ticketUnread={ticketUnread}
                     onOpenTickets={() => setIsTicketCenterOpen(true)}
                     onStartCompetition={canManageCompetitionEvents ? () => setIsCompetitionEventsOpen(true) : undefined}
+                    onOpenUsers={() => { setSettingsTab('users'); navigatePage('settings'); }}
                 />
 
                 <div ref={pageStage} className="dashboard-view-stage flex-grow">

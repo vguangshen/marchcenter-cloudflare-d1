@@ -5519,7 +5519,7 @@ html:has(.dashboard-navbar) {
 .nav-tools__competition { min-height: 0; }
 .nav-tools__competition--below {
   position: absolute;
-  top: calc(100% + 8px);
+  top: calc(var(--nav-tools-row, 1) * (100% + 9px) - 1px);
   inset-inline: -1px;
   width: calc(100% + 2px);
   height: calc(100% + 2px);
@@ -5619,7 +5619,6 @@ html:has(.dashboard-navbar) {
   top: calc(100% + 9px + var(--nav-tools-extra-row, 0px));
   left: calc(var(--nav-tools-flyout-offset, 0px) - 1px);
 }
-.nav-tools__menu:has(.nav-tools__competition--below) { --nav-tools-extra-row: calc(2.25rem + 7px); }
 .nav-tools[data-flyout="below"] .nav-tools__flyout::before {
   inset: auto 0 100%;
   width: auto;
