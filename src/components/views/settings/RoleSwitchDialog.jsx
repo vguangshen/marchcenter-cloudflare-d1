@@ -18,7 +18,7 @@ const ROLE_LABELS = { student: '学生', user: '学生', teacher: '教师', admi
 export default function RoleSwitchDialog({ user, classes, groups, onClose, onSwitched }) {
     const titleId = useId();
     const currentRole = user.role === 'user' ? 'student' : user.role;
-    const [role, setRole] = useState(currentRole === 'student' ? 'teacher' : currentRole === 'teacher' ? 'admin' : 'teacher');
+    const [role, setRole] = useState(ROLE_OPTIONS.some(option => option.value === currentRole) ? currentRole : 'teacher');
     const [classId, setClassId] = useState('');
     const ownGroup = currentRole === 'teacher'
         ? (user.custom_group_id ? `g${user.custom_group_id}` : user.group_owner_name ? String(user.group_owner_id) : 'direct')
@@ -34,7 +34,7 @@ export default function RoleSwitchDialog({ user, classes, groups, onClose, onSwi
     const unchanged = role === currentRole && (role !== 'teacher' || groupOwnerId === currentGroup);
     const ownedTeachers = currentRole === 'admin' ? groups.find(group => Number(group.id) === Number(user.id))?.teacherCount || 0 : 0;
     const joinableClasses = classes.filter(item => Number(item.teacherUserId) !== Number(user.id));
-    const missingClass = role === 'student' && !classId;
+    const missingClass = role === 'student' && currentRole !== 'student' && !classId;
     const canSubmit = !unchanged && !blockedByStudents && !missingClass && !saving;
 
     const submit = async event => {
@@ -102,7 +102,7 @@ export default function RoleSwitchDialog({ user, classes, groups, onClose, onSwi
                         </label>
                     )}
 
-                    {role === 'student' && (
+                    {role === 'student' && currentRole !== 'student' && (
                         <label className="block">
                             <span className="mb-1.5 block text-xs font-bold text-slate-500">加入班级</span>
                             <select value={classId} onChange={event => setClassId(event.target.value)} className="mc-input w-full" required>
@@ -133,7 +133,7 @@ export default function RoleSwitchDialog({ user, classes, groups, onClose, onSwi
                     <button type="button" onClick={onClose} disabled={saving} className="mc-button mc-button--ghost">取消</button>
                     <button type="submit" disabled={!canSubmit} className="mc-button mc-button--accent disabled:opacity-50">
                         {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                        {role === currentRole ? '移动到该组' : `切换为${ROLE_LABELS[role]}`}
+                        {unchanged ? '请选择新身份' : role === currentRole ? '移动到该组' : `切换为${ROLE_LABELS[role]}`}
                     </button>
                 </footer>
             </form>
