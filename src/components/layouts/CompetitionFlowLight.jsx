@@ -37,7 +37,7 @@ const LIGHT_STRIP = 'M841 610q219 4 400-8';
 const FLOW_AFTER_INTRO_MS = 1900;
 const FLOW_MIN_DELAY_MS = 250;
 
-const INTRO_TOTAL_MS = 4800;
+const INTRO_TOTAL_MS = 8200;
 
 // The intro sequence plays once per page load. A remount part-way through
 // (the background swaps while the page settles, or login → dashboard) resumes
@@ -100,14 +100,14 @@ export default function CompetitionFlowLight({ sceneKey, variant }) {
                 {plan.intro && (
                     <g className="scene-flow__intro">
                         <ellipse className="scene-flow__bloom" cx="1040" cy="568" rx="300" ry="86" fill="url(#scene-flow-bloom)"
-                            style={{ '--flow-delay': `${at(2050)}ms` }} />
-                        {RAILS.map(d => <Streak key={d} d={d} kind="rail" delay={at(0)} duration={1500} />)}
-                        {GROUND.map(d => <Streak key={d} d={d} kind="ground" delay={at(150)} duration={1900} />)}
-                        {EDGES.map(d => <Streak key={d} d={d} kind="edge" delay={at(450)} duration={1700} />)}
-                        {LANES.map((d, index) => <Streak key={d} d={d} delay={at(600 + index * 80)} duration={1600} />)}
-                        <Streak d={ROOF_CREST} kind="crest" delay={at(2150)} duration={1300} />
-                        <path className="scene-flow__rim" d={ROOF_RIM} style={{ '--flow-delay': `${at(2250)}ms` }} />
-                        <path className="scene-flow__strip" d={LIGHT_STRIP} style={{ '--flow-delay': `${at(2200)}ms` }} />
+                            style={{ '--flow-delay': `${at(4300)}ms` }} />
+                        {RAILS.map(d => <Streak key={d} d={d} kind="rail" delay={at(0)} duration={3400} />)}
+                        {GROUND.map(d => <Streak key={d} d={d} kind="ground" delay={at(350)} duration={4000} />)}
+                        {EDGES.map(d => <Streak key={d} d={d} kind="edge" delay={at(800)} duration={3800} />)}
+                        {LANES.map((d, index) => <Streak key={d} d={d} delay={at(1100 + index * 200)} duration={3800} />)}
+                        <Streak d={ROOF_CREST} kind="crest" delay={at(4500)} duration={2600} />
+                        <path className="scene-flow__rim" d={ROOF_RIM} style={{ '--flow-delay': `${at(4700)}ms` }} />
+                        <path className="scene-flow__strip" d={LIGHT_STRIP} style={{ '--flow-delay': `${at(4600)}ms` }} />
                     </g>
                 )}
 
