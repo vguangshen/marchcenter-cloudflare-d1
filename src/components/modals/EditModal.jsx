@@ -12,6 +12,8 @@ import { api } from '../../utils/api';
 import { notify } from '../../utils/uiFeedback';
 import { getNowString, incrementPermissionTime, inputTimeFromStored, storedTimeFromInput } from '../../utils/permissionTime';
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
+import { DEFAULT_CARD_STYLE, normalizeCardStyle } from '../../constants/cardStyles';
+import CardStylePicker from './CardStylePicker';
 import { matchAccountApiService, matchPlatformDatabase, platformIdentity } from '../../utils/databaseAutoMatch';
 import {
     ACCOUNT_SSO_METHODS, CLASS_TYPE_METHODS, PASSWORD_ALGORITHM_OPTIONS,
@@ -30,6 +32,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
         description: '',
         color: 'blue',
         logoBackground: 'transparent',
+        cardStyle: DEFAULT_CARD_STYLE,
         customIcon: '',
         unlockTime: '',
         lockTime: '',
@@ -142,6 +145,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                 description: data.description ?? '',
                 color: data.color ?? 'blue',
                 logoBackground: data.logoBackground ?? 'transparent',
+                cardStyle: normalizeCardStyle(data.cardStyle),
                 customIcon: data.customIcon ?? '',
                 unlockTime: inputTimeFromStored(data.unlockTime),
                 lockTime: inputTimeFromStored(data.lockTime),
@@ -1265,6 +1269,15 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                             />
                         </div>
                     </div>
+
+                    {/* 9. 卡片样式 */}
+                    <CardStylePicker
+                        value={formData.cardStyle}
+                        onChange={cardStyle => setFormData(previous => ({ ...previous, cardStyle }))}
+                        color={formData.color}
+                        title={formData.title}
+                        description={formData.description}
+                    />
                 </div>
 
                 {/* 底部按钮 */}

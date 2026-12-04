@@ -160,8 +160,12 @@ function adminEntrySelection(data, previousEncrypted = '') {
     };
 }
 
+// Card styles the dashboard can draw (src/constants/cardStyles.js); anything else is glass.
+const CARD_STYLES = new Set(['glass', 'solid', 'gradient', 'outline', 'neon', 'ticket']);
+const cardStyleOf = value => (CARD_STYLES.has(value) ? value : 'glass');
+
 function publicCompetitionMutation(data, extra = {}) {
-    const result = { ...data, ...extra };
+    const result = { ...data, ...extra, cardStyle: cardStyleOf(data.cardStyle) };
     delete result.adminEntryPassword;
     return result;
 }
@@ -203,7 +207,7 @@ router.get("/", authMiddleware, async (req, res) => {
         const query = `
                 SELECT
                     c.id, c.title, c.subtitle, c.url, c.category, c.status_text AS statusText,
-                    c.description, c.color, c.custom_icon AS customIcon, c.logo_background AS logoBackground,
+                    c.description, c.color, c.custom_icon AS customIcon, c.logo_background AS logoBackground, c.card_style AS cardStyle,
                     c.unlock_time AS unlockTime, c.lock_time AS lockTime, c.custom_prompt AS customPrompt,
                     c.sso_config_id AS ssoConfigId, c.sso_method AS ssoMethod, c.class_type AS classType,
                     c.account_api_id AS accountApiId, c.account_db_provider AS accountDbProvider, c.account_db_name AS accountDbName,
@@ -391,10 +395,11 @@ router.post("/", authMiddleware, adminOnly, async (req, res) => {
             'crossBorderCommerce', 'enterpriseManagement'].includes(d.ssoMethod)
             && [1, 2, 3].includes(Number(d.classType)) ? Number(d.classType) : null;
         const [result] = await pool.query(
-            `INSERT INTO competitions (title, subtitle, url, category, status_text, description, color, custom_icon, logo_background, unlock_time, lock_time, custom_prompt, sso_config_id, sso_method, class_type, account_api_id, account_db_provider, account_db_name, account_table_name, account_username_column, account_password_column, account_password_algorithm, manual_credential_enabled, restore_original_password_before_sso, restore_original_password_ciphertext, admin_entry_enabled, admin_entry_credentials, class_delete_mapping, paas_v2_plug_flag, paas_v2_answer_type, paas_v2_software_unique, paas_v2_cover, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+            `INSERT INTO competitions (title, subtitle, url, category, status_text, description, color, custom_icon, logo_background, card_style, unlock_time, lock_time, custom_prompt, sso_config_id, sso_method, class_type, account_api_id, account_db_provider, account_db_name, account_table_name, account_username_column, account_password_column, account_password_algorithm, manual_credential_enabled, restore_original_password_before_sso, restore_original_password_ciphertext, admin_entry_enabled, admin_entry_credentials, class_delete_mapping, paas_v2_plug_flag, paas_v2_answer_type, paas_v2_software_unique, paas_v2_cover, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
             [
                 d.title, d.subtitle, d.url, d.category, d.statusText, d.description, d.color, d.customIcon,
                 d.logoBackground || 'transparent',
+                cardStyleOf(d.cardStyle),
                 times.unlockTime,
                 times.lockTime,
                 d.customPrompt, effectiveSsoConfigId, d.ssoMethod || null, classType, accountDb.apiId, accountDb.provider, accountDb.name, accountDb.table, accountDb.usernameColumn, accountDb.passwordColumn, accountDb.passwordAlgorithm, accountDb.manualCredentialEnabled, accountDb.restoreOriginalPasswordBeforeSso, storedRestoreCiphertext, adminEntry.enabled, adminEntry.encrypted, classDeleteSelection(d), d.paasV2PlugFlag || null, d.ssoMethod === 'paasV2' ? PAAS_V2_ANSWER_TYPE : d.paasV2AnswerType || null, d.paasV2SoftwareUnique || null, d.paasV2Cover || null
@@ -455,9 +460,10 @@ router.put("/:id", authMiddleware, adminOnly, async (req, res) => {
             ...clearTaskState,
             [`DELETE FROM user_platform_account_status WHERE competition_id = ? AND EXISTS (
                 SELECT 1 FROM competitions WHERE id = ? AND (${changedPlatform}))`, [id, id, ...platformBinding]],
-            [`UPDATE competitions SET title=?, subtitle=?, url=?, category=?, status_text=?, description=?, color=?, custom_icon=?, logo_background=?, unlock_time=?, lock_time=?, custom_prompt=?, sso_config_id=?, sso_method=?, class_type=?, account_api_id=?, account_db_provider=?, account_db_name=?, account_table_name=?, account_username_column=?, account_password_column=?, account_password_algorithm=?, manual_credential_enabled=?, restore_original_password_before_sso=?, restore_original_password_ciphertext=?, admin_entry_enabled=?, admin_entry_credentials=?, class_delete_mapping=?, paas_v2_plug_flag=?, paas_v2_answer_type=?, paas_v2_software_unique=?, paas_v2_cover=? WHERE id=?`, [
+            [`UPDATE competitions SET title=?, subtitle=?, url=?, category=?, status_text=?, description=?, color=?, custom_icon=?, logo_background=?, card_style=?, unlock_time=?, lock_time=?, custom_prompt=?, sso_config_id=?, sso_method=?, class_type=?, account_api_id=?, account_db_provider=?, account_db_name=?, account_table_name=?, account_username_column=?, account_password_column=?, account_password_algorithm=?, manual_credential_enabled=?, restore_original_password_before_sso=?, restore_original_password_ciphertext=?, admin_entry_enabled=?, admin_entry_credentials=?, class_delete_mapping=?, paas_v2_plug_flag=?, paas_v2_answer_type=?, paas_v2_software_unique=?, paas_v2_cover=? WHERE id=?`, [
                 d.title, d.subtitle, d.url, d.category, d.statusText, d.description, d.color, d.customIcon,
                 d.logoBackground || 'transparent',
+                cardStyleOf(d.cardStyle),
                 times.unlockTime,
                 times.lockTime,
                 d.customPrompt, effectiveSsoConfigId, ssoMethod, classType, accountDb.apiId, accountDb.provider, accountDb.name, accountDb.table, accountDb.usernameColumn, accountDb.passwordColumn, accountDb.passwordAlgorithm, accountDb.manualCredentialEnabled, accountDb.restoreOriginalPasswordBeforeSso, storedRestoreCiphertext, adminEntry.enabled, adminEntry.encrypted, classDeleteSelection(d), plugFlag, answerType, softwareUnique, d.paasV2Cover || null,

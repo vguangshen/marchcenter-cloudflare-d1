@@ -1147,14 +1147,14 @@ body {
 .contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-glass:hover .contest-card-title,
 .contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-glass:focus-within .contest-card-title,
 .contest-card-title:focus-visible {
-    color: rgb(var(--contest-theme-rgb, 59 130 246));
+    color: var(--contest-card-title-hover, rgb(var(--contest-theme-rgb, 59 130 246)));
 }
 
 .dark .contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-glass:hover .contest-card-title,
 .dark .contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-glass:focus-within .contest-card-title,
 .dark .contest-card-title:focus-visible {
-    color: rgb(var(--contest-theme-rgb, 129 140 248));
-    filter: brightness(1.28) saturate(0.9);
+    color: var(--contest-card-title-hover, rgb(var(--contest-theme-rgb, 129 140 248)));
+    filter: var(--contest-card-title-hover-filter, brightness(1.28) saturate(0.9));
 }
 
 /* 深色卡片本身已有足够遮罩，不再重复采样整块壁纸。 */
@@ -1163,6 +1163,284 @@ body {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
 }
+
+/* ---------------------------------------------------------------------------
+   Card styles (卡片样式). 毛玻璃 (glass) is the rules above; each other style
+   repaints the same surface layer (::before), border and text so every
+   card feature — menus, overlays, holiday skins — keeps working. Previews in
+   the card editor use the same classes on a smaller card.
+   --------------------------------------------------------------------------- */
+.contest-card-style--solid,
+.contest-card-style--gradient,
+.contest-card-style--outline,
+.contest-card-style--neon,
+.contest-card-style--ticket {
+    --contest-card-radius: 24px;
+}
+.contest-card-glass.contest-card-style--solid::before,
+.contest-card-glass.contest-card-style--gradient::before,
+.contest-card-glass.contest-card-style--outline::before,
+.contest-card-glass.contest-card-style--neon::before,
+.contest-card-glass.contest-card-style--ticket::before {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    clip-path: inset(0 round var(--contest-card-radius));
+    -webkit-clip-path: inset(0 round var(--contest-card-radius));
+}
+
+/* 实底: an opaque, quiet surface for the most legible card. */
+.contest-card-glass.contest-card-style--solid {
+    border-color: rgb(15 23 42 / .08);
+    box-shadow: 0 1px 2px rgb(15 23 42 / .05), 0 10px 26px rgb(15 23 42 / .08);
+}
+.contest-card-glass.contest-card-style--solid::before { background: #fff; }
+.contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-glass.contest-card-style--solid:hover {
+    border-color: rgb(var(--contest-theme-rgb) / .4);
+    box-shadow: 0 2px 4px rgb(15 23 42 / .06), 0 16px 34px rgb(15 23 42 / .12);
+}
+.dark .contest-card-glass.contest-card-style--solid { border-color: rgb(255 255 255 / .07); box-shadow: 0 12px 30px rgb(0 0 0 / .35); }
+.dark .contest-card-glass.contest-card-style--solid::before { background: #172033; }
+
+/* 渐变: the theme colour fills the card; text turns white. */
+.contest-card-glass.contest-card-style--gradient {
+    --contest-card-title-hover: #fff;
+    --contest-card-title-hover-filter: none;
+    border-color: rgb(255 255 255 / .24);
+    box-shadow: 0 14px 34px rgb(var(--contest-theme-rgb) / .38);
+}
+.contest-card-glass.contest-card-style--gradient::before {
+    background:
+        radial-gradient(120% 90% at 0% 0%, rgb(255 255 255 / .3), transparent 55%),
+        radial-gradient(80% 70% at 100% 100%, rgb(15 23 42 / .22), transparent 60%),
+        linear-gradient(140deg, rgb(var(--contest-theme-rgb)) 0%, color-mix(in oklab, rgb(var(--contest-theme-rgb)) 70%, #1e1b4b) 100%);
+}
+.dark .contest-card-glass.contest-card-style--gradient::before {
+    background:
+        radial-gradient(120% 90% at 0% 0%, rgb(255 255 255 / .18), transparent 55%),
+        linear-gradient(140deg, color-mix(in oklab, rgb(var(--contest-theme-rgb)) 86%, #0f172a) 0%, color-mix(in oklab, rgb(var(--contest-theme-rgb)) 58%, #0f172a) 100%);
+}
+.contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-glass.contest-card-style--gradient:hover {
+    border-color: rgb(255 255 255 / .42);
+    box-shadow: 0 18px 42px rgb(var(--contest-theme-rgb) / .5);
+}
+.contest-card-style--gradient .contest-card-title,
+.dark .contest-card-style--gradient .contest-card-title { color: #fff; }
+.contest-card-style--gradient .contest-card-desc,
+.dark .contest-card-style--gradient .contest-card-desc { color: rgb(255 255 255 / .8); }
+.contest-card-style--gradient .contest-card-footer,
+.dark .contest-card-style--gradient .contest-card-footer { border-color: rgb(255 255 255 / .24); }
+.contest-card-style--gradient .contest-card-status {
+    border-color: rgb(255 255 255 / .35);
+    background: rgb(255 255 255 / .18);
+    color: #fff;
+}
+
+/* 描边: a light card drawn by a theme-coloured line and a short top tab. */
+.contest-card-glass.contest-card-style--outline {
+    border: 1.5px solid rgb(var(--contest-theme-rgb) / .55);
+    box-shadow: 0 6px 18px rgb(var(--contest-theme-rgb) / .1);
+}
+.contest-card-glass.contest-card-style--outline::before { background: rgb(255 255 255 / .94); }
+.contest-card-glass.contest-card-style--outline::after {
+    content: '';
+    position: absolute;
+    top: -1.5px;
+    left: 22px;
+    width: 46px;
+    height: 4px;
+    border-radius: 0 0 4px 4px;
+    background: rgb(var(--contest-theme-rgb));
+    pointer-events: none;
+}
+.contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-glass.contest-card-style--outline:hover {
+    border-color: rgb(var(--contest-theme-rgb));
+    box-shadow: 0 10px 26px rgb(var(--contest-theme-rgb) / .18);
+}
+.dark .contest-card-glass.contest-card-style--outline::before { background: rgb(15 23 42 / .9); }
+.contest-card-style--outline .contest-card-footer { border-color: rgb(var(--contest-theme-rgb) / .18); }
+
+/* 霓虹: a dark card with a glowing theme-coloured edge, in light and dark. */
+.contest-card-glass.contest-card-style--neon {
+    --contest-card-title-hover: color-mix(in srgb, rgb(var(--contest-theme-rgb)) 45%, #fff);
+    --contest-card-title-hover-filter: none;
+    border-color: rgb(var(--contest-theme-rgb) / .8);
+    box-shadow:
+        0 0 0 1px rgb(var(--contest-theme-rgb) / .18),
+        0 0 16px rgb(var(--contest-theme-rgb) / .42),
+        0 0 44px rgb(var(--contest-theme-rgb) / .2);
+}
+.contest-card-glass.contest-card-style--neon::before,
+.dark .contest-card-glass.contest-card-style--neon::before {
+    background:
+        radial-gradient(90% 70% at 100% 0%, rgb(var(--contest-theme-rgb) / .24), transparent 62%),
+        radial-gradient(70% 60% at 0% 100%, rgb(var(--contest-theme-rgb) / .12), transparent 60%),
+        #0b1020;
+}
+.contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-glass.contest-card-style--neon:hover {
+    border-color: rgb(var(--contest-theme-rgb));
+    box-shadow:
+        0 0 0 1px rgb(var(--contest-theme-rgb) / .3),
+        0 0 22px rgb(var(--contest-theme-rgb) / .6),
+        0 0 60px rgb(var(--contest-theme-rgb) / .3);
+}
+.contest-card-style--neon .contest-card-title,
+.dark .contest-card-style--neon .contest-card-title {
+    color: #f8fafc;
+    text-shadow: 0 0 14px rgb(var(--contest-theme-rgb) / .6);
+}
+.contest-card-style--neon .contest-card-desc,
+.dark .contest-card-style--neon .contest-card-desc { color: #94a3b8; }
+.contest-card-style--neon .contest-card-footer,
+.dark .contest-card-style--neon .contest-card-footer { border-color: rgb(var(--contest-theme-rgb) / .28); }
+.contest-card-style--neon .contest-card-status {
+    border-color: rgb(var(--contest-theme-rgb) / .5);
+    background: rgb(var(--contest-theme-rgb) / .14);
+    color: color-mix(in srgb, rgb(var(--contest-theme-rgb)) 55%, #fff);
+}
+
+/* 票券: a paper ticket with a coloured stub, notches and a torn line above
+   the actions. --ticket-cut is the notch height from the bottom edge. */
+.contest-card-style--ticket {
+    --ticket-cut: 61px;
+    --ticket-notch: 10px;
+    --ticket-mask:
+        radial-gradient(circle var(--ticket-notch) at 0 calc(100% - var(--ticket-cut)), transparent 97%, #000) left / 51% 100% no-repeat,
+        radial-gradient(circle var(--ticket-notch) at 100% calc(100% - var(--ticket-cut)), transparent 97%, #000) right / 51% 100% no-repeat;
+}
+.contest-card-glass.contest-card-style--ticket {
+    border-color: transparent;
+    box-shadow: 0 10px 26px rgb(15 23 42 / .08);
+}
+.contest-card-glass.contest-card-style--ticket::before {
+    background:
+        linear-gradient(90deg, rgb(var(--contest-theme-rgb)) 0 7px, transparent 7px),
+        radial-gradient(120% 80% at 100% 0%, rgb(var(--contest-theme-rgb) / .08), transparent 60%),
+        #fffdf8;
+    -webkit-mask: var(--ticket-mask);
+    mask: var(--ticket-mask);
+}
+.contest-card-glass.contest-card-style--ticket::after {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border: 1px solid rgb(var(--contest-theme-rgb) / .3);
+    border-radius: inherit;
+    -webkit-mask: var(--ticket-mask);
+    mask: var(--ticket-mask);
+    pointer-events: none;
+}
+.contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-glass.contest-card-style--ticket:hover {
+    border-color: transparent;
+    box-shadow: 0 14px 32px rgb(15 23 42 / .12);
+}
+.contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-glass.contest-card-style--ticket:hover::after {
+    border-color: rgb(var(--contest-theme-rgb) / .6);
+}
+.dark .contest-card-glass.contest-card-style--ticket { box-shadow: 0 12px 30px rgb(0 0 0 / .35); }
+.dark .contest-card-glass.contest-card-style--ticket::before {
+    background:
+        linear-gradient(90deg, rgb(var(--contest-theme-rgb)) 0 7px, transparent 7px),
+        radial-gradient(120% 80% at 100% 0%, rgb(var(--contest-theme-rgb) / .14), transparent 60%),
+        #1b2334;
+}
+.contest-card-style--ticket .contest-card-footer {
+    margin-inline: -10px;
+    padding-inline: 10px;
+    border-top: 1.5px dashed rgb(var(--contest-theme-rgb) / .38);
+}
+
+/* 卡片样式 picker in the competition editor: each option is a small card
+   built from the classes above, over a patch of wallpaper. */
+.card-style-picker {
+    padding-top: 20px;
+    border-top: 1px solid rgb(148 163 184 / .2);
+}
+.card-style-option {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 6px;
+    padding: 5px 5px 7px;
+    border: 1.5px solid transparent;
+    border-radius: 18px;
+    text-align: left;
+    transition: border-color 160ms ease, background-color 160ms ease, transform 200ms cubic-bezier(.22, 1, .36, 1);
+}
+.card-style-option:hover { transform: translateY(-2px); background: rgb(148 163 184 / .08); }
+.card-style-option[data-active] {
+    border-color: rgb(var(--system-accent-rgb) / .55);
+    background: rgb(var(--system-accent-rgb) / .07);
+}
+.card-style-option:focus-visible { outline: 2px solid rgb(var(--system-accent-rgb) / .7); outline-offset: 2px; }
+.card-style-option__stage {
+    display: block;
+    padding: 12px 11px;
+    border-radius: 14px;
+    background:
+        repeating-linear-gradient(-28deg, transparent 0 9px, rgb(99 102 241 / .22) 9px 10px),
+        radial-gradient(60% 70% at 15% 20%, rgb(56 189 248 / .6), transparent 70%),
+        radial-gradient(55% 60% at 90% 85%, rgb(236 72 153 / .4), transparent 70%),
+        linear-gradient(160deg, #e0f2fe, #f5f3ff 55%, #fdf2f8);
+}
+.dark .card-style-option__stage {
+    background:
+        repeating-linear-gradient(-28deg, transparent 0 9px, rgb(148 163 184 / .14) 9px 10px),
+        radial-gradient(60% 70% at 15% 20%, rgb(56 189 248 / .25), transparent 70%),
+        radial-gradient(55% 60% at 90% 85%, rgb(236 72 153 / .18), transparent 70%),
+        linear-gradient(160deg, #0f172a, #1e1b4b);
+}
+.card-style-option__label {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    color: #475569;
+    font-size: 12px;
+    font-weight: 800;
+}
+.card-style-option[data-active] .card-style-option__label { color: rgb(var(--system-accent-rgb)); }
+.dark .card-style-option__label { color: #cbd5e1; }
+
+.card-style-preview {
+    --contest-card-radius: 12px;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 8px 9px 7px;
+    border-radius: 12px;
+    pointer-events: none;
+}
+.card-style-preview.contest-card-glass::before {
+    clip-path: inset(0 round 12px);
+    -webkit-clip-path: inset(0 round 12px);
+}
+.card-style-preview__top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; }
+.card-style-preview__logo { width: 16px; height: 16px; border-radius: 5px; }
+.card-style-preview__status { padding: 0 4px; border-radius: 4px; font-size: 7px; font-weight: 700; line-height: 11px; }
+.card-style-preview__title,
+.card-style-preview__desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-style-preview__title { font-size: 10px; font-weight: 900; line-height: 13px; }
+.card-style-preview__desc { font-size: 8px; font-weight: 500; line-height: 11px; }
+.card-style-preview__footer { display: flex; justify-content: space-between; margin-top: 3px; padding-top: 5px; }
+.card-style-preview__pill { height: 8px; border-radius: 3px; }
+.card-style-preview__pill--guide { width: 18px; background: rgb(99 102 241 / .22); }
+.card-style-preview__pill--role { width: 32px; background: rgb(59 130 246 / .28); }
+.card-style-preview.contest-card-style--gradient .card-style-preview__pill,
+.card-style-preview.contest-card-style--neon .card-style-preview__pill { background: rgb(255 255 255 / .3); }
+.card-style-preview.contest-card-style--outline::after { left: 10px; width: 22px; height: 3px; }
+.card-style-preview.contest-card-style--ticket { --ticket-cut: 20px; --ticket-notch: 5px; }
+.card-style-preview.contest-card-style--ticket::before {
+    background:
+        linear-gradient(90deg, rgb(var(--contest-theme-rgb)) 0 4px, transparent 4px),
+        #fffdf8;
+}
+.dark .card-style-preview.contest-card-style--ticket::before {
+    background:
+        linear-gradient(90deg, rgb(var(--contest-theme-rgb)) 0 4px, transparent 4px),
+        #1b2334;
+}
+.card-style-preview.contest-card-style--ticket .contest-card-footer { margin-inline: -4px; padding-inline: 4px; border-top-width: 1px; }
 
 /* 操作按钮的深色悬停反馈使用稳定的语义类，而不是只依赖动态 Tailwind
    类名。拆分卡片后按钮仍保持原有浅色表面，指针/键盘聚焦时明确进入深色

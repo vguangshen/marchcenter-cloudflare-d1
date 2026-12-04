@@ -6,6 +6,7 @@ import {
     KeyRound, Copy, ChevronDown, Loader2
 } from 'lucide-react';
 import { THEMES } from '../../constants/themes';
+import { normalizeCardStyle } from '../../constants/cardStyles';
 import { SYSTEM_ICONS } from '../../constants/icons';
 import { confirmAction } from '../../utils/uiFeedback';
 import { ConnectorLine, StepItem, STEP_HEIGHT, TOTAL_ITEM_HEIGHT } from './CompetitionLaunchProgress';
@@ -163,6 +164,7 @@ const ContestCard = ({
 }) => {
     const theme = THEMES[link.color || 'blue'] || THEMES.blue;
     const cardSurfaceMode = link.color === 'transparent' ? 'transparent' : link.color === 'white' ? 'white' : 'tinted';
+    const cardStyle = normalizeCardStyle(link.cardStyle);
     const logoTheme = THEMES[link.logoBackground] || null;
     const hasWhiteLogoBackground = link.logoBackground === 'white';
     const [studentMenuOpen, setStudentMenuOpen] = useState(false);
@@ -724,7 +726,7 @@ const ContestCard = ({
                     ${isDragonBoat ? 'overflow-visible bg-[#f0fdf4] shadow-xl shadow-emerald-500/10 border-2 border-emerald-100' : ''}
                     ${isYuanxiao ? 'overflow-visible bg-[#fff0f5] shadow-xl shadow-pink-500/10 border-2 border-pink-100' : ''}
                     ${isQingming ? 'overflow-visible bg-[#f8fafc] shadow-xl shadow-slate-400/20 border border-slate-300/60' : ''} // 🌧️ 清明：水墨灰白风格
-                    ${!isChristmas && !isLunar && !isHalloween && !isMidAutumn && !isDragonBoat && !isYuanxiao && !isQingming ? `contest-card-glass contest-card-surface--${cardSurfaceMode} overflow-visible` : ''}
+                    ${!isChristmas && !isLunar && !isHalloween && !isMidAutumn && !isDragonBoat && !isYuanxiao && !isQingming ? `contest-card-glass contest-card-surface--${cardSurfaceMode} contest-card-style--${cardStyle} overflow-visible` : ''}
                 `}
             >
                 {/* 🎄 圣诞皮肤层 */}
@@ -1016,7 +1018,7 @@ const ContestCard = ({
                             {renderIcon()}
                         </div>
                         <div className="flex items-center gap-1.5">
-                            <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border ${theme.soft}
+                            <span className={`contest-card-status px-2.5 py-1 rounded-lg text-[10px] font-bold border ${theme.soft}
                                 ${isLunar ? '!bg-red-50 !text-red-700 !border-red-200' : ''}
                                 ${isHalloween ? '!bg-slate-800 !text-orange-400 !border-purple-800' : ''}
                                 ${isMidAutumn ? '!bg-blue-900/50 !text-blue-200 !border-blue-700' : ''}
@@ -1048,7 +1050,7 @@ const ContestCard = ({
                         `}>
                             {link.title}
                         </h3>
-                        {link.description?.trim() && <p className={`line-clamp-2 text-xs leading-4
+                        {link.description?.trim() && <p className={`contest-card-desc line-clamp-2 text-xs leading-4
                             ${isChristmas ? 'text-slate-600 font-bold' : ''}
                             ${isLunar ? 'text-red-800/70 font-medium' : ''}
                             ${isHalloween ? 'text-purple-300/80 font-medium' : ''}
@@ -1062,7 +1064,7 @@ const ContestCard = ({
                         </p>}
                     </div>
 
-                    <div className={`relative z-10 mt-auto flex items-center justify-between border-t pt-3
+                    <div className={`contest-card-footer relative z-10 mt-auto flex items-center justify-between border-t pt-3
                         ${isChristmas ? 'border-red-100' : ''}
                         ${isLunar ? 'border-red-200/50' : ''}
                         ${isHalloween ? 'border-purple-800/50' : ''}
