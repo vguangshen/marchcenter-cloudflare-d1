@@ -374,6 +374,16 @@ export const revokeSession = (token) => {
     }).then(response => response.body?.cancel(), () => {});
 };
 
+/** Best-effort end of an impersonated session; survives the page reload that follows. */
+export const stopImpersonationSession = (token) => {
+    if (!token) return Promise.resolve();
+    return fetch(resolveUrl('/auth/impersonate/stop'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        keepalive: true
+    }).then(response => response.body?.cancel(), () => {});
+};
+
 export const onTokenRotated = (listener) => {
     window.addEventListener(TOKEN_ROTATED_EVENT, listener);
     return () => window.removeEventListener(TOKEN_ROTATED_EVENT, listener);

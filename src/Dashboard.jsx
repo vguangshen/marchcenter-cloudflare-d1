@@ -73,6 +73,7 @@ const AiGuideModal = lazy(() => import('./components/modals/AiGuideModal'));
 const EditGiftModal = lazy(() => import('./components/modals/EditGiftModal'));
 const ProfileModal = lazy(() => import('./components/modals/ProfileModal'));
 const TicketCenter = lazy(() => import('./components/tickets/TicketCenter'));
+const ImpersonateDialog = lazy(() => import('./components/impersonation/ImpersonateDialog'));
 const ContestCard = lazy(() => import('./components/cards/ContestCard'));
 const AgentTaskCard = lazy(() => import('./components/cards/AgentTaskCard'));
 const CATEGORY_FLIP_ID = 'category-flip';
@@ -81,7 +82,8 @@ const CardLoadingNotice = () => <div className="min-h-[190px] rounded-3xl border
 export default function Dashboard({ auth, site, appearance }) {
     const {
         currentUser, token, authStatus, isNavbarTransitioning, completeNavbarTransition,
-        refreshCurrentUser, updateCurrentUser, isAdmin, canManageUsers, handleLogout
+        refreshCurrentUser, updateCurrentUser, isAdmin, canManageUsers, handleLogout,
+        isImpersonating, startImpersonation
     } = auth;
     const { siteConfig, siteConfigLoadError, fetchSiteConfig, persistSiteConfig } = site;
     const {
@@ -230,6 +232,7 @@ export default function Dashboard({ auth, site, appearance }) {
     // Modals
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isCompetitionEventsOpen, setIsCompetitionEventsOpen] = useState(false);
+    const [isImpersonateOpen, setIsImpersonateOpen] = useState(false);
     const [isTaskAppModalOpen, setIsTaskAppModalOpen] = useState(false);
     const [taskAppSoftwareUnique, setTaskAppSoftwareUnique] = useState('');
     const [platformToEdit, setPlatformToEdit] = useState('');
@@ -1004,6 +1007,7 @@ export default function Dashboard({ auth, site, appearance }) {
                     onOpenTickets={() => setIsTicketCenterOpen(true)}
                     onStartCompetition={canManageCompetitionEvents ? () => setIsCompetitionEventsOpen(true) : undefined}
                     onOpenUsers={() => { setSettingsTab('users'); navigatePage('settings'); }}
+                    onImpersonate={isAdmin && !isImpersonating ? () => setIsImpersonateOpen(true) : undefined}
                 />
 
                 <div ref={pageStage} className="dashboard-view-stage flex-grow">
@@ -1307,6 +1311,9 @@ export default function Dashboard({ auth, site, appearance }) {
             )}
 
             <Suspense key={`windows:${currentUserId}:${currentUserRole}`} fallback={<ModalLoadingNotice />}>
+                <WindowTransition>{isAdmin && isImpersonateOpen && (
+                    <ImpersonateDialog onClose={() => setIsImpersonateOpen(false)} onStart={startImpersonation} />
+                )}</WindowTransition>
                 <WindowTransition>{canManageCompetitionEvents && isCompetitionEventsOpen && (
                     <CompetitionEventsManager key={currentUserId} onClose={() => setIsCompetitionEventsOpen(false)}
                         onEnterTeacher={event => handleOpenCompetition(

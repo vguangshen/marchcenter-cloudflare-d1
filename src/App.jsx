@@ -18,6 +18,7 @@ import { getTabToken } from './utils/tabSession';
 import { notify } from './utils/uiFeedback';
 import { CACHED_SITE_CONFIG_KEY, normalizeUiThemeSettings, patchUiThemeSettings, readStoredJson } from './utils/uiThemeSettings';
 import { mark, measure } from './utils/startupPerf';
+import ImpersonationBanner from './components/impersonation/ImpersonationBanner';
 
 // Once the chunk has loaded, render the component directly: React.lazy would
 // still suspend for one tick and flash the loading card right after the login
@@ -256,6 +257,7 @@ export default function App() {
                     onLogout={auth.handleLogout}
                     onComplete={() => notify('密码已更新，欢迎回来', 'success')}
                 /></WindowTransition>
+                <ImpersonationBanner user={currentUser} onExit={auth.exitImpersonation} />
             </div>
         );
     }
@@ -275,6 +277,7 @@ export default function App() {
                 onUserUpdated={handleSecurityProfileUpdated}
                 onPasswordChanged={() => notify('密码已更新', 'success')}
             />
+            <ImpersonationBanner user={currentUser} onExit={auth.exitImpersonation} />
         </>
     );
 }

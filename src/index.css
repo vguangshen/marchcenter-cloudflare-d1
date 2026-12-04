@@ -5848,3 +5848,254 @@ html { scroll-padding-top: 6rem; }
   /* Settings pages carry long hints; keep them readable on a phone. */
   .settings-surface .text-\[10px\] { font-size: 11.5px; }
 }
+
+/* ── 模拟账号 (super-administrator impersonation) ────────────────────────────
+   While impersonating, the page is exactly what the account sees. The only
+   additions are a thin amber frame around the window and a floating pill at
+   the bottom with the account, the time left and the way back. Both sit above
+   every dialog but below toasts, and the frame never takes pointer events. */
+.impersonation-frame {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  border: 2px solid rgb(245 158 11 / .85);
+  box-shadow: inset 0 0 24px rgb(245 158 11 / .18);
+  pointer-events: none;
+}
+.impersonation-pill {
+  position: fixed;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: 50%;
+  z-index: 1100;
+  display: flex;
+  max-width: calc(100vw - 24px);
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 8px;
+  border: 1px solid rgb(245 158 11 / .45);
+  border-radius: 999px;
+  background: rgb(255 251 235 / .94);
+  box-shadow: 0 16px 34px -12px rgb(120 53 15 / .45), 0 2px 6px rgb(15 23 42 / .08);
+  color: #78350f;
+  font-size: 13px;
+  backdrop-filter: blur(14px);
+  transform: translateX(-50%);
+  animation: impersonation-pill-in 420ms cubic-bezier(.16, 1, .3, 1) both;
+}
+.dark .impersonation-pill {
+  border-color: rgb(251 191 36 / .4);
+  background: rgb(41 28 8 / .92);
+  color: #fde68a;
+}
+.impersonation-pill__icon {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  place-items: center;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #fff;
+}
+.impersonation-pill__icon svg { width: 17px; height: 17px; }
+.impersonation-pill__text {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 6px;
+}
+.impersonation-pill__label { flex-shrink: 0; font-weight: 600; opacity: .8; }
+.impersonation-pill__name {
+  min-width: 0;
+  max-width: 16rem;
+  overflow: hidden;
+  font-weight: 900;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.impersonation-pill__role {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgb(245 158 11 / .16);
+  font-size: 11px;
+  font-weight: 800;
+}
+.impersonation-pill__time {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 700;
+  opacity: .75;
+}
+.impersonation-pill__exit {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: #b45309;
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background-color 150ms ease, transform 150ms ease;
+}
+.impersonation-pill__exit svg { width: 14px; height: 14px; }
+.impersonation-pill__exit:hover { background: #92400e; }
+.impersonation-pill__exit:active { transform: scale(.97); }
+.impersonation-pill__exit:focus-visible { outline: 2px solid #f59e0b; outline-offset: 2px; }
+.impersonation-pill__exit:disabled { opacity: .7; cursor: progress; }
+@keyframes impersonation-pill-in {
+  from { opacity: 0; transform: translate(-50%, 16px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+@media (width < 560px) {
+  .impersonation-pill__label,
+  .impersonation-pill__time { display: none; }
+  .impersonation-pill__name { max-width: 9rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .impersonation-pill { animation: none; }
+}
+
+.impersonate-dialog__icon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  place-items: center;
+  border-radius: 13px;
+  background: rgb(245 158 11 / .14);
+  color: #b45309;
+}
+.dark .impersonate-dialog__icon { color: #fbbf24; }
+.impersonate-dialog__submit-label {
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.impersonate-search {
+  position: relative;
+  display: block;
+}
+.impersonate-search__icon,
+.impersonate-search__spinner {
+  position: absolute;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  margin-top: -8px;
+  color: #94a3b8;
+  pointer-events: none;
+}
+.impersonate-search__icon { left: 14px; }
+.impersonate-search__spinner { right: 14px; }
+.impersonate-search__input {
+  width: 100%;
+  height: 46px;
+  padding: 0 40px 0 40px;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 600;
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+.impersonate-search__input:focus {
+  border-color: rgb(var(--system-accent-rgb) / .55);
+  background: #fff;
+  box-shadow: 0 0 0 4px rgb(var(--system-accent-rgb) / .12);
+}
+.dark .impersonate-search__input { border-color: #334155; background: #0f172a; color: #f1f5f9; }
+.dark .impersonate-search__input:focus { background: #0b1220; }
+.impersonate-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 800;
+}
+.impersonate-list {
+  display: grid;
+  gap: 4px;
+}
+.impersonate-account {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  color: #0f172a;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+.dark .impersonate-account { color: #f1f5f9; }
+.impersonate-account:hover:not(:disabled) { background: rgb(var(--system-accent-rgb) / .07); }
+.impersonate-account[data-selected] {
+  border-color: rgb(var(--system-accent-rgb) / .45);
+  background: rgb(var(--system-accent-rgb) / .09);
+}
+.impersonate-account:focus-visible { outline: 2px solid rgb(var(--system-accent-rgb) / .7); outline-offset: 1px; }
+.impersonate-account:disabled { cursor: not-allowed; opacity: .5; }
+.impersonate-account__avatar {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  border-radius: 999px;
+  background: rgb(var(--system-accent-rgb) / .14);
+  color: rgb(var(--system-accent-rgb));
+  font-size: 14px;
+  font-weight: 900;
+}
+.impersonate-account__name,
+.impersonate-account__meta {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.impersonate-account__name { font-size: 14px; font-weight: 800; }
+.impersonate-account__meta { margin-top: 1px; color: #64748b; font-size: 12px; }
+.impersonate-account__role {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 800;
+}
+.dark .impersonate-account__role { background: #1e293b; color: #cbd5e1; }
+.impersonate-empty {
+  padding: 14px 4px;
+  color: #64748b;
+  font-size: 13px;
+  text-align: center;
+}
+.impersonate-notice {
+  display: flex;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid rgb(245 158 11 / .3);
+  border-radius: 14px;
+  background: rgb(254 243 199 / .55);
+  color: #92400e;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.impersonate-notice svg { margin-top: 3px; }
+.impersonate-notice ul { display: grid; gap: 2px; }
+.dark .impersonate-notice { border-color: rgb(251 191 36 / .25); background: rgb(120 53 15 / .2); color: #fcd34d; }
+.impersonate-error { color: #dc2626; font-size: 13px; font-weight: 700; }

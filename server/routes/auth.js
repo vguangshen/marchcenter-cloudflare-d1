@@ -1,6 +1,6 @@
 import express from '../compat/express.js';
 import pool from "../config/db.js";
-import { authMiddleware, getJwtSecret } from "../middleware/auth.js";
+import { adminOnly, authMiddleware, getJwtSecret } from "../middleware/auth.js";
 import { normalizeRole, ROLES } from "../utils/roleAccess.js";
 import { ADMIN_RESET_DEFAULT_PASSWORD, hashPassword, verifyPassword } from "../utils/password.js";
 import { sessionTokenHash, signToken } from "../utils/token.js";
@@ -15,6 +15,7 @@ import { extractGeoFromRequest } from '../utils/geolocation.js';
 import { getEnv } from '../config/runtime.js';
 import { withD1Lock } from '../utils/d1Lock.js';
 import { readUserProfile } from '../utils/userProfile.js';
+import { endImpersonation, readRecentImpersonations, startImpersonation } from '../utils/impersonation.js';
 import { createVerificationCode, verificationCodeHash } from '../utils/verificationCode.js';
 
 const router = express.Router();
@@ -807,10 +808,12 @@ router.post('/change-password', authMiddleware, async (req, res) => {
 });
 
 // Signing out invalidates this token on the server, not only in the browser.
+// Signing out of an impersonated session also closes it.
 router.post('/logout', authMiddleware, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
         const now = Date.now();
+        if (req.impersonation) await endImpersonation(req.impersonation.id, 'logout');
         await pool.batch([
             [`INSERT INTO revoked_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)
               ON CONFLICT(token_hash) DO NOTHING`,
@@ -824,10 +827,62 @@ router.post('/logout', authMiddleware, async (req, res) => {
     }
 });
 
+function withImpersonation(user, impersonation) {
+    if (!user || !impersonation) return user;
+    const { adminUsername, startedAt, expiresAt } = impersonation;
+    return { ...user, impersonation: { adminUsername, startedAt, expiresAt } };
+}
+
+// ── 模拟账号: super administrators only ─────────────────────────────────────
+router.post('/impersonate', authMiddleware, adminOnly, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.impersonation) return res.status(400).json({ error: '请先退出当前模拟' });
+    try {
+        const session = await startImpersonation(req.user, req.body?.username, {
+            ip: clientIp(req),
+            userAgent: req.headers['user-agent']
+        });
+        const user = await readUserProfile(session.targetId);
+        return res.json({ token: session.token, user: withImpersonation(user, session.impersonation) });
+    } catch (error) {
+        if (!error.status) console.error('Impersonation start failed:', error);
+        return res.status(error.status || 500).json({ error: error.status ? error.message : '模拟账号失败，请稍后重试' });
+    }
+});
+
+router.get('/impersonate/recent', authMiddleware, adminOnly, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+        return res.json({ sessions: await readRecentImpersonations(req.user.id) });
+    } catch (error) {
+        console.error('Impersonation history read failed:', error.message);
+        return res.status(503).json({ error: '模拟记录暂时不可用' });
+    }
+});
+
+// Ends the impersonated session; the browser then returns to the
+// administrator's own session, which was never signed out.
+router.post('/impersonate/stop', authMiddleware, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.impersonation) return res.status(400).json({ error: '当前没有在模拟账号' });
+    try {
+        await endImpersonation(req.impersonation.id, 'stopped');
+        await pool.query(
+            `INSERT INTO revoked_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)
+             ON CONFLICT(token_hash) DO NOTHING`,
+            [await sessionTokenHash(req.sessionToken.value), req.user.id, req.sessionToken.expiresAt]
+        );
+        return res.json({ success: true });
+    } catch (error) {
+        console.error('Impersonation stop failed:', error.message);
+        return res.status(503).json({ error: '退出模拟暂时无法同步到服务器' });
+    }
+});
+
 router.get('/me', authMiddleware, async (req, res) => {
     try {
         res.setHeader('Cache-Control', 'no-store');
-        return res.json({ user: await readUserProfile(req.user.id) });
+        return res.json({ user: withImpersonation(await readUserProfile(req.user.id), req.impersonation) });
     } catch (error) {
         console.error('Profile read failed:', error.message);
         return res.status(503).json({ error: '个人资料暂时不可用，请稍后重试' });

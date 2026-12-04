@@ -6,6 +6,7 @@ import { sessionTokenHash, verifyToken } from "../utils/token.js";
 import { waitUntil } from "../config/runtime.js";
 import { createLastSeenWriteTracker } from "../utils/lastSeenWriteTracker.js";
 import { isPasswordChangeEnforced } from "../utils/password.js";
+import { isImpersonationRestricted, readActiveImpersonation } from "../utils/impersonation.js";
 
 const lastSeenWriteTracker = createLastSeenWriteTracker();
 
@@ -74,6 +75,21 @@ export const authMiddleware = async (req, res, next) => {
         if (Number(user.session_signed_out)) {
             return res.status(401).json({ error: "登录会话已退出，请重新登录" });
         }
+        // An impersonation token only works while its session is open and the
+        // super administrator behind it still is one.
+        let impersonation = null;
+        if (payload.impersonationId) {
+            impersonation = await readActiveImpersonation(payload.impersonationId, user.id);
+            if (!impersonation) {
+                return res.status(401).json({ error: "模拟登录已结束", code: 'impersonation_ended' });
+            }
+            if (isImpersonationRestricted(req.method, req.path)) {
+                return res.status(403).json({
+                    error: "模拟账号期间不能修改该账号的密码、邮箱或个人设置",
+                    code: 'impersonation_restricted'
+                });
+            }
+        }
         if (isPasswordChangeEnforced(user.password_change_recommended, user.password_change_deadline)
             && !PASSWORD_CHANGE_ALLOWED.has(`${req.method} ${req.path}`)) {
             return res.status(403).json({ error: "请先修改登录密码", code: 'password_change_required' });
@@ -88,13 +104,15 @@ export const authMiddleware = async (req, res, next) => {
             classTeacherUsername: user.class_teacher_username || null,
             passwordChangeRecommended: Boolean(user.password_change_recommended)
         };
+        req.impersonation = impersonation;
         // 最多每分钟更新一次在线状态，避免每个 API 请求都写数据库。
         const clientIp = req.ip;
         const userAgent = req.headers["user-agent"] || "";
         const now = Date.now();
         const isSsoDryRun = req.body?.dryRun === true
             && (req.path === '/api/sso/execute' || req.path === '/api/sso/execute/stream');
-        if (!isSsoDryRun && lastSeenWriteTracker.shouldWrite(user.id, now)) {
+        // Activity while impersonating is the administrator's, not the user's.
+        if (!impersonation && !isSsoDryRun && lastSeenWriteTracker.shouldWrite(user.id, now)) {
             waitUntil(pool.query(
                 "UPDATE users SET last_seen_at = NOW(), last_ip = ?, user_agent = ? WHERE id = ?",
                 [clientIp, userAgent, user.id]

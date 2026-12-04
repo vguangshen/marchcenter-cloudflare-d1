@@ -30,6 +30,7 @@ before(async () => {
         export const bindMyEmail = async (email, code) => (await request('PATCH', '/users/me/email', { email, code }))?.user;
         export const onTokenRotated = listener => { window.addEventListener('fixture-token-rotated', listener); return () => window.removeEventListener('fixture-token-rotated', listener); };
         export const revokeSession = async token => { (window.__revokedSessions ||= []).push(token); };
+        export const stopImpersonationSession = async token => { (window.__stoppedImpersonations ||= []).push(token); };
     `;
     const feedbackStub = `export const feedbackEvents={notify:'fixture-notify',confirm:'fixture-confirm'}; export const notify=(message,type)=>window.__notifications.push({message,type}); export const confirmAction=async()=>true;`;
     const result = await build({

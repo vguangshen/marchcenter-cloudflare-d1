@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, onTokenRotated, onUnauthorized, revokeSession } from '../utils/api';
+import { api, onTokenRotated, onUnauthorized, revokeSession, stopImpersonationSession } from '../utils/api';
 import { getTabToken, setTabToken } from '../utils/tabSession';
 import { prefersReducedMotion } from '../utils/motionPreferences';
 import { notify } from '../utils/uiFeedback';
@@ -23,6 +23,24 @@ function readCachedUser(token) {
 
 function cacheUser(token, user) {
     localStorage.setItem('authUser', JSON.stringify({ token, user }));
+}
+
+// While a super administrator impersonates an account, their own session is
+// kept here so leaving the impersonation returns straight to it.
+const IMPERSONATOR_KEY = 'impersonatorSession';
+function readImpersonator() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(IMPERSONATOR_KEY) || 'null');
+        return saved?.token && saved?.user ? saved : null;
+    } catch { return null; }
+}
+
+function switchSession(tokenValue, user) {
+    cacheUser(tokenValue, user);
+    localStorage.setItem('authToken', tokenValue);
+    setTabToken(tokenValue);
+    // A fresh document shows the account exactly as a fresh sign-in would.
+    window.location.reload();
 }
 
 export function useAuthSession() {
@@ -84,8 +102,33 @@ export function useAuthSession() {
         setIsNavbarTransitioning(pending.shouldAnimate);
     }, [sessionChangedElsewhere]);
 
+    // Leaves an impersonated session and returns to the administrator's own.
+    const exitImpersonation = useCallback(() => {
+        const impersonator = readImpersonator();
+        const current = getTabToken();
+        if (!impersonator || impersonator.token === current) {
+            localStorage.removeItem(IMPERSONATOR_KEY);
+            return false;
+        }
+        void stopImpersonationSession(current);
+        localStorage.removeItem(IMPERSONATOR_KEY);
+        switchSession(impersonator.token, impersonator.user);
+        return true;
+    }, []);
+
+    const startImpersonation = useCallback(async (username) => {
+        const adminToken = getTabToken();
+        const data = await api.post('/auth/impersonate', { username }, { retry: 0, fallback: '模拟账号失败' });
+        if (!data?.token || !data?.user) throw new Error('模拟账号失败');
+        localStorage.setItem(IMPERSONATOR_KEY, JSON.stringify({ token: adminToken, user: currentUser }));
+        switchSession(data.token, data.user);
+    }, [currentUser]);
+
     const logout = useCallback(() => {
         if (sessionChangedElsewhere()) return;
+        // Signing out (or losing) an impersonated session goes back to the
+        // administrator rather than to the sign-in page.
+        if (exitImpersonation()) return;
         pendingLoginRef.current = null;
         setIsUnlocking(false);
         setIsNavbarTransitioning(false);
@@ -97,7 +140,7 @@ export function useAuthSession() {
         localStorage.removeItem('authToken');
         setTabToken(null);
         void revokeSession(signedOutToken);
-    }, [sessionChangedElsewhere]);
+    }, [exitImpersonation, sessionChangedElsewhere]);
 
     const login = useCallback((user, tokenValue, { animate = true } = {}) => {
         if (sessionChangedElsewhere()) return;
@@ -189,6 +232,9 @@ export function useAuthSession() {
         handleLoginSuccess: login,
         updateCurrentUser,
         refreshCurrentUser,
-        handleLogout: logout
+        handleLogout: logout,
+        isImpersonating: Boolean(currentUser?.impersonation),
+        startImpersonation,
+        exitImpersonation
     };
 }
