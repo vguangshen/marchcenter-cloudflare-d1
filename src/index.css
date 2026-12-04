@@ -6078,6 +6078,60 @@ html { scroll-padding-top: 6rem; }
   font-weight: 800;
 }
 .dark .impersonate-account__role { background: #1e293b; color: #cbd5e1; }
+.impersonate-account__role[data-role="teacher"] { background: #e0f2fe; color: #0369a1; }
+.impersonate-account__role[data-role="admin"] { background: #ede9fe; color: #6d28d9; }
+.dark .impersonate-account__role[data-role="teacher"] { background: rgb(14 165 233 / .16); color: #7dd3fc; }
+.dark .impersonate-account__role[data-role="admin"] { background: rgb(139 92 246 / .18); color: #c4b5fd; }
+.impersonate-filters {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.impersonate-filters__group {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: #f1f5f9;
+}
+.dark .impersonate-filters__group { background: #1e293b; }
+.impersonate-filter {
+  padding: 4px 12px;
+  border-radius: 999px;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 800;
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+.impersonate-filter:hover { color: #0f172a; }
+.dark .impersonate-filter:hover { color: #f1f5f9; }
+.impersonate-filter[data-active] {
+  background: #fff;
+  color: rgb(var(--system-accent-rgb));
+  box-shadow: 0 1px 3px rgb(15 23 42 / .12);
+}
+.dark .impersonate-filter[data-active] { background: #0f172a; }
+.impersonate-filter:focus-visible { outline: 2px solid rgb(var(--system-accent-rgb) / .7); outline-offset: 1px; }
+.impersonate-filters__count { color: #94a3b8; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.impersonate-scroll {
+  max-height: min(18rem, 38vh);
+  margin: 0 -6px;
+  padding: 2px 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.impersonate-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 0 4px;
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 700;
+}
 .impersonate-empty {
   padding: 14px 4px;
   color: #64748b;

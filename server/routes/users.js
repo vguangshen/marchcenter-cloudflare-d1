@@ -490,9 +490,19 @@ async function readUserPage(visibility, search, { pageSize, offset }, query, act
         conditions.push('u.id <> ?');
         params.push(actor.id);
     }
+    if (query.role !== undefined && query.role !== '') {
+        // A comma-separated list of roles; legacy 'user' accounts count as students.
+        const requested = String(query.role).split(',');
+        if (!requested.every(role => role === 'user' || Object.values(ROLES).includes(role))) throw httpError('无效的身份筛选');
+        const roles = requested.map(normalizeRole);
+        const stored = [...new Set(roles.flatMap(role => role === ROLES.STUDENT ? [role, 'user'] : [role]))];
+        conditions.push(`u.role IN (SELECT value FROM json_each(?))`);
+        params.push(jsonList(stored));
+    }
     const from = `${USER_LIST_FROM} WHERE ${conditions.join(' AND ')}`;
     const fields = query.view === 'candidates'
-        ? 'u.id, u.username, u.email, u.role, u.class_id, c.created_by AS group_owner_id' : USER_LIST_FIELDS;
+        ? 'u.id, u.username, u.email, u.role, u.is_disabled, u.class_id, c.name AS class_name, c.created_by AS group_owner_id'
+        : USER_LIST_FIELDS;
     const [counts, rows] = await pool.batch([
         [`SELECT COUNT(*) AS total ${from}`, params],
         [`SELECT ${fields} ${from} ORDER BY ${USER_ACTIVITY_ORDER} LIMIT ? OFFSET ?`, [...params, pageSize, offset]]

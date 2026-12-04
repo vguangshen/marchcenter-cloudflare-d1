@@ -92,6 +92,16 @@ test('a super administrator can impersonate an account, with limits and an audit
         await harness.run('UPDATE impersonation_sessions SET expires_at = ? WHERE ended_at IS NULL', Date.now() - 1);
         assert.equal((await call(harness, '/api/auth/me', { token: second.data.token })).status, 401);
 
+        // The dialog's browsable list: filtered by role, legacy 'user' accounts count as students.
+        await harness.seedUser({ id: 6, username: 'legacy-student', role: 'user' });
+        const list = async query => (await call(harness, `/api/users?view=candidates&${query}`, { token: adminToken })).data;
+        const browsable = await list('role=student,teacher,admin&pageSize=20');
+        assert.deepEqual(browsable.users.map(user => user.username).sort(), ['disabled-user', 'legacy-student', 'plain-admin', 'teacher-one']);
+        assert.equal(browsable.users.find(user => user.username === 'disabled-user').is_disabled, 1);
+        assert.deepEqual((await list('role=student')).users.map(user => user.username).sort(), ['disabled-user', 'legacy-student']);
+        assert.deepEqual((await list('role=teacher&search=one')).users.map(user => user.username), ['teacher-one']);
+        assert.equal((await call(harness, '/api/users?view=candidates&role=owner', { token: adminToken })).status, 400);
+
         const recent = await call(harness, '/api/auth/impersonate/recent', { token: adminToken });
         assert.equal(recent.status, 200);
         assert.deepEqual(recent.data.sessions.map(item => item.username), ['plain-admin', 'teacher-one']);
