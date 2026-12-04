@@ -11,6 +11,7 @@ import { SYSTEM_ICONS } from '../../constants/icons';
 import { confirmAction } from '../../utils/uiFeedback';
 import { ConnectorLine, StepItem, STEP_HEIGHT, TOTAL_ITEM_HEIGHT } from './CompetitionLaunchProgress';
 import ClassActionOverlay from './ClassActionOverlay';
+import CardStyleDecor from './CardStyleDecor';
 import WindowTransition from '../feedback/WindowTransition';
 import { createRoleMenuPress } from '../../utils/roleMenuPress';
 import { prefersReducedMotion } from '../../utils/motionPreferences';
@@ -729,6 +730,11 @@ const ContestCard = ({
                     ${!isChristmas && !isLunar && !isHalloween && !isMidAutumn && !isDragonBoat && !isYuanxiao && !isQingming ? `contest-card-glass contest-card-surface--${cardSurfaceMode} contest-card-style--${cardStyle} overflow-visible` : ''}
                 `}
             >
+                {/* 卡片样式的装饰层（节日皮肤开启时不显示） */}
+                {!isChristmas && !isLunar && !isHalloween && !isMidAutumn && !isDragonBoat && !isYuanxiao && !isQingming && (
+                    <CardStyleDecor styleKey={cardStyle} />
+                )}
+
                 {/* 🎄 圣诞皮肤层 */}
                 {isChristmas && (
                     <>

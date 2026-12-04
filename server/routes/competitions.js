@@ -161,8 +161,10 @@ function adminEntrySelection(data, previousEncrypted = '') {
 }
 
 // Card styles the dashboard can draw (src/constants/cardStyles.js); anything else is glass.
-const CARD_STYLES = new Set(['glass', 'solid', 'gradient', 'outline', 'neon', 'ticket']);
-const cardStyleOf = value => (CARD_STYLES.has(value) ? value : 'glass');
+const CARD_STYLES = new Set(['glass', 'cyber', 'aurora', 'holo', 'guochao', 'pixel', 'gradient', 'ticket', 'solid']);
+// Styles that were offered before and now map to their closest successor.
+const RETIRED_CARD_STYLES = new Map([['neon', 'cyber'], ['outline', 'solid']]);
+const cardStyleOf = value => (CARD_STYLES.has(value) ? value : RETIRED_CARD_STYLES.get(value) || 'glass');
 
 function publicCompetitionMutation(data, extra = {}) {
     const result = { ...data, ...extra, cardStyle: cardStyleOf(data.cardStyle) };

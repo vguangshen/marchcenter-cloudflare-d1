@@ -224,7 +224,8 @@ test('card appearance update persists a white logo surface without breaking exis
     assert.deepEqual(stored, { logoBackground: 'white', color: 'blue' });
 
     // Card style: new cards default to glass; a known style is stored and
-    // returned; anything else falls back to glass.
+    // returned; a retired style becomes its successor; anything else falls
+    // back to glass.
     const [initialStyle] = await harness.rows('SELECT card_style AS cardStyle FROM competitions WHERE id = ?', created.data.id);
     assert.equal(initialStyle.cardStyle, 'glass');
     const styled = await harness.api(`/api/competitions/${created.data.id}`, { method: 'PUT', body: { ...original, cardStyle: 'ticket' } });
@@ -232,6 +233,12 @@ test('card appearance update persists a white logo surface without breaking exis
     assert.equal(styled.data.cardStyle, 'ticket');
     const listed = await harness.api('/api/competitions');
     assert.equal(listed.data.find(item => Number(item.id) === Number(created.data.id)).cardStyle, 'ticket');
+    const cyber = await harness.api(`/api/competitions/${created.data.id}`, { method: 'PUT', body: { ...original, cardStyle: 'cyber' } });
+    assert.equal(cyber.data.cardStyle, 'cyber');
+    const retired = await harness.api(`/api/competitions/${created.data.id}`, { method: 'PUT', body: { ...original, cardStyle: 'neon' } });
+    assert.equal(retired.data.cardStyle, 'cyber');
+    const inherited = await harness.api(`/api/competitions/${created.data.id}`, { method: 'PUT', body: { ...original, cardStyle: 'constructor' } });
+    assert.equal(inherited.data.cardStyle, 'glass');
     const unknown = await harness.api(`/api/competitions/${created.data.id}`, { method: 'PUT', body: { ...original, cardStyle: 'holographic' } });
     assert.equal(unknown.data.cardStyle, 'glass');
     const [fallback] = await harness.rows('SELECT card_style AS cardStyle FROM competitions WHERE id = ?', created.data.id);

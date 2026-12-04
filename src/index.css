@@ -1166,29 +1166,39 @@ body {
 
 /* ---------------------------------------------------------------------------
    Card styles (卡片样式). 毛玻璃 (glass) is the rules above; each other style
-   repaints the same surface layer (::before), border and text so every
-   card feature — menus, overlays, holiday skins — keeps working. Previews in
-   the card editor use the same classes on a smaller card.
+   repaints the same surface layer (::before), border and text, and may add
+   pieces drawn by CardStyleDecor (.card-decor), so every card feature —
+   menus, overlays, holiday skins — keeps working. The style picker's
+   previews use the same classes and decor at the real card size.
+   Decor layers: z-index -3/-2 sit under the surface (frames, shadows);
+   unindexed ones sit over it but under the card content (z-10).
    --------------------------------------------------------------------------- */
-.contest-card-style--solid,
-.contest-card-style--gradient,
-.contest-card-style--outline,
-.contest-card-style--neon,
-.contest-card-style--ticket {
+.contest-card-glass:is(.contest-card-style--cyber, .contest-card-style--aurora, .contest-card-style--holo,
+    .contest-card-style--guochao, .contest-card-style--pixel, .contest-card-style--gradient,
+    .contest-card-style--ticket, .contest-card-style--solid) {
     --contest-card-radius: 24px;
 }
-.contest-card-glass.contest-card-style--solid::before,
-.contest-card-glass.contest-card-style--gradient::before,
-.contest-card-glass.contest-card-style--outline::before,
-.contest-card-glass.contest-card-style--neon::before,
-.contest-card-glass.contest-card-style--ticket::before {
+.contest-card-glass:is(.contest-card-style--cyber, .contest-card-style--aurora, .contest-card-style--holo,
+    .contest-card-style--guochao, .contest-card-style--pixel, .contest-card-style--gradient,
+    .contest-card-style--ticket, .contest-card-style--solid)::before {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     clip-path: inset(0 round var(--contest-card-radius));
     -webkit-clip-path: inset(0 round var(--contest-card-radius));
 }
 
-/* 实底: an opaque, quiet surface for the most legible card. */
+.card-decor {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+}
+.card-decor > * {
+    position: absolute;
+    pointer-events: none;
+}
+
+/* 简约: an opaque, quiet surface for the most legible card. */
 .contest-card-glass.contest-card-style--solid {
     border-color: rgb(15 23 42 / .08);
     box-shadow: 0 1px 2px rgb(15 23 42 / .05), 0 10px 26px rgb(15 23 42 / .08);
@@ -1201,7 +1211,468 @@ body {
 .dark .contest-card-glass.contest-card-style--solid { border-color: rgb(255 255 255 / .07); box-shadow: 0 12px 30px rgb(0 0 0 / .35); }
 .dark .contest-card-glass.contest-card-style--solid::before { background: #172033; }
 
-/* 渐变: the theme colour fills the card; text turns white. */
+/* 赛博朋克: a chamfered dark panel with a cyan-to-magenta glowing frame,
+   scanlines and a grid, a hazard stripe, HUD brackets, a sweeping scan beam
+   and a chromatic (glitching on hover) title. */
+.contest-card-style--cyber {
+    --cy-cut: 18px;
+    --cy-cyan: #05d9e8;
+    --cy-pink: #ff2a6d;
+    --cy-yellow: #fcee0a;
+    --cy-shape: polygon(var(--cy-cut) 0, 100% 0, 100% calc(100% - var(--cy-cut)), calc(100% - var(--cy-cut)) 100%, 0 100%, 0 var(--cy-cut));
+    --contest-card-title-hover: #fff;
+    --contest-card-title-hover-filter: none;
+}
+.contest-card-glass.contest-card-style--cyber,
+.contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-glass.contest-card-style--cyber:hover {
+    border-color: transparent;
+    box-shadow: none;
+}
+.contest-card-glass.contest-card-style--cyber::before,
+.dark .contest-card-glass.contest-card-style--cyber::before {
+    inset: 1.5px;
+    clip-path: var(--cy-shape);
+    -webkit-clip-path: var(--cy-shape);
+    background:
+        repeating-linear-gradient(0deg, rgb(255 255 255 / .035) 0 1px, transparent 1px 3px),
+        linear-gradient(rgb(5 217 232 / .07) 1px, transparent 1px) 0 0 / 22px 22px,
+        linear-gradient(90deg, rgb(5 217 232 / .07) 1px, transparent 1px) 0 0 / 22px 22px,
+        radial-gradient(90% 70% at 100% 0%, rgb(255 42 109 / .3), transparent 60%),
+        radial-gradient(80% 70% at 0% 100%, rgb(5 217 232 / .22), transparent 60%),
+        #0a0a16;
+}
+.card-decor--cyber .cy-glow {
+    inset: 0;
+    z-index: -2;
+    filter: drop-shadow(0 0 5px rgb(255 42 109 / .5)) drop-shadow(0 0 12px rgb(5 217 232 / .3));
+    transition: filter 300ms;
+}
+.contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-style--cyber:hover .cy-glow {
+    filter: drop-shadow(0 0 7px rgb(255 42 109 / .75)) drop-shadow(0 0 20px rgb(5 217 232 / .5));
+}
+.card-decor--cyber .cy-frame {
+    position: absolute;
+    inset: 0;
+    clip-path: var(--cy-shape);
+    -webkit-clip-path: var(--cy-shape);
+    background: linear-gradient(135deg, var(--cy-cyan), #7b5cff 50%, var(--cy-pink));
+}
+.card-decor--cyber .cy-fx {
+    inset: 1.5px;
+    overflow: hidden;
+    clip-path: var(--cy-shape);
+    -webkit-clip-path: var(--cy-shape);
+}
+.card-decor--cyber .cy-scan {
+    position: absolute;
+    inset: 0 0 auto;
+    height: 38%;
+    background: linear-gradient(180deg, transparent, rgb(5 217 232 / .08) 70%, rgb(5 217 232 / .32));
+    transform: translateY(-100%);
+    will-change: transform;
+    animation: cy-scan 4.2s cubic-bezier(.45, 0, .55, 1) infinite;
+}
+@keyframes cy-scan {
+    0% { transform: translateY(-100%); }
+    70%, 100% { transform: translateY(290%); }
+}
+.card-decor--cyber .cy-hazard {
+    top: 1.5px;
+    right: 28px;
+    width: 58px;
+    height: 5px;
+    background: repeating-linear-gradient(-45deg, var(--cy-yellow) 0 5px, #0a0a16 5px 10px);
+}
+.card-decor--cyber .cy-bracket {
+    width: 11px;
+    height: 11px;
+    border: 0 solid var(--cy-cyan);
+}
+.card-decor--cyber .cy-bracket--tr { top: 7px; right: 7px; border-top-width: 2px; border-right-width: 2px; }
+.card-decor--cyber .cy-bracket--bl { bottom: 7px; left: 7px; border-bottom-width: 2px; border-left-width: 2px; }
+.card-decor--cyber .cy-code {
+    top: 50%;
+    right: 5px;
+    transform: translateY(-50%);
+    writing-mode: vertical-rl;
+    font: 600 7px/1 ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+    letter-spacing: .2em;
+    color: rgb(5 217 232 / .55);
+}
+.contest-card-style--cyber .contest-card-title,
+.dark .contest-card-style--cyber .contest-card-title {
+    color: #eafcff;
+    text-shadow: -1px 0 rgb(255 42 109 / .8), 1px 0 rgb(5 217 232 / .8);
+}
+.contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-style--cyber:hover .contest-card-title {
+    animation: cy-glitch 420ms steps(1) 1;
+}
+@keyframes cy-glitch {
+    0% { text-shadow: -3px 0 var(--cy-pink), 3px 0 var(--cy-cyan); transform: translateX(1px); }
+    25% { text-shadow: 2px 1px var(--cy-pink), -2px -1px var(--cy-cyan); transform: translateX(-1px); }
+    50% { text-shadow: -1px -1px var(--cy-pink), 2px 1px var(--cy-cyan); transform: translateX(0); }
+    75% { text-shadow: 3px 0 var(--cy-pink), -3px 0 var(--cy-cyan); transform: translateX(1px); }
+    100% { text-shadow: -1px 0 rgb(255 42 109 / .8), 1px 0 rgb(5 217 232 / .8); transform: none; }
+}
+.contest-card-style--cyber .contest-card-desc,
+.dark .contest-card-style--cyber .contest-card-desc { color: #8ba3b8; }
+.contest-card-style--cyber .contest-card-footer,
+.dark .contest-card-style--cyber .contest-card-footer { border-top: 1px dashed rgb(5 217 232 / .32); }
+.contest-card-style--cyber .contest-card-status {
+    border-color: var(--cy-cyan);
+    border-radius: 0;
+    background: rgb(5 217 232 / .1);
+    color: var(--cy-cyan);
+    font-family: ui-monospace, "Cascadia Mono", Consolas, Menlo, "PingFang SC", "Microsoft YaHei", sans-serif;
+    letter-spacing: .04em;
+    clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+}
+.contest-card-style--cyber .contest-card-logo {
+    border-radius: 3px;
+    box-shadow: 0 0 0 1px rgb(5 217 232 / .75), 0 0 14px rgb(5 217 232 / .45);
+}
+
+/* 极光: a night sky with drifting aurora ribbons in the theme colour,
+   twinkling stars and a mountain ridge along the bottom. */
+.contest-card-style--aurora {
+    --contest-card-title-hover: #fff;
+    --contest-card-title-hover-filter: none;
+}
+.contest-card-glass.contest-card-style--aurora {
+    border-color: rgb(255 255 255 / .14);
+    box-shadow: 0 14px 34px rgb(8 13 40 / .32), 0 0 28px rgb(var(--contest-theme-rgb) / .2);
+}
+.contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-glass.contest-card-style--aurora:hover {
+    border-color: rgb(255 255 255 / .3);
+    box-shadow: 0 18px 40px rgb(8 13 40 / .4), 0 0 40px rgb(var(--contest-theme-rgb) / .35);
+}
+.contest-card-glass.contest-card-style--aurora::before,
+.dark .contest-card-glass.contest-card-style--aurora::before {
+    background: linear-gradient(180deg, #050a1f 0%, #0b1638 58%, #111c44 100%);
+}
+.card-decor--aurora .au-sky {
+    inset: 0;
+    overflow: hidden;
+    border-radius: inherit;
+}
+.card-decor--aurora .au-sky > * { position: absolute; }
+.card-decor--aurora .au-band {
+    left: -20%;
+    width: 140%;
+    height: 58%;
+    border-radius: 50%;
+    filter: blur(20px);
+    mix-blend-mode: screen;
+    will-change: transform;
+    animation: au-drift 11s ease-in-out infinite alternate;
+}
+.card-decor--aurora .au-band--a {
+    top: -16%;
+    opacity: .75;
+    background: linear-gradient(90deg, transparent 5%, rgb(var(--contest-theme-rgb)) 32%, #34d399 62%, transparent 92%);
+}
+.card-decor--aurora .au-band--b {
+    top: 6%;
+    opacity: .5;
+    background: linear-gradient(90deg, transparent 8%, #a78bfa 36%, rgb(var(--contest-theme-rgb)) 70%, transparent 95%);
+    animation-duration: 14s;
+    animation-delay: -5s;
+}
+.card-decor--aurora .au-band--c {
+    top: -30%;
+    left: 15%;
+    width: 85%;
+    opacity: .45;
+    background: linear-gradient(90deg, transparent, #22d3ee 40%, #34d399 70%, transparent);
+    animation-duration: 9s;
+    animation-delay: -3s;
+}
+@keyframes au-drift {
+    0% { transform: translateX(-8%) rotate(-6deg) scaleY(.8); }
+    100% { transform: translateX(8%) rotate(5deg) scaleY(1.12); }
+}
+.card-decor--aurora .au-stars {
+    inset: 0;
+    background:
+        radial-gradient(1px 1px at 12% 22%, #fff, transparent),
+        radial-gradient(1px 1px at 28% 64%, rgb(255 255 255 / .8), transparent),
+        radial-gradient(1.5px 1.5px at 46% 14%, #fff, transparent),
+        radial-gradient(1px 1px at 63% 48%, rgb(255 255 255 / .7), transparent),
+        radial-gradient(1.5px 1.5px at 78% 28%, #fff, transparent),
+        radial-gradient(1px 1px at 88% 58%, rgb(255 255 255 / .8), transparent),
+        radial-gradient(1px 1px at 36% 40%, rgb(255 255 255 / .6), transparent),
+        radial-gradient(1px 1px at 70% 8%, rgb(255 255 255 / .9), transparent),
+        radial-gradient(1px 1px at 6% 52%, rgb(255 255 255 / .7), transparent),
+        radial-gradient(1.5px 1.5px at 94% 12%, #fff, transparent);
+    animation: au-twinkle 4.5s ease-in-out infinite alternate;
+}
+@keyframes au-twinkle {
+    from { opacity: .45; }
+    to { opacity: 1; }
+}
+.card-decor--aurora .au-ridge {
+    inset: auto 0 0;
+    height: 64px;
+    background: linear-gradient(180deg, #0c1535, #050a1f);
+    clip-path: polygon(0 58%, 13% 34%, 25% 50%, 39% 20%, 54% 46%, 67% 28%, 81% 52%, 100% 30%, 100% 100%, 0 100%);
+}
+.contest-card-style--aurora .contest-card-title,
+.dark .contest-card-style--aurora .contest-card-title {
+    color: #fff;
+    text-shadow: 0 0 18px rgb(var(--contest-theme-rgb) / .55);
+}
+.contest-card-style--aurora .contest-card-desc,
+.dark .contest-card-style--aurora .contest-card-desc { color: rgb(203 213 225 / .85); }
+.contest-card-style--aurora .contest-card-footer,
+.dark .contest-card-style--aurora .contest-card-footer { border-color: rgb(255 255 255 / .14); }
+.contest-card-style--aurora .contest-card-status {
+    border-color: rgb(255 255 255 / .28);
+    background: rgb(255 255 255 / .1);
+    color: #e0f2fe;
+}
+
+/* 镭射: a holographic foil — diagonal rainbow bands flowing slowly under a
+   fine glitter, with a glossy streak sweeping across now and then. */
+.contest-card-glass.contest-card-style--holo {
+    border-color: rgb(255 255 255 / .95);
+    box-shadow: 0 0 0 1px rgb(15 23 42 / .05), 0 12px 30px rgb(124 58 237 / .14), 0 4px 12px rgb(236 72 153 / .1);
+}
+.contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-glass.contest-card-style--holo:hover {
+    border-color: #fff;
+    box-shadow: 0 0 0 1px rgb(15 23 42 / .06), 0 16px 38px rgb(124 58 237 / .22), 0 6px 16px rgb(236 72 153 / .16);
+}
+.contest-card-glass.contest-card-style--holo::before { background: #fbfaff; }
+.dark .contest-card-glass.contest-card-style--holo { border-color: rgb(255 255 255 / .2); }
+.dark .contest-card-glass.contest-card-style--holo::before { background: #15152b; }
+.card-decor--holo .ho-clip {
+    inset: 0;
+    overflow: hidden;
+    border-radius: inherit;
+}
+.card-decor--holo .ho-clip > * { position: absolute; }
+.card-decor--holo .ho-foil {
+    inset: -60%;
+    opacity: .8;
+    transform: rotate(-28deg);
+}
+/* One 200px period of bands, moved by exactly one period, loops seamlessly. */
+.card-decor--holo .ho-foil::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 0 -200px;
+    background: repeating-linear-gradient(90deg, #ffc9e8 0, #fff0b3 40px, #c2f5d9 80px, #b8e2ff 120px, #d8c6ff 160px, #ffc9e8 200px);
+    will-change: transform;
+    animation: ho-flow 10s linear infinite;
+}
+@keyframes ho-flow { to { transform: translateX(200px); } }
+.card-decor--holo .ho-glitter {
+    inset: 0;
+    background:
+        radial-gradient(circle at 30% 40%, rgb(255 255 255 / .95) 0 .6px, transparent 1px) 0 0 / 11px 13px,
+        radial-gradient(circle at 70% 60%, rgb(255 255 255 / .7) 0 .5px, transparent .9px) 0 0 / 17px 15px,
+        linear-gradient(180deg, rgb(255 255 255 / .5), rgb(255 255 255 / .22) 60%, rgb(255 255 255 / .45));
+}
+.dark .card-decor--holo .ho-foil { opacity: .45; }
+.dark .card-decor--holo .ho-glitter {
+    background:
+        radial-gradient(circle at 30% 40%, rgb(255 255 255 / .5) 0 .6px, transparent 1px) 0 0 / 11px 13px,
+        linear-gradient(180deg, rgb(21 21 43 / .35), rgb(21 21 43 / .6));
+}
+.card-decor--holo .ho-shine {
+    top: -20%;
+    bottom: -20%;
+    left: 0;
+    width: 38%;
+    background: linear-gradient(100deg, transparent, rgb(255 255 255 / .8) 50%, transparent);
+    transform: translateX(-150%) skewX(-18deg);
+    will-change: transform;
+    animation: ho-shine 6s ease-in-out infinite;
+}
+@keyframes ho-shine {
+    0% { transform: translateX(-150%) skewX(-18deg); }
+    38%, 100% { transform: translateX(340%) skewX(-18deg); }
+}
+.contest-card-style--holo .contest-card-title { color: #1e1b4b; }
+.contest-card-style--holo .contest-card-desc { color: #4c4f6b; }
+.contest-card-style--holo .contest-card-footer { border-color: rgb(255 255 255 / .9); }
+.dark .contest-card-style--holo .contest-card-title { color: #f5f3ff; }
+.dark .contest-card-style--holo .contest-card-desc { color: #c4c2dc; }
+.dark .contest-card-style--holo .contest-card-footer { border-color: rgb(255 255 255 / .16); }
+.contest-card-style--holo .contest-card-status {
+    border-color: #fff;
+    background: rgb(255 255 255 / .72);
+    color: rgb(var(--contest-theme-rgb));
+    box-shadow: 0 2px 8px rgb(124 58 237 / .12);
+}
+
+/* 国潮: rice paper with a double gold line, faint 祥云 in the corners and a
+   vermilion seal set on the top edge; serif titles. */
+.contest-card-style--guochao {
+    --gc-red: #c8102e;
+    --gc-gold: 201 164 92;
+    --contest-card-title-hover: var(--gc-red);
+    --contest-card-title-hover-filter: none;
+}
+.contest-card-glass.contest-card-style--guochao {
+    border-color: rgb(var(--gc-gold) / .75);
+    box-shadow: 0 10px 28px rgb(120 53 15 / .12);
+}
+.contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-glass.contest-card-style--guochao:hover {
+    border-color: rgb(var(--gc-gold));
+    box-shadow: 0 14px 34px rgb(200 16 46 / .16);
+}
+.contest-card-glass.contest-card-style--guochao::before {
+    background:
+        radial-gradient(120% 80% at 100% 0%, rgb(200 16 46 / .07), transparent 55%),
+        repeating-linear-gradient(115deg, rgb(120 80 40 / .03) 0 2px, transparent 2px 7px),
+        #fbf6ea;
+}
+.dark .contest-card-glass.contest-card-style--guochao::before {
+    background:
+        radial-gradient(120% 80% at 100% 0%, rgb(200 16 46 / .2), transparent 55%),
+        repeating-linear-gradient(115deg, rgb(255 230 190 / .025) 0 2px, transparent 2px 7px),
+        #1d1512;
+}
+.card-decor--guochao .gc-frame {
+    inset: 6px;
+    border: 1px solid rgb(var(--gc-gold) / .6);
+    border-radius: 18px;
+    outline: 1px solid rgb(var(--gc-gold) / .28);
+    outline-offset: 2px;
+}
+.card-decor--guochao .gc-cloud {
+    width: 58px;
+    height: 36px;
+    color: rgb(200 16 46 / .17);
+}
+.card-decor--guochao .gc-cloud--tr { top: 50px; right: 12px; }
+.card-decor--guochao .gc-cloud--bl { bottom: 64px; left: 10px; transform: scaleX(-1); }
+.card-decor--guochao .gc-seal {
+    top: -10px;
+    left: 80px;
+    display: grid;
+    width: 28px;
+    height: 28px;
+    place-items: center;
+    border-radius: 4px;
+    background: var(--gc-red);
+    color: #fff4e0;
+    font: 700 15px/1 "STKaiti", "KaiTi", "Kaiti SC", "Noto Serif SC", serif;
+    box-shadow: 0 3px 8px rgb(200 16 46 / .35), inset 0 0 0 2px rgb(255 244 224 / .55);
+    transform: rotate(-8deg);
+}
+.contest-card-style--guochao .contest-card-title {
+    color: #3b1d14;
+    font-family: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif;
+}
+.contest-card-style--guochao .contest-card-desc { color: #7c5a44; }
+.contest-card-style--guochao .contest-card-footer { border-color: rgb(var(--gc-gold) / .45); }
+.dark .contest-card-style--guochao .contest-card-title { color: #f6e7c8; }
+.dark .contest-card-style--guochao .contest-card-desc { color: #cdb79a; }
+.dark .contest-card-style--guochao .contest-card-footer { border-color: rgb(var(--gc-gold) / .3); }
+.contest-card-style--guochao .contest-card-status {
+    border-color: rgb(200 16 46 / .45);
+    border-radius: 3px;
+    background: rgb(200 16 46 / .06);
+    color: #a30d25;
+}
+.dark .contest-card-style--guochao .contest-card-status { color: #ff8a9b; }
+.contest-card-style--guochao .contest-card-logo { box-shadow: 0 0 0 1.5px rgb(var(--gc-gold) / .85), 0 4px 10px rgb(120 53 15 / .15); }
+
+/* 像素: an 8-bit panel with stepped corners, a dark pixel frame, a hard
+   offset shadow in the theme colour, a checkerboard and a bobbing star. */
+.contest-card-style--pixel {
+    --px: 6px;
+    --px2: calc(var(--px) * 2);
+    --px-ink: #1e1b4b;
+    --px-shape: polygon(
+        var(--px2) 0, calc(100% - var(--px2)) 0, calc(100% - var(--px2)) var(--px), calc(100% - var(--px)) var(--px),
+        calc(100% - var(--px)) var(--px2), 100% var(--px2), 100% calc(100% - var(--px2)), calc(100% - var(--px)) calc(100% - var(--px2)),
+        calc(100% - var(--px)) calc(100% - var(--px)), calc(100% - var(--px2)) calc(100% - var(--px)), calc(100% - var(--px2)) 100%, var(--px2) 100%,
+        var(--px2) calc(100% - var(--px)), var(--px) calc(100% - var(--px)), var(--px) calc(100% - var(--px2)), 0 calc(100% - var(--px2)),
+        0 var(--px2), var(--px) var(--px2), var(--px) var(--px), var(--px2) var(--px));
+    --contest-card-title-hover: rgb(var(--contest-theme-rgb));
+    --contest-card-title-hover-filter: none;
+}
+.dark .contest-card-style--pixel { --px-ink: #c7d2fe; }
+.contest-card-glass.contest-card-style--pixel,
+.contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-glass.contest-card-style--pixel:hover {
+    border-color: transparent;
+    box-shadow: none;
+}
+.contest-card-glass.contest-card-style--pixel::before,
+.dark .contest-card-glass.contest-card-style--pixel::before {
+    inset: 3px;
+    clip-path: var(--px-shape);
+    -webkit-clip-path: var(--px-shape);
+    background:
+        conic-gradient(rgb(var(--contest-theme-rgb) / .08) 25%, transparent 0 50%, rgb(var(--contest-theme-rgb) / .08) 0 75%, transparent 0) 0 0 / 16px 16px,
+        #fffdf5;
+}
+.dark .contest-card-glass.contest-card-style--pixel::before {
+    background:
+        conic-gradient(rgb(var(--contest-theme-rgb) / .14) 25%, transparent 0 50%, rgb(var(--contest-theme-rgb) / .14) 0 75%, transparent 0) 0 0 / 16px 16px,
+        #151331;
+}
+.card-decor--pixel .px-frame,
+.card-decor--pixel .px-shadow {
+    inset: 0;
+    clip-path: var(--px-shape);
+    -webkit-clip-path: var(--px-shape);
+}
+.card-decor--pixel .px-frame { z-index: -2; background: var(--px-ink); }
+.card-decor--pixel .px-shadow {
+    z-index: -3;
+    background: rgb(var(--contest-theme-rgb));
+    transform: translate(5px, 5px);
+    transition: transform 160ms steps(2);
+}
+.contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-style--pixel:hover .px-shadow {
+    transform: translate(8px, 8px);
+}
+.card-decor--pixel .px-star {
+    top: -16px;
+    right: 34px;
+    width: 3px;
+    height: 3px;
+    color: #ffd23f;
+    box-shadow:
+        6px 0, 3px 3px, 6px 3px, 9px 3px,
+        0 6px, 3px 6px, 6px 6px, 9px 6px, 12px 6px,
+        3px 9px, 6px 9px, 9px 9px,
+        3px 12px, 9px 12px;
+    filter: drop-shadow(1px 1px 0 var(--px-ink));
+    animation: px-bob 1.1s steps(1) infinite;
+}
+@keyframes px-bob {
+    0% { transform: translateY(0); }
+    50% { transform: translateY(-3px); }
+}
+.contest-card-style--pixel .contest-card-title {
+    color: var(--px-ink);
+    /* Monospace Latin; CJK falls back to a UI font that has a bold weight. */
+    font-family: ui-monospace, "Cascadia Mono", Consolas, Menlo, "PingFang SC", "Microsoft YaHei", sans-serif;
+    letter-spacing: .02em;
+}
+.contest-card-style--pixel .contest-card-desc { color: #4b4870; }
+.dark .contest-card-style--pixel .contest-card-title { color: #eef2ff; }
+.dark .contest-card-style--pixel .contest-card-desc { color: #a5b4fc; }
+.contest-card-style--pixel .contest-card-footer,
+.dark .contest-card-style--pixel .contest-card-footer { border-top: 2px dotted rgb(var(--contest-theme-rgb) / .4); }
+.contest-card-style--pixel .contest-card-status {
+    border: 2px solid #1e1b4b;
+    border-radius: 0;
+    background: #ffd23f;
+    color: #1e1b4b;
+    box-shadow: 2px 2px 0 #1e1b4b;
+}
+.contest-card-style--pixel .contest-card-logo {
+    border-radius: 0;
+    box-shadow: 0 0 0 2px var(--px-ink), 4px 4px 0 2px var(--px-ink);
+}
+
+/* 流光: the theme colour fills the card, with soft light spots drifting
+   under a glossy top; text turns white. */
 .contest-card-glass.contest-card-style--gradient {
     --contest-card-title-hover: #fff;
     --contest-card-title-hover-filter: none;
@@ -1210,23 +1681,67 @@ body {
 }
 .contest-card-glass.contest-card-style--gradient::before {
     background:
-        radial-gradient(120% 90% at 0% 0%, rgb(255 255 255 / .3), transparent 55%),
         radial-gradient(80% 70% at 100% 100%, rgb(15 23 42 / .22), transparent 60%),
         linear-gradient(140deg, rgb(var(--contest-theme-rgb)) 0%, color-mix(in oklab, rgb(var(--contest-theme-rgb)) 70%, #1e1b4b) 100%);
 }
 .dark .contest-card-glass.contest-card-style--gradient::before {
-    background:
-        radial-gradient(120% 90% at 0% 0%, rgb(255 255 255 / .18), transparent 55%),
-        linear-gradient(140deg, color-mix(in oklab, rgb(var(--contest-theme-rgb)) 86%, #0f172a) 0%, color-mix(in oklab, rgb(var(--contest-theme-rgb)) 58%, #0f172a) 100%);
+    background: linear-gradient(140deg, color-mix(in oklab, rgb(var(--contest-theme-rgb)) 86%, #0f172a) 0%, color-mix(in oklab, rgb(var(--contest-theme-rgb)) 58%, #0f172a) 100%);
 }
 .contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-glass.contest-card-style--gradient:hover {
     border-color: rgb(255 255 255 / .42);
     box-shadow: 0 18px 42px rgb(var(--contest-theme-rgb) / .5);
 }
+.card-decor--gradient .gr-clip {
+    inset: 0;
+    overflow: hidden;
+    border-radius: inherit;
+}
+.card-decor--gradient .gr-clip > * { position: absolute; }
+.card-decor--gradient .gr-blob {
+    width: 70%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    filter: blur(24px);
+    opacity: .6;
+    will-change: transform;
+    animation: gr-float 12s ease-in-out infinite alternate;
+}
+.card-decor--gradient .gr-blob--a {
+    top: -32%;
+    left: -16%;
+    background: color-mix(in oklab, rgb(var(--contest-theme-rgb)) 45%, #fff);
+}
+.card-decor--gradient .gr-blob--b {
+    right: -22%;
+    bottom: -38%;
+    background: color-mix(in oklab, rgb(var(--contest-theme-rgb)) 55%, #f0abfc);
+    animation-duration: 15s;
+    animation-delay: -4s;
+}
+.card-decor--gradient .gr-blob--c {
+    top: 18%;
+    left: 42%;
+    width: 46%;
+    opacity: .45;
+    background: color-mix(in oklab, rgb(var(--contest-theme-rgb)) 45%, #67e8f9);
+    animation-duration: 10s;
+    animation-delay: -7s;
+}
+@keyframes gr-float {
+    0% { transform: translate(0, 0) scale(1); }
+    50% { transform: translate(14%, 8%) scale(1.12); }
+    100% { transform: translate(-8%, 16%) scale(.9); }
+}
+.card-decor--gradient .gr-gloss {
+    inset: 0;
+    background: linear-gradient(180deg, rgb(255 255 255 / .24), transparent 42%);
+}
+.dark .card-decor--gradient .gr-blob { opacity: .4; }
+.dark .card-decor--gradient .gr-gloss { opacity: .5; }
 .contest-card-style--gradient .contest-card-title,
 .dark .contest-card-style--gradient .contest-card-title { color: #fff; }
 .contest-card-style--gradient .contest-card-desc,
-.dark .contest-card-style--gradient .contest-card-desc { color: rgb(255 255 255 / .8); }
+.dark .contest-card-style--gradient .contest-card-desc { color: rgb(255 255 255 / .82); }
 .contest-card-style--gradient .contest-card-footer,
 .dark .contest-card-style--gradient .contest-card-footer { border-color: rgb(255 255 255 / .24); }
 .contest-card-style--gradient .contest-card-status {
@@ -1235,71 +1750,9 @@ body {
     color: #fff;
 }
 
-/* 描边: a light card drawn by a theme-coloured line and a short top tab. */
-.contest-card-glass.contest-card-style--outline {
-    border: 1.5px solid rgb(var(--contest-theme-rgb) / .55);
-    box-shadow: 0 6px 18px rgb(var(--contest-theme-rgb) / .1);
-}
-.contest-card-glass.contest-card-style--outline::before { background: rgb(255 255 255 / .94); }
-.contest-card-glass.contest-card-style--outline::after {
-    content: '';
-    position: absolute;
-    top: -1.5px;
-    left: 22px;
-    width: 46px;
-    height: 4px;
-    border-radius: 0 0 4px 4px;
-    background: rgb(var(--contest-theme-rgb));
-    pointer-events: none;
-}
-.contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-glass.contest-card-style--outline:hover {
-    border-color: rgb(var(--contest-theme-rgb));
-    box-shadow: 0 10px 26px rgb(var(--contest-theme-rgb) / .18);
-}
-.dark .contest-card-glass.contest-card-style--outline::before { background: rgb(15 23 42 / .9); }
-.contest-card-style--outline .contest-card-footer { border-color: rgb(var(--contest-theme-rgb) / .18); }
-
-/* 霓虹: a dark card with a glowing theme-coloured edge, in light and dark. */
-.contest-card-glass.contest-card-style--neon {
-    --contest-card-title-hover: color-mix(in srgb, rgb(var(--contest-theme-rgb)) 45%, #fff);
-    --contest-card-title-hover-filter: none;
-    border-color: rgb(var(--contest-theme-rgb) / .8);
-    box-shadow:
-        0 0 0 1px rgb(var(--contest-theme-rgb) / .18),
-        0 0 16px rgb(var(--contest-theme-rgb) / .42),
-        0 0 44px rgb(var(--contest-theme-rgb) / .2);
-}
-.contest-card-glass.contest-card-style--neon::before,
-.dark .contest-card-glass.contest-card-style--neon::before {
-    background:
-        radial-gradient(90% 70% at 100% 0%, rgb(var(--contest-theme-rgb) / .24), transparent 62%),
-        radial-gradient(70% 60% at 0% 100%, rgb(var(--contest-theme-rgb) / .12), transparent 60%),
-        #0b1020;
-}
-.contest-card-shell:not(.contest-card-shell--role-actions-hover) .contest-card-glass.contest-card-style--neon:hover {
-    border-color: rgb(var(--contest-theme-rgb));
-    box-shadow:
-        0 0 0 1px rgb(var(--contest-theme-rgb) / .3),
-        0 0 22px rgb(var(--contest-theme-rgb) / .6),
-        0 0 60px rgb(var(--contest-theme-rgb) / .3);
-}
-.contest-card-style--neon .contest-card-title,
-.dark .contest-card-style--neon .contest-card-title {
-    color: #f8fafc;
-    text-shadow: 0 0 14px rgb(var(--contest-theme-rgb) / .6);
-}
-.contest-card-style--neon .contest-card-desc,
-.dark .contest-card-style--neon .contest-card-desc { color: #94a3b8; }
-.contest-card-style--neon .contest-card-footer,
-.dark .contest-card-style--neon .contest-card-footer { border-color: rgb(var(--contest-theme-rgb) / .28); }
-.contest-card-style--neon .contest-card-status {
-    border-color: rgb(var(--contest-theme-rgb) / .5);
-    background: rgb(var(--contest-theme-rgb) / .14);
-    color: color-mix(in srgb, rgb(var(--contest-theme-rgb)) 55%, #fff);
-}
-
-/* 票券: a paper ticket with a coloured stub, notches and a torn line above
-   the actions. --ticket-cut is the notch height from the bottom edge. */
+/* 票券: an admission ticket with a coloured stub and perforation, notches
+   and a torn line above the actions, and a round entry stamp. --ticket-cut
+   is the notch height from the bottom edge. */
 .contest-card-style--ticket {
     --ticket-cut: 61px;
     --ticket-notch: 10px;
@@ -1347,6 +1800,37 @@ body {
     margin-inline: -10px;
     padding-inline: 10px;
     border-top: 1.5px dashed rgb(var(--contest-theme-rgb) / .38);
+}
+.card-decor--ticket .tk-holes {
+    top: 16px;
+    bottom: 76px;
+    left: 9px;
+    width: 3px;
+    background: radial-gradient(circle, rgb(var(--contest-theme-rgb) / .45) 1.1px, transparent 1.5px) 0 0 / 3px 8px repeat-y;
+}
+.card-decor--ticket .tk-stamp {
+    right: 16px;
+    bottom: 70px;
+    display: grid;
+    width: 72px;
+    height: 72px;
+    place-items: center;
+    border: 2px dashed rgb(var(--contest-theme-rgb) / .3);
+    border-radius: 50%;
+    outline: 1px solid rgb(var(--contest-theme-rgb) / .22);
+    outline-offset: -8px;
+    transform: rotate(-14deg);
+}
+.card-decor--ticket .tk-stamp > span {
+    font: 800 8px/1 ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+    letter-spacing: .12em;
+    color: rgb(var(--contest-theme-rgb) / .38);
+    white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .card-decor *,
+    .contest-card-style--cyber .contest-card-title { animation: none !important; }
 }
 
 
@@ -3870,6 +4354,9 @@ html:has(.dashboard-navbar) {
 .theme-carousel-rail::after {
   content: "";
   flex: 0 0 max(0px, calc((100% - var(--slide-width)) / 2 - var(--slide-gap)));
+  /* A zero-height spacer adds no scroll room, so the last slide could not
+     reach the middle. Stretching gives it the rail's height. */
+  align-self: stretch;
 }
 
 .theme-carousel-slide {
@@ -3997,26 +4484,33 @@ html:has(.dashboard-navbar) {
 /* 卡片样式 carousel in the competition editor. It reuses the 主题色 carousel
    (.theme-carousel-*), but each slide is only the real 280 × 230 card, drawn
    with ContestCard's classes, with its style name above it — no frame and
-   no backdrop. Cards beside the chosen one sit back slightly and come
-   forward as they slide into the middle. */
+   no backdrop, on the panel's own white. --focus (1 in the middle, 0 a card
+   away) is set on every scroll frame by CardStylePicker, so cards scale and
+   fade continuously while they move, with no transitions to catch up. */
 .card-style-carousel .theme-carousel-viewport {
   --slide-width: 300px;
+  background: transparent;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent);
 }
 .card-style-carousel .theme-carousel-slide.card-style-slide {
+  --focus: 0;
   aspect-ratio: auto;
   height: 300px;
   overflow: visible;
   border: 0;
   background: transparent;
-  opacity: .5;
-  transform: scale(.9);
-  transition: opacity 260ms ease, transform 420ms cubic-bezier(.22, 1, .36, 1);
-}
-.card-style-carousel .theme-carousel-slide.card-style-slide:hover { opacity: .8; }
-.card-style-carousel .theme-carousel-slide.card-style-slide.is-active {
-  opacity: 1;
-  transform: none;
   box-shadow: none;
+  opacity: calc(.35 + .65 * var(--focus));
+  transform: scale(calc(.86 + .14 * var(--focus)));
+  transition: none;
+  will-change: transform, opacity;
+}
+/* The panel is plain white, so the glass card needs no live blur — and a
+   blurred layer would have to be redrawn on every frame of a swipe. */
+.card-style-preview .contest-card-glass::before {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 .card-style-slide .theme-carousel-card-label {
   top: 8px;
@@ -4032,9 +4526,6 @@ html:has(.dashboard-navbar) {
   padding-top: 52px;
   pointer-events: none;
 }
-@media (prefers-reduced-motion: reduce) {
-  .card-style-carousel .theme-carousel-slide.card-style-slide { transition: none; }
-}
 
 /* Style dots under the carousel: each dot is a tiny card in that style. */
 .card-style-swatch::before {
@@ -4043,13 +4534,15 @@ html:has(.dashboard-navbar) {
   border-radius: 4px;
 }
 .card-style-swatch--glass::before { background: rgb(255 255 255 / .55); box-shadow: inset 0 0 0 1px rgb(var(--system-accent-rgb) / .45); }
-.card-style-swatch--solid::before { background: #fff; box-shadow: inset 0 0 0 1px rgb(15 23 42 / .14), 0 1px 2px rgb(15 23 42 / .12); }
-.card-style-swatch--gradient::before { background: linear-gradient(140deg, rgb(var(--system-accent-rgb)), color-mix(in oklab, rgb(var(--system-accent-rgb)) 70%, #1e1b4b)); box-shadow: none; }
-.card-style-swatch--outline::before { background: #fff; box-shadow: inset 0 0 0 1.5px rgb(var(--system-accent-rgb)); }
-.card-style-swatch--neon::before { background: #0b1020; box-shadow: inset 0 0 0 1px rgb(var(--system-accent-rgb)), 0 0 5px rgb(var(--system-accent-rgb) / .7); }
+.card-style-swatch--cyber::before { border-radius: 2px; background: linear-gradient(135deg, #0a0a16 55%, #ff2a6d 55% 70%, #0a0a16 70%); box-shadow: inset 0 0 0 1px #05d9e8, 0 0 5px rgb(255 42 109 / .7); }
+.card-style-swatch--aurora::before { background: linear-gradient(165deg, #34d399 0%, #6366f1 42%, #0b1638 72%); box-shadow: 0 0 4px rgb(52 211 153 / .45); }
+.card-style-swatch--holo::before { background: conic-gradient(from 200deg, #ffc9e8, #fff0b3, #c2f5d9, #b8e2ff, #d8c6ff, #ffc9e8); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .9), 0 1px 3px rgb(124 58 237 / .25); }
+.card-style-swatch--guochao::before { background: radial-gradient(circle at 74% 36%, #c8102e 0 2.4px, transparent 2.9px), #fbf6ea; box-shadow: inset 0 0 0 1px #c9a45c; }
+.card-style-swatch--pixel::before { border-radius: 0; background: conic-gradient(#ffd23f 25%, #fff3c2 0 50%, #ffd23f 0 75%, #fff3c2 0) 0 0 / 6px 6px; box-shadow: inset 0 0 0 1.5px #1e1b4b, 2px 2px 0 #1e1b4b; }
+.card-style-swatch--gradient::before { background: radial-gradient(circle at 30% 25%, rgb(255 255 255 / .55), transparent 55%), linear-gradient(140deg, rgb(var(--system-accent-rgb)), color-mix(in oklab, rgb(var(--system-accent-rgb)) 70%, #1e1b4b)); box-shadow: none; }
 .card-style-swatch--ticket::before { background: linear-gradient(90deg, rgb(var(--system-accent-rgb)) 0 3px, #fffdf8 3px); box-shadow: inset 0 0 0 1px rgb(var(--system-accent-rgb) / .35); }
+.card-style-swatch--solid::before { background: #fff; box-shadow: inset 0 0 0 1px rgb(15 23 42 / .14), 0 1px 2px rgb(15 23 42 / .12); }
 .dark .card-style-swatch--solid::before { background: #172033; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .12); }
-.dark .card-style-swatch--outline::before { background: #0f172a; }
 .dark .card-style-swatch--ticket::before { background: linear-gradient(90deg, rgb(var(--system-accent-rgb)) 0 3px, #1b2334 3px); }
 .card-style-swatch.is-active::before {
   box-shadow: 0 0 0 2px var(--theme-panel), 0 0 0 3.5px rgb(var(--system-accent-rgb));

@@ -6,6 +6,7 @@ import { THEMES } from '../../constants/themes';
 import { SYSTEM_ICONS } from '../../constants/icons';
 import { CARD_STYLES, normalizeCardStyle } from '../../constants/cardStyles';
 import { useSnapCarousel } from '../../hooks/useSnapCarousel';
+import CardStyleDecor from '../cards/CardStyleDecor';
 
 // Platforms whose cards show the 教师端 / 学生端 buttons (as in ContestCard).
 const ROLE_LOGIN_METHODS = new Set([
@@ -30,6 +31,21 @@ function CardIcon({ card, theme }) {
 }
 
 const CARD_WIDTH = 280;
+
+/**
+ * Scale and fade each card by its distance from the middle, so cards grow
+ * and shrink continuously as they move (like an app switcher).
+ */
+function updateSlideFocus(viewport) {
+    if (!viewport) return;
+    const bounds = viewport.getBoundingClientRect();
+    const middle = bounds.left + bounds.width / 2;
+    for (const slide of viewport.querySelectorAll('.card-style-slide')) {
+        const rect = slide.getBoundingClientRect();
+        const distance = Math.abs(rect.left + rect.width / 2 - middle) / (slide.offsetWidth || 1);
+        slide.style.setProperty('--focus', Math.max(0, 1 - distance).toFixed(4));
+    }
+}
 
 /**
  * The width competition cards have on the dashboard right now: 280px, or
@@ -66,6 +82,7 @@ function CardPreview({ card, styleKey, width }) {
         <span className="card-style-preview relative block h-[230px] shrink-0" style={{ width }}>
             <span style={{ '--contest-theme-rgb': theme.rgb }}
                 className={`relative flex h-full flex-col rounded-3xl contest-card-glass contest-card-surface--${surface} contest-card-style--${styleKey} overflow-visible`}>
+                <CardStyleDecor styleKey={styleKey} />
                 <span className="flex flex-grow flex-col p-5">
                     <span className="relative z-10 mb-4 flex items-start justify-between">
                         <span className={`contest-card-logo relative flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl
@@ -124,13 +141,27 @@ export default function CardStylePicker({ value, onChange, card }) {
         if (key !== selected) onChange(key);
     };
 
-    const { viewportRef, centerOn, viewportProps } = useSnapCarousel({ wantedRef: wanted, onChoose: choose });
+    const { viewportRef, centerOn, viewportProps } = useSnapCarousel({ wantedRef: wanted, onChoose: choose, onFrame: updateSlideFocus });
 
     // Follow the value when the editor opens on another card.
     useLayoutEffect(() => {
         wanted.current = selected;
         centerOn(selected);
     }, [centerOn, selected]);
+
+    // Glides and drags update the cards as they move (onFrame above); this
+    // follows swipes, wheel scrolling, snapping and resizing.
+    useLayoutEffect(() => {
+        const viewport = viewportRef.current;
+        const update = () => updateSlideFocus(viewport);
+        update();
+        viewport.addEventListener('scroll', update, { passive: true });
+        window.addEventListener('resize', update);
+        return () => {
+            viewport.removeEventListener('scroll', update);
+            window.removeEventListener('resize', update);
+        };
+    }, [viewportRef]);
 
     const index = CARD_STYLES.findIndex(style => style.key === selected);
     const move = (direction, focusSlide = false) => {
