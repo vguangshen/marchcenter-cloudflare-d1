@@ -1349,98 +1349,6 @@ body {
     border-top: 1.5px dashed rgb(var(--contest-theme-rgb) / .38);
 }
 
-/* 卡片样式 picker in the competition editor: each option is a small card
-   built from the classes above, over a patch of wallpaper. */
-.card-style-picker {
-    padding-top: 20px;
-    border-top: 1px solid rgb(148 163 184 / .2);
-}
-.card-style-option {
-    display: flex;
-    min-width: 0;
-    flex-direction: column;
-    gap: 6px;
-    padding: 5px 5px 7px;
-    border: 1.5px solid transparent;
-    border-radius: 18px;
-    text-align: left;
-    transition: border-color 160ms ease, background-color 160ms ease, transform 200ms cubic-bezier(.22, 1, .36, 1);
-}
-.card-style-option:hover { transform: translateY(-2px); background: rgb(148 163 184 / .08); }
-.card-style-option[data-active] {
-    border-color: rgb(var(--system-accent-rgb) / .55);
-    background: rgb(var(--system-accent-rgb) / .07);
-}
-.card-style-option:focus-visible { outline: 2px solid rgb(var(--system-accent-rgb) / .7); outline-offset: 2px; }
-.card-style-option__stage {
-    display: block;
-    padding: 12px 11px;
-    border-radius: 14px;
-    background:
-        repeating-linear-gradient(-28deg, transparent 0 9px, rgb(99 102 241 / .22) 9px 10px),
-        radial-gradient(60% 70% at 15% 20%, rgb(56 189 248 / .6), transparent 70%),
-        radial-gradient(55% 60% at 90% 85%, rgb(236 72 153 / .4), transparent 70%),
-        linear-gradient(160deg, #e0f2fe, #f5f3ff 55%, #fdf2f8);
-}
-.dark .card-style-option__stage {
-    background:
-        repeating-linear-gradient(-28deg, transparent 0 9px, rgb(148 163 184 / .14) 9px 10px),
-        radial-gradient(60% 70% at 15% 20%, rgb(56 189 248 / .25), transparent 70%),
-        radial-gradient(55% 60% at 90% 85%, rgb(236 72 153 / .18), transparent 70%),
-        linear-gradient(160deg, #0f172a, #1e1b4b);
-}
-.card-style-option__label {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    color: #475569;
-    font-size: 12px;
-    font-weight: 800;
-}
-.card-style-option[data-active] .card-style-option__label { color: rgb(var(--system-accent-rgb)); }
-.dark .card-style-option__label { color: #cbd5e1; }
-
-.card-style-preview {
-    --contest-card-radius: 12px;
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    padding: 8px 9px 7px;
-    border-radius: 12px;
-    pointer-events: none;
-}
-.card-style-preview.contest-card-glass::before {
-    clip-path: inset(0 round 12px);
-    -webkit-clip-path: inset(0 round 12px);
-}
-.card-style-preview__top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; }
-.card-style-preview__logo { width: 16px; height: 16px; border-radius: 5px; }
-.card-style-preview__status { padding: 0 4px; border-radius: 4px; font-size: 7px; font-weight: 700; line-height: 11px; }
-.card-style-preview__title,
-.card-style-preview__desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.card-style-preview__title { font-size: 10px; font-weight: 900; line-height: 13px; }
-.card-style-preview__desc { font-size: 8px; font-weight: 500; line-height: 11px; }
-.card-style-preview__footer { display: flex; justify-content: space-between; margin-top: 3px; padding-top: 5px; }
-.card-style-preview__pill { height: 8px; border-radius: 3px; }
-.card-style-preview__pill--guide { width: 18px; background: rgb(99 102 241 / .22); }
-.card-style-preview__pill--role { width: 32px; background: rgb(59 130 246 / .28); }
-.card-style-preview.contest-card-style--gradient .card-style-preview__pill,
-.card-style-preview.contest-card-style--neon .card-style-preview__pill { background: rgb(255 255 255 / .3); }
-.card-style-preview.contest-card-style--outline::after { left: 10px; width: 22px; height: 3px; }
-.card-style-preview.contest-card-style--ticket { --ticket-cut: 20px; --ticket-notch: 5px; }
-.card-style-preview.contest-card-style--ticket::before {
-    background:
-        linear-gradient(90deg, rgb(var(--contest-theme-rgb)) 0 4px, transparent 4px),
-        #fffdf8;
-}
-.dark .card-style-preview.contest-card-style--ticket::before {
-    background:
-        linear-gradient(90deg, rgb(var(--contest-theme-rgb)) 0 4px, transparent 4px),
-        #1b2334;
-}
-.card-style-preview.contest-card-style--ticket .contest-card-footer { margin-inline: -4px; padding-inline: 4px; border-top-width: 1px; }
 
 /* 操作按钮的深色悬停反馈使用稳定的语义类，而不是只依赖动态 Tailwind
    类名。拆分卡片后按钮仍保持原有浅色表面，指针/键盘聚焦时明确进入深色
@@ -4084,6 +3992,116 @@ html:has(.dashboard-navbar) {
 
 @media (prefers-reduced-motion: reduce) {
   .theme-carousel-slide { transition: none; }
+}
+
+/* 卡片样式 carousel in the competition editor. It reuses the 主题色 carousel
+   (.theme-carousel-*); each slide is a live card over a patch of wallpaper.
+   The preview is sized in em, so one font-size scales the whole card. */
+.card-style-carousel .theme-carousel-slide.card-style-slide {
+  container-type: inline-size;
+  aspect-ratio: 1.75;
+  min-height: 150px;
+}
+.card-style-slide__stage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding-top: 8%;
+  background:
+    repeating-linear-gradient(-28deg, transparent 0 13px, rgb(99 102 241 / .16) 13px 14px),
+    radial-gradient(55% 70% at 12% 18%, rgb(56 189 248 / .5), transparent 70%),
+    radial-gradient(50% 60% at 92% 88%, rgb(236 72 153 / .34), transparent 70%),
+    linear-gradient(160deg, #e0f2fe, #f5f3ff 55%, #fdf2f8);
+  pointer-events: none;
+}
+.dark .card-style-slide__stage {
+  background:
+    repeating-linear-gradient(-28deg, transparent 0 13px, rgb(148 163 184 / .1) 13px 14px),
+    radial-gradient(55% 70% at 12% 18%, rgb(56 189 248 / .22), transparent 70%),
+    radial-gradient(50% 60% at 92% 88%, rgb(236 72 153 / .16), transparent 70%),
+    linear-gradient(160deg, #0f172a, #1e1b4b);
+}
+
+.card-style-preview {
+  --contest-card-radius: 1.3em;
+  position: relative;
+  display: flex;
+  width: 17em;
+  flex-direction: column;
+  gap: .3em;
+  padding: 1.1em 1.2em .95em;
+  border-radius: 1.3em;
+  font-size: clamp(8px, 3.5cqi, 13px);
+  text-align: left;
+}
+.card-style-preview.contest-card-glass::before {
+  clip-path: inset(0 round 1.3em);
+  -webkit-clip-path: inset(0 round 1.3em);
+}
+.card-style-preview__top { display: flex; align-items: center; justify-content: space-between; margin-bottom: .45em; }
+.card-style-preview__logo { width: 2.5em; height: 2.5em; border-radius: .75em; box-shadow: 0 .2em .5em rgb(15 23 42 / .15); }
+.card-style-preview__status { padding: .2em .55em; border-radius: .5em; font-size: .68em; font-weight: 700; line-height: 1.3; }
+.card-style-preview__title,
+.card-style-preview__desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-style-preview__title { font-size: 1.1em; font-weight: 900; line-height: 1.3; }
+.card-style-preview__desc { font-size: .76em; font-weight: 500; line-height: 1.35; }
+.card-style-preview__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: .7em;
+  padding-top: .7em;
+}
+.card-style-preview__roles { display: flex; gap: .35em; }
+.card-style-preview__chip {
+  display: grid;
+  height: 1.7em;
+  place-items: center;
+  padding-inline: .7em;
+  border: 1px solid;
+  border-radius: .6em;
+  font-size: .64em;
+  font-weight: 700;
+  line-height: 1;
+}
+.card-style-preview__chip--guide { border-color: #e0e7ff; background: #eef2ff; color: #4f46e5; }
+.card-style-preview__chip--teacher { border-color: #bfdbfe; background: #eff6ff; color: #1d4ed8; }
+.card-style-preview__chip--student { border-color: #a7f3d0; background: #ecfdf5; color: #047857; }
+.card-style-preview.contest-card-style--outline::after { left: 1.3em; width: 2.8em; height: .3em; top: -1.5px; }
+/* The torn line sits at the footer's top edge: bottom padding + chip + top padding. */
+.card-style-preview.contest-card-style--ticket { --ticket-cut: calc(.95em + 1.7em * .64 + .7em); --ticket-notch: .55em; }
+.card-style-preview.contest-card-style--ticket::before {
+  background:
+    linear-gradient(90deg, rgb(var(--contest-theme-rgb)) 0 .45em, transparent .45em),
+    radial-gradient(120% 80% at 100% 0%, rgb(var(--contest-theme-rgb) / .08), transparent 60%),
+    #fffdf8;
+}
+.dark .card-style-preview.contest-card-style--ticket::before {
+  background:
+    linear-gradient(90deg, rgb(var(--contest-theme-rgb)) 0 .45em, transparent .45em),
+    radial-gradient(120% 80% at 100% 0%, rgb(var(--contest-theme-rgb) / .14), transparent 60%),
+    #1b2334;
+}
+.card-style-preview.contest-card-style--ticket .contest-card-footer { margin-inline: -.55em; padding-inline: .55em; border-top-width: 1px; }
+
+/* Style dots under the carousel: each dot is a tiny card in that style. */
+.card-style-swatch::before {
+  width: 17px;
+  height: 12px;
+  border-radius: 4px;
+}
+.card-style-swatch--glass::before { background: rgb(255 255 255 / .55); box-shadow: inset 0 0 0 1px rgb(var(--system-accent-rgb) / .45); }
+.card-style-swatch--solid::before { background: #fff; box-shadow: inset 0 0 0 1px rgb(15 23 42 / .14), 0 1px 2px rgb(15 23 42 / .12); }
+.card-style-swatch--gradient::before { background: linear-gradient(140deg, rgb(var(--system-accent-rgb)), color-mix(in oklab, rgb(var(--system-accent-rgb)) 70%, #1e1b4b)); box-shadow: none; }
+.card-style-swatch--outline::before { background: #fff; box-shadow: inset 0 0 0 1.5px rgb(var(--system-accent-rgb)); }
+.card-style-swatch--neon::before { background: #0b1020; box-shadow: inset 0 0 0 1px rgb(var(--system-accent-rgb)), 0 0 5px rgb(var(--system-accent-rgb) / .7); }
+.card-style-swatch--ticket::before { background: linear-gradient(90deg, rgb(var(--system-accent-rgb)) 0 3px, #fffdf8 3px); box-shadow: inset 0 0 0 1px rgb(var(--system-accent-rgb) / .35); }
+.dark .card-style-swatch--solid::before { background: #172033; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .12); }
+.dark .card-style-swatch--outline::before { background: #0f172a; }
+.dark .card-style-swatch--ticket::before { background: linear-gradient(90deg, rgb(var(--system-accent-rgb)) 0 3px, #1b2334 3px); }
+.card-style-swatch.is-active::before {
+  box-shadow: 0 0 0 2px var(--theme-panel), 0 0 0 3.5px rgb(var(--system-accent-rgb));
 }
 
 .system-effects-no-login-visual-float .login-visual-trophy {

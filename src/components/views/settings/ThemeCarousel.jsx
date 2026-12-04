@@ -1,90 +1,21 @@
-import React, { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { THEMES } from '../../../constants/themes';
-import { prefersReducedMotion } from '../../../utils/motionPreferences';
+import { useSnapCarousel } from '../../../hooks/useSnapCarousel';
 import AccentRaceScene from '../../branding/AccentRaceScene';
 
 const THEME_OPTIONS = Object.entries(THEMES);
-const DRAG_THRESHOLD = 6;
-const SCROLL_SETTLE_MS = 160;
-
-function horizontalCenter(element) {
-    const { left, width } = element.getBoundingClientRect();
-    return left + width / 2;
-}
-
-function findClosestTheme(viewport) {
-    if (!viewport?.clientWidth) return null;
-    const center = horizontalCenter(viewport);
-    let closest;
-    let distance = Infinity;
-    for (const slide of viewport.querySelectorAll('.theme-carousel-slide')) {
-        const nextDistance = Math.abs(horizontalCenter(slide) - center);
-        if (nextDistance < distance) {
-            distance = nextDistance;
-            closest = slide.dataset.themeKey;
-        }
-    }
-    return closest;
-}
 
 export default function ThemeCarousel({ value, dark, onChange }) {
     const confirmed = Object.hasOwn(THEMES, value) ? value : 'blue';
     const [selected, setSelected] = useState(confirmed);
     const [saving, setSaving] = useState(false);
     const headingId = useId();
-    const viewportRef = useRef(null);
     const active = useRef(false);
     const lastSaved = useRef(confirmed);
     const wanted = useRef(confirmed);
     const saveInFlight = useRef(false);
     const save = useRef(onChange);
-    const nativeScroll = useRef(false);
-    const touching = useRef(false);
-    const scrollTimer = useRef(0);
-    const mouseDrag = useRef(null);
-    const suppressClick = useRef(false);
-
-    const centerTheme = useCallback((key, animate = false) => {
-        nativeScroll.current = false;
-        window.clearTimeout(scrollTimer.current);
-        const viewport = viewportRef.current;
-        const slide = viewport?.querySelector(`[data-theme-key="${key}"]`);
-        if (!viewport?.clientWidth || !slide) return;
-
-        const distance = horizontalCenter(slide) - horizontalCenter(viewport);
-        if (Math.abs(distance) < 1) return;
-        viewport.scrollTo({
-            left: viewport.scrollLeft + distance,
-            behavior: animate && !prefersReducedMotion() ? 'smooth' : 'instant'
-        });
-    }, []);
-
-    useLayoutEffect(() => {
-        active.current = true;
-        const viewport = viewportRef.current;
-        const observer = new ResizeObserver(() => {
-            if (!nativeScroll.current && !mouseDrag.current?.moved) centerTheme(wanted.current);
-        });
-        observer.observe(viewport);
-        return () => {
-            active.current = false;
-            observer.disconnect();
-            window.clearTimeout(scrollTimer.current);
-        };
-    }, [centerTheme]);
-
-    useLayoutEffect(() => {
-        save.current = onChange;
-    }, [onChange]);
-
-    useLayoutEffect(() => {
-        lastSaved.current = confirmed;
-        if (saveInFlight.current) return;
-        wanted.current = confirmed;
-        setSelected(confirmed);
-        centerTheme(confirmed);
-    }, [centerTheme, confirmed]);
 
     const saveSelection = async () => {
         if (saveInFlight.current || wanted.current === lastSaved.current) return;
@@ -103,7 +34,7 @@ export default function ThemeCarousel({ value, dark, onChange }) {
             } else if (wanted.current === key) {
                 wanted.current = lastSaved.current;
                 setSelected(lastSaved.current);
-                centerTheme(lastSaved.current, true);
+                centerOn(lastSaved.current, true);
             }
         }
 
@@ -114,75 +45,32 @@ export default function ThemeCarousel({ value, dark, onChange }) {
     const chooseTheme = key => {
         wanted.current = key;
         setSelected(key);
-        centerTheme(key, true);
+        centerOn(key, true);
         void saveSelection();
     };
 
-    const settleScroll = () => {
-        window.clearTimeout(scrollTimer.current);
-        if (touching.current || mouseDrag.current?.moved) return;
-        if (!nativeScroll.current) {
-            // A focus or resize during smooth scrolling can interrupt the final snap.
-            centerTheme(wanted.current);
-            return;
-        }
-        nativeScroll.current = false;
-        const closest = findClosestTheme(viewportRef.current);
-        if (closest) chooseTheme(closest);
-    };
+    const { viewportRef, centerOn, viewportProps } = useSnapCarousel({
+        wantedRef: wanted,
+        onChoose: chooseTheme,
+        keyAttribute: 'data-theme-key'
+    });
 
-    const waitForScroll = () => {
-        if (touching.current || mouseDrag.current?.moved) return;
-        window.clearTimeout(scrollTimer.current);
-        scrollTimer.current = window.setTimeout(settleScroll, SCROLL_SETTLE_MS);
-    };
+    useLayoutEffect(() => {
+        active.current = true;
+        return () => { active.current = false; };
+    }, []);
 
-    const finishTouch = event => {
-        if (event.touches.length) return;
-        touching.current = false;
-        waitForScroll();
-    };
+    useLayoutEffect(() => {
+        save.current = onChange;
+    }, [onChange]);
 
-    const startDrag = event => {
-        if (event.pointerType !== 'mouse') {
-            nativeScroll.current = true;
-            return;
-        }
-        if (event.button !== 0) return;
-        nativeScroll.current = false;
-        suppressClick.current = false;
-        mouseDrag.current = { id: event.pointerId, x: event.clientX, left: event.currentTarget.scrollLeft, moved: false };
-    };
-
-    const moveDrag = event => {
-        const drag = mouseDrag.current;
-        if (!drag || drag.id !== event.pointerId) return;
-        const delta = drag.x - event.clientX;
-        const viewport = event.currentTarget;
-        if (!drag.moved) {
-            if (Math.abs(delta) < DRAG_THRESHOLD) return;
-            drag.moved = true;
-            viewport.setPointerCapture(event.pointerId);
-            viewport.dataset.dragging = 'true';
-            viewport.style.scrollSnapType = 'none';
-        }
-        event.preventDefault();
-        viewport.scrollTo({ left: drag.left + delta, behavior: 'instant' });
-    };
-
-    const finishDrag = event => {
-        const drag = mouseDrag.current;
-        if (!drag || drag.id !== event.pointerId) return;
-        mouseDrag.current = null;
-        if (!drag.moved) return;
-
-        const viewport = event.currentTarget;
-        const closest = findClosestTheme(viewport);
-        delete viewport.dataset.dragging;
-        viewport.style.removeProperty('scroll-snap-type');
-        suppressClick.current = true;
-        if (closest) chooseTheme(closest);
-    };
+    useLayoutEffect(() => {
+        lastSaved.current = confirmed;
+        if (saveInFlight.current) return;
+        wanted.current = confirmed;
+        setSelected(confirmed);
+        centerOn(confirmed);
+    }, [centerOn, confirmed]);
 
     const moveSelection = (direction, focusSlide = false) => {
         const index = THEME_OPTIONS.findIndex(([key]) => key === wanted.current);
@@ -207,37 +95,7 @@ export default function ThemeCarousel({ value, dark, onChange }) {
                 </div>
                 <span className="theme-carousel-status" role="status">{saving ? '正在保存…' : ''}</span>
             </div>
-            <div
-                ref={viewportRef}
-                className="theme-carousel-viewport"
-                onScroll={waitForScroll}
-                onScrollEnd={settleScroll}
-                onWheel={event => {
-                    if (event.deltaX || (event.shiftKey && event.deltaY)) nativeScroll.current = true;
-                }}
-                onTouchStart={() => {
-                    touching.current = true;
-                    window.clearTimeout(scrollTimer.current);
-                }}
-                onTouchEnd={finishTouch}
-                onTouchCancel={finishTouch}
-                onPointerDown={startDrag}
-                onPointerMove={moveDrag}
-                onPointerUp={finishDrag}
-                onPointerCancel={finishDrag}
-                onLostPointerCapture={finishDrag}
-                onPointerLeave={() => {
-                    if (!mouseDrag.current?.moved) mouseDrag.current = null;
-                }}
-                onDragStart={event => event.preventDefault()}
-                onClickCapture={event => {
-                    if (suppressClick.current && event.detail) {
-                        suppressClick.current = false;
-                        event.preventDefault();
-                        event.stopPropagation();
-                    }
-                }}
-            >
+            <div className="theme-carousel-viewport" {...viewportProps}>
                 <div className="theme-carousel-rail">
                     {THEME_OPTIONS.map(([key, theme]) => (
                         <button
