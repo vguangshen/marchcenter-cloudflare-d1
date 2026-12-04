@@ -1274,9 +1274,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                     <CardStylePicker
                         value={formData.cardStyle}
                         onChange={cardStyle => setFormData(previous => ({ ...previous, cardStyle }))}
-                        color={formData.color}
-                        title={formData.title}
-                        description={formData.description}
+                        card={formData}
                     />
                 </div>
 
