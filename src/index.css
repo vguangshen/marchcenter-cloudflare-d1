@@ -3995,15 +3995,33 @@ html:has(.dashboard-navbar) {
 }
 
 /* 卡片样式 carousel in the competition editor. It reuses the 主题色 carousel
-   (.theme-carousel-*); each slide shows the real 280 × 230 card, drawn with
-   ContestCard's classes, over a patch of wallpaper. Slides are sized to fit
-   it, with room above for the style label. */
+   (.theme-carousel-*), but each slide is only the real 280 × 230 card, drawn
+   with ContestCard's classes, with its style name above it — no frame and
+   no backdrop. Cards beside the chosen one sit back slightly and come
+   forward as they slide into the middle. */
 .card-style-carousel .theme-carousel-viewport {
-  --slide-width: max(300px, min(86%, 380px));
+  --slide-width: 300px;
 }
 .card-style-carousel .theme-carousel-slide.card-style-slide {
   aspect-ratio: auto;
-  height: 304px;
+  height: 300px;
+  overflow: visible;
+  border: 0;
+  background: transparent;
+  opacity: .5;
+  transform: scale(.9);
+  transition: opacity 260ms ease, transform 420ms cubic-bezier(.22, 1, .36, 1);
+}
+.card-style-carousel .theme-carousel-slide.card-style-slide:hover { opacity: .8; }
+.card-style-carousel .theme-carousel-slide.card-style-slide.is-active {
+  opacity: 1;
+  transform: none;
+  box-shadow: none;
+}
+.card-style-slide .theme-carousel-card-label {
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
 }
 .card-style-slide__stage {
   position: absolute;
@@ -4012,19 +4030,10 @@ html:has(.dashboard-navbar) {
   align-items: flex-start;
   justify-content: center;
   padding-top: 52px;
-  background:
-    repeating-linear-gradient(-28deg, transparent 0 13px, rgb(99 102 241 / .16) 13px 14px),
-    radial-gradient(55% 70% at 12% 18%, rgb(56 189 248 / .5), transparent 70%),
-    radial-gradient(50% 60% at 92% 88%, rgb(236 72 153 / .34), transparent 70%),
-    linear-gradient(160deg, #e0f2fe, #f5f3ff 55%, #fdf2f8);
   pointer-events: none;
 }
-.dark .card-style-slide__stage {
-  background:
-    repeating-linear-gradient(-28deg, transparent 0 13px, rgb(148 163 184 / .1) 13px 14px),
-    radial-gradient(55% 70% at 12% 18%, rgb(56 189 248 / .22), transparent 70%),
-    radial-gradient(50% 60% at 92% 88%, rgb(236 72 153 / .16), transparent 70%),
-    linear-gradient(160deg, #0f172a, #1e1b4b);
+@media (prefers-reduced-motion: reduce) {
+  .card-style-carousel .theme-carousel-slide.card-style-slide { transition: none; }
 }
 
 /* Style dots under the carousel: each dot is a tiny card in that style. */
