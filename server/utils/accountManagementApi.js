@@ -153,13 +153,15 @@ export async function testDeviceDatabaseConfig(rawConfig, connections) {
 export async function applyDeviceDatabaseConfig(rawConfig, envelope, { signal } = {}) {
     const config = normalizeAccountManagementConfig(rawConfig, { requireEndpoint: true });
     const { data } = await requestAccountManagementApi(config, '/api/v1/device/config/apply', { method: 'POST', payload: envelope, signal });
-    if (data.success !== true) throw new Error('执行端未确认数据库配置已生效');
+    if (data.success !== true) throw accountApiError('执行端未确认数据库配置已生效', 502, 'database_config_not_applied');
     return data;
 }
 
 export async function ensureDeviceDatabaseConfig(rawConfig, { signal } = {}) {
     const config = normalizeAccountManagementConfig(rawConfig, { requireEndpoint: true });
-    if (!config.databaseConnections) throw new Error('该 API 服务器尚未保存数据库连接信息');
+    if (!config.databaseConnections) {
+        throw accountApiError('该 API 服务器尚未保存数据库连接信息，请在账号管理 API 中检测并保存数据库配置', 409, 'database_config_missing');
+    }
     const version = Number(config.databaseConfigVersion) || Math.floor(Date.now() / 1000);
     return applyDeviceDatabaseConfig(config, await createDatabaseConfigEnvelope(config, config.databaseConnections, version), { signal });
 }
@@ -191,35 +193,64 @@ function authenticationHeaders(config, url, method = 'GET', body = '') {
     return hmacHeaders(config, url, method, body);
 }
 
+// Failures of the Windows executor are upstream failures for MCGO. They carry
+// an explicit status so routes never answer 500, which the Worker response
+// layer replaces with a generic "服务器内部错误" and so hides the real cause.
+function accountApiError(message, statusCode, code, extra = {}) {
+    const error = new Error(message);
+    error.statusCode = statusCode;
+    error.code = code;
+    return Object.assign(error, extra);
+}
+
 async function requestAccountManagementApi(rawConfig, path, { method = 'GET', payload = null, signal } = {}) {
     const config = normalizeAccountManagementConfig(rawConfig, { requireEndpoint: true });
-    if (!config.enabled) throw new Error('账号管理 API 尚未启用');
+    if (!config.enabled) throw accountApiError('账号管理 API 尚未启用', 409, 'account_api_disabled');
     const url = new URL(`${config.endpointUrl}${path}`);
     const body = payload === null ? '' : JSON.stringify(payload);
-    const response = await safeHttpText(url, {
-        method,
-        headers: {
-            Accept: 'application/json',
-            ...(body ? { 'Content-Type': 'application/json' } : {}),
-            'User-Agent': 'MarchCenter-Account-Management/1.1',
-            ...authenticationHeaders(config, url, method, body)
-        },
-        ...(body ? { body } : {}),
-        signal,
-        timeoutMs: config.timeoutMs,
-        maxResponseBytes: 64 * 1024
-    });
+    const headers = {
+        Accept: 'application/json',
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        'User-Agent': 'MarchCenter-Account-Management/1.1',
+        ...authenticationHeaders(config, url, method, body)
+    };
+    let response;
+    try {
+        response = await safeHttpText(url, {
+            method,
+            headers,
+            ...(body ? { body } : {}),
+            signal,
+            timeoutMs: config.timeoutMs,
+            maxResponseBytes: 64 * 1024
+        });
+    } catch (error) {
+        if (signal?.aborted || Number(error.statusCode || error.status)) throw error;
+        const timedOut = /超时|timeout/i.test(String(error.message || ''));
+        throw accountApiError(
+            `无法连接账号管理 API：${error.message || '网络错误'}`,
+            timedOut ? 504 : 502,
+            timedOut ? 'account_api_timeout' : 'account_api_unreachable'
+        );
+    }
     let data = {};
     try { data = JSON.parse(response.data || '{}'); }
-    catch { throw new Error('账号管理 API 返回了无效的 JSON'); }
+    catch {
+        throw accountApiError(`账号管理 API 返回了无效的响应（HTTP ${response.status}）`, 502, 'account_api_invalid_response', {
+            upstreamStatus: response.status
+        });
+    }
     if (!response.ok) {
         const requestId = String(data.requestId || '').trim();
         const message = data.error || `账号管理 API 返回 HTTP ${response.status}`;
-        const error = new Error(requestId ? `${message}（请求编号：${requestId}）` : message);
-        error.statusCode = response.status;
-        error.code = data.code || 'account_api_error';
-        error.requestId = requestId;
-        throw error;
+        // 4xx keeps its meaning (bad input, not found...); a 5xx from the
+        // executor becomes 502 so its message reaches the user.
+        throw accountApiError(
+            requestId ? `${message}（请求编号：${requestId}）` : message,
+            response.status >= 500 ? 502 : response.status,
+            data.code || 'account_api_error',
+            { requestId, upstreamStatus: response.status }
+        );
     }
     return { data, statusCode: response.status };
 }
@@ -248,11 +279,11 @@ export async function issueManualCredential(rawConfig, system, username, platfor
     });
     const password = String(data.password || data.temporaryPassword || '');
     if (!/^\d{6}$/.test(password)) {
-        throw new Error('账号管理 API 未返回有效的 6 位密码');
+        throw accountApiError('账号管理 API 未返回有效的 6 位密码', 502, 'account_api_invalid_response');
     }
     const originalPasswordCiphertext = String(data.originalPasswordCiphertext || '').trim();
     if (originalPasswordCiphertext.length > 4096 || [...originalPasswordCiphertext].some(char => char.charCodeAt(0) < 32)) {
-        throw new Error('账号管理 API 返回的原始密码密文无效');
+        throw accountApiError('账号管理 API 返回的原始密码密文无效', 502, 'account_api_invalid_response');
     }
     return {
         username: String(data.username || username),
