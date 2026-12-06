@@ -14,6 +14,7 @@ import { getNowString, incrementPermissionTime, inputTimeFromStored, storedTimeF
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 import { DEFAULT_CARD_STYLE, normalizeCardStyle } from '../../constants/cardStyles';
 import CardStylePicker from './CardStylePicker';
+import SuggestionInput from './SuggestionInput';
 import { matchAccountApiService, matchPlatformDatabase, platformIdentity } from '../../utils/databaseAutoMatch';
 import {
     ACCOUNT_SSO_METHODS, CLASS_TYPE_METHODS, PASSWORD_ALGORITHM_OPTIONS,
@@ -714,15 +715,13 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                             </div>
                         </div>
                         <div className="grid grid-cols-2 gap-4">
-                            <div>
+                            <div className="min-w-0">
                                 <label className="text-xs font-bold text-slate-500 mb-1 block">竞赛名称</label>
-                                <input list="competition-title-history" value={formData.title} onChange={e=>setFormData({...formData, title: e.target.value})} className={`w-full px-3 py-2 rounded-xl text-sm ${GLASS_INPUT}`} placeholder="LeetCode 周赛" />
-                                <datalist id="competition-title-history">{existingTitles.map(title => <option key={title} value={title} />)}</datalist>
+                                <SuggestionInput label="竞赛名称" value={formData.title} onChange={title => setFormData(previous => ({...previous, title}))} suggestions={existingTitles} placeholder="LeetCode 周赛" newHint="使用新名称" />
                             </div>
-                            <div>
+                            <div className="min-w-0">
                                 <label className="text-xs font-bold text-slate-500 mb-1 block">分类</label>
-                                <input list="competition-category-history" value={formData.category} onChange={e=>setFormData({...formData, category: e.target.value})} className={`w-full px-3 py-2 rounded-xl text-sm ${GLASS_INPUT}`} placeholder="算法" />
-                                <datalist id="competition-category-history">{existingCategories.map(category => <option key={category} value={category} />)}</datalist>
+                                <SuggestionInput label="分类" value={formData.category} onChange={category => setFormData(previous => ({...previous, category}))} suggestions={existingCategories} placeholder="算法" newHint="新建分类" />
                             </div>
                         </div>
 

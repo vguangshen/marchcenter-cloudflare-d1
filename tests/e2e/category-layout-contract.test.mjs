@@ -64,8 +64,10 @@ test('category switching glides live cards and keeps the page clickable', () => 
 test('competition title and category inputs expose existing values as selectable history', () => {
     assert.match(app, /existingCategories=\{competitionFieldHistory\.categories\}/);
     assert.match(app, /existingTitles=\{competitionFieldHistory\.titles\}/);
-    assert.match(editModal, /list="competition-title-history"/);
-    assert.match(editModal, /list="competition-category-history"/);
+    // Custom combobox (not a native <datalist>) so the dropdown behaves the same in every browser.
+    assert.doesNotMatch(editModal, /<datalist/);
+    assert.match(editModal, /<SuggestionInput label="竞赛名称"[^\n]*suggestions=\{existingTitles\}/);
+    assert.match(editModal, /<SuggestionInput label="分类"[^\n]*suggestions=\{existingCategories\}/);
 });
 
 test('manual teacher credential drawer has a framework-independent hover entrance', () => {
