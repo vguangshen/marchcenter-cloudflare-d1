@@ -1,27 +1,33 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../utils/api';
 import { confirmAction, notify } from '../utils/uiFeedback';
 
 const EMPTY_CARD_STATES = Object.freeze({});
 const RESULT_STATUSES = new Set(['in_progress', 'scoring', 'completed']);
-const RETURN_SCORE_DELAYS_MS = [3000, 8000, 20_000, 40_000];
+// While the platform is still grading, keep checking with a gentle backoff so
+// students do not have to press the refresh button again and again.
+const SCORING_POLL_DELAYS_MS = [3000, 5000, 10_000, 15_000, 20_000, 30_000];
+const SCORING_POLL_MAX_MS = 10 * 60_000;
 
 function taskBinding(link) {
     return JSON.stringify([link.ssoMethod, link.ssoConfigId, link.url,
         link.paasV2SoftwareUnique, link.paasV2PlugFlag, link.paasV2AnswerType]);
 }
 
-function stopReturnPolling(session, cardId) {
+function clearPoll(session, cardId) {
     const poll = session.returnPolls.get(cardId);
-    if (!poll) return;
+    if (!poll) return null;
     window.clearTimeout(poll.timer);
     session.returnPolls.delete(cardId);
+    return poll;
 }
 
 export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks }) {
     const session = useMemo(() => ({
-        enabled: Boolean(token && userId != null), operations: new Map(), returnPolls: new Map(), lastLaunch: null
+        enabled: Boolean(token && userId != null), operations: new Map(), returnPolls: new Map(), lastLaunch: null,
+        restoredPolls: new Set()
     }), [token, userId]);
+    const startPollingRef = useRef(null);
     const [scoreState, setScoreState] = useState({ session: null, cards: EMPTY_CARD_STATES });
     const isCurrentSession = useCallback(() => (
         session.enabled && localStorage.getItem('authToken') === token
@@ -34,6 +40,11 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
             return { session, cards: { ...cards, [cardId]: { ...prior, binding, ...patch } } };
         });
     }, [session]);
+
+    const stopReturnPolling = useCallback((cardId) => {
+        const poll = clearPoll(session, cardId);
+        if (poll) updateCardState(cardId, poll.binding, { polling: false });
+    }, [session, updateCardState]);
 
     const refreshAgentTaskScore = useCallback((link) => {
         const cardId = link.id;
@@ -59,43 +70,72 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
                     throw new Error('成绩返回异常，请稍后重试');
                 }
                 if (!isActive()) return;
-                if (result.status !== 'scoring') stopReturnPolling(session, cardId);
                 updateCardState(cardId, binding, { result, loading: false });
+                if (result.status !== 'scoring') stopReturnPolling(cardId);
+                // Any check that finds the task still being graded (a manual
+                // refresh, opening score details) keeps following it up.
+                else if (!session.returnPolls.has(cardId)) startPollingRef.current?.(link, { immediate: false });
                 return result;
             } catch (error) {
                 if (isActive()) {
-                    stopReturnPolling(session, cardId);
                     updateCardState(cardId, binding, { loading: false, error: error.message || '成绩暂时无法查询' });
+                    stopReturnPolling(cardId);
                 }
             } finally {
                 if (session.operations.get(cardId) === operation) session.operations.delete(cardId);
             }
         })();
         return operation.promise;
-    }, [isCurrentSession, session, updateCardState]);
+    }, [isCurrentSession, session, stopReturnPolling, updateCardState]);
 
-    const refreshReturnedAgentTask = useCallback((link) => {
+    const startScorePolling = useCallback((link, { immediate = true } = {}) => {
         const cardId = link.id;
-        if (!isCurrentSession() || session.returnPolls.has(cardId)) return;
-        const poll = { binding: taskBinding(link), timer: null, attempt: 0 };
+        if (!isCurrentSession()) return;
+        const existing = session.returnPolls.get(cardId);
+        if (existing) {
+            // Already following this task: a return checks right away instead
+            // of waiting for the next scheduled check.
+            if (immediate && existing.timer !== null) {
+                window.clearTimeout(existing.timer);
+                void existing.check();
+            }
+            return;
+        }
+        const binding = taskBinding(link);
+        const poll = { binding, timer: null, attempt: 0, startedAt: Date.now(), waitingVisible: false, check: null };
         session.returnPolls.set(cardId, poll);
-        const check = async () => {
-            if (!isCurrentSession()) {
-                stopReturnPolling(session, cardId);
+        updateCardState(cardId, binding, { polling: true });
+        const schedule = () => {
+            const delay = SCORING_POLL_DELAYS_MS[Math.min(poll.attempt, SCORING_POLL_DELAYS_MS.length - 1)];
+            poll.attempt += 1;
+            poll.timer = window.setTimeout(poll.check, delay);
+        };
+        poll.check = async () => {
+            poll.timer = null;
+            if (session.returnPolls.get(cardId) !== poll) return;
+            if (!isCurrentSession()) return stopReturnPolling(cardId);
+            // Pause in a background tab; the visibility listener resumes it.
+            if (document.visibilityState === 'hidden') {
+                poll.waitingVisible = true;
                 return;
             }
             const result = await refreshAgentTaskScore(link);
             if (session.returnPolls.get(cardId) !== poll) return;
-            const delay = RETURN_SCORE_DELAYS_MS[poll.attempt];
-            if (result?.status !== 'scoring' || delay === undefined) {
-                stopReturnPolling(session, cardId);
-                return;
+            if (result?.status !== 'scoring' || Date.now() - poll.startedAt >= SCORING_POLL_MAX_MS) {
+                return stopReturnPolling(cardId);
             }
-            poll.attempt += 1;
-            poll.timer = window.setTimeout(check, delay);
+            schedule();
         };
-        void check();
-    }, [isCurrentSession, refreshAgentTaskScore, session]);
+        if (immediate) void poll.check();
+        else schedule();
+    }, [isCurrentSession, refreshAgentTaskScore, session, stopReturnPolling, updateCardState]);
+    useEffect(() => {
+        startPollingRef.current = startScorePolling;
+    }, [startScorePolling]);
+
+    const refreshReturnedAgentTask = useCallback((link) => {
+        startScorePolling(link, { immediate: true });
+    }, [startScorePolling]);
 
     const trackAgentTaskReturn = useCallback((link) => {
         if (isCurrentSession()) session.lastLaunch = link;
@@ -103,7 +143,13 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
 
     useEffect(() => {
         const refreshOnReturn = () => {
-            if (!session.lastLaunch || document.visibilityState === 'hidden') return;
+            if (document.visibilityState === 'hidden') return;
+            for (const poll of session.returnPolls.values()) {
+                if (!poll.waitingVisible) continue;
+                poll.waitingVisible = false;
+                void poll.check();
+            }
+            if (!session.lastLaunch) return;
             const link = session.lastLaunch;
             session.lastLaunch = null;
             refreshReturnedAgentTask(link);
@@ -115,7 +161,7 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
             document.removeEventListener('visibilitychange', refreshOnReturn);
             for (const { controller } of session.operations.values()) controller.abort();
             session.operations.clear();
-            for (const cardId of session.returnPolls.keys()) stopReturnPolling(session, cardId);
+            for (const cardId of [...session.returnPolls.keys()]) clearPoll(session, cardId);
             session.lastLaunch = null;
         };
     }, [refreshReturnedAgentTask, session]);
@@ -128,11 +174,24 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
             operation.controller.abort();
             session.operations.delete(id);
         }
-        for (const [id, poll] of session.returnPolls) {
-            if (bindings.get(id) !== poll.binding) stopReturnPolling(session, id);
+        for (const [id, poll] of [...session.returnPolls]) {
+            if (bindings.get(id) !== poll.binding) clearPoll(session, id);
         }
         if (session.lastLaunch && bindings.get(session.lastLaunch.id) !== taskBinding(session.lastLaunch)) session.lastLaunch = null;
     }, [bindings, session]);
+
+    // A card whose saved result is still being graded when the page loads
+    // follows it up on its own, once per card and task for this sign-in.
+    useEffect(() => {
+        if (!isCurrentSession()) return;
+        for (const link of links) {
+            if (link.ssoMethod !== 'paasV2' || link.agentResult?.status !== 'scoring') continue;
+            const key = `${link.id}:${taskBinding(link)}`;
+            if (session.restoredPolls.has(key)) continue;
+            session.restoredPolls.add(key);
+            startScorePolling(link, { immediate: false });
+        }
+    }, [isCurrentSession, links, session, startScorePolling]);
 
     const handleResetAgentTask = async (link) => {
         if (!isCurrentSession()) return notify('请先登录', 'warning');
@@ -146,7 +205,7 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
         const pending = session.operations.get(cardId);
         if (!isCurrentSession() || pending?.type === 'reset') return;
         if (session.lastLaunch?.id === cardId) session.lastLaunch = null;
-        stopReturnPolling(session, cardId);
+        stopReturnPolling(cardId);
         pending?.controller.abort();
         const controller = new AbortController();
         const operation = { controller, type: 'reset', binding };

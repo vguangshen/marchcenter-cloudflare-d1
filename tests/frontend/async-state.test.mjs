@@ -321,15 +321,19 @@ test('agent task starts unstarted, shows score actions after entering, and resto
         await page.getByText('未查分', { exact: true }).waitFor();
         await page.getByRole('button', { name: '继续智能体任务', exact: true }).waitFor();
         assert.equal(await query.isEnabled(), true);
-        assert.equal(await page.evaluate(() => {
+        // Coming back from the first launch checks the score once on its own.
+        await page.evaluate(() => {
+            window.__agentResult = { status: 'in_progress', score: null };
             window.dispatchEvent(new Event('focus'));
-            return window.__calls.some(call => call.url === '/paas-v2/result');
-        }), false);
+        });
+        await page.getByText('未完成', { exact: true }).waitFor();
+        assert.equal(await page.evaluate(() => window.__calls.filter(call => call.url === '/paas-v2/result').length), 1);
         assert.equal(await page.getByRole('button', { name: '得分详情', exact: true }).count(), 0);
 
         await page.evaluate(() => { window.__agentResult = { status: 'scoring', score: null }; });
-        await query.click();
+        await page.getByRole('button', { name: '刷新得分', exact: true }).click();
         await page.getByText('评分中', { exact: true }).waitFor();
+        await page.getByText('自动查询中', { exact: true }).waitFor();
         assert.equal(await page.getByRole('button', { name: '得分详情', exact: true }).count(), 0);
 
         await page.evaluate(() => { window.__agentResult = { status: 'completed', score: 0 }; });
@@ -832,6 +836,30 @@ test('an agent return follows up while scoring, then stops at the final result',
         assert.match(await task.getByRole('status').textContent(), /91\s*分/);
         await page.clock.fastForward(90_000);
         assert.deepEqual(await page.evaluate(() => window.__calls.filter(call => call.url === '/paas-v2/result').map(call => call.body.competitionId)), [42, 42]);
+    } finally { await page.close(); }
+});
+
+test('a manual refresh that finds the task scoring keeps checking until the score arrives', async () => {
+    const page = await browser.newPage();
+    try {
+        await page.clock.install();
+        await page.goto(`${origin}/?mode=agent-score`);
+        await page.getByRole('button', { name: '进入智能体任务', exact: true }).click();
+        await page.getByText('未查分', { exact: true }).waitFor();
+        await page.evaluate(() => { window.__agentResult = { status: 'scoring', score: null }; });
+        await page.getByRole('button', { name: '查询得分', exact: true }).click();
+        await page.getByText('自动查询中', { exact: true }).waitFor();
+        const resultCalls = () => page.evaluate(() => window.__calls.filter(call => call.url === '/paas-v2/result').length);
+        assert.equal(await resultCalls(), 1);
+        await page.clock.fastForward(3100);
+        await page.waitForFunction(() => window.__calls.filter(call => call.url === '/paas-v2/result').length === 2);
+        await page.evaluate(() => { window.__agentResult = { status: 'completed', score: 78 }; });
+        await page.clock.fastForward(5100);
+        await page.getByRole('button', { name: '得分详情', exact: true }).waitFor();
+        assert.match(await page.getByRole('status').textContent(), /78\s*分/);
+        assert.equal(await page.getByText('自动查询中', { exact: true }).count(), 0);
+        await page.clock.fastForward(120_000);
+        assert.equal(await resultCalls(), 3);
     } finally { await page.close(); }
 });
 

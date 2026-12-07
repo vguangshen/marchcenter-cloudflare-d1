@@ -245,7 +245,7 @@ function AgentScoreFixture() {
         return handleOpenCompetition(card, role, target, options);
     };
     return <AgentTaskCard link={link} scoreResult={scoreState?.result} scoreLoading={scoreState?.loading}
-        scoreError={scoreState?.error} resetting={scoreState?.resetting} onRefreshScore={refreshAgentTaskScore}
+        scoreError={scoreState?.error} scorePolling={scoreState?.polling} resetting={scoreState?.resetting} onRefreshScore={refreshAgentTaskScore}
         onOpen={openTask} onReset={handleResetAgentTask}
         openingCompetitionKeys={openingCompetitionKeys} />;
 }

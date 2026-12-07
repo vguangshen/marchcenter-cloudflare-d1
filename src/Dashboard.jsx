@@ -1268,6 +1268,7 @@ export default function Dashboard({ auth, site, appearance }) {
                                                                 scoreResult={agentScoreStates[link.id]?.result}
                                                                 scoreLoading={agentScoreStates[link.id]?.loading}
                                                                 scoreError={agentScoreStates[link.id]?.error}
+                                                                scorePolling={agentScoreStates[link.id]?.polling}
                                                                 resetting={agentScoreStates[link.id]?.resetting}
                                                                 onRefreshScore={refreshAgentTaskScore}
                                                                 openingCompetitionKeys={openingCompetitionKeys}

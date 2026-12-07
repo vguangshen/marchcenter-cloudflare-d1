@@ -332,7 +332,7 @@ export function useCompetitionActions({
                     if (!result) throw new Error('暂时无法确认任务状态，请重试');
                     if (result.status !== 'completed') {
                         launchWindow.close();
-                        notify(result.status === 'scoring' ? '任务正在评分，请稍后刷新得分' : '任务尚未完成，请继续任务', 'warning');
+                        notify(result.status === 'scoring' ? '任务正在评分，出分后会自动显示' : '任务尚未完成，请继续任务', 'warning');
                         return;
                     }
                     if (launchWindow.closed) throw new Error('详情窗口已被关闭，请重试');
@@ -400,7 +400,7 @@ export function useCompetitionActions({
                 if (data.postForm) submitPostForm(launchWindow, data.postForm);
                 else navigateLaunchWindow(launchWindow, data.redirectUrl);
                 if (link.ssoMethod === 'paasV2') {
-                    if (Number(link.has_executed) === 1 || scoreDetails) trackAgentTaskReturn?.(link);
+                    trackAgentTaskReturn?.(link);
                     await markAsExecuted(link.id, { agentTask: true });
                 } else {
                     void markAsExecuted(link.id);

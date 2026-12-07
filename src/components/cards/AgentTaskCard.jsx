@@ -27,6 +27,7 @@ const AgentTaskCard = ({
     scoreResult = link.agentResult,
     scoreLoading = false,
     scoreError = '',
+    scorePolling = false,
     resetting = false,
     openingCompetitionKeys = new Set(),
     isCardEditMode = false
@@ -93,6 +94,7 @@ const AgentTaskCard = ({
                             ) : (
                                 <span className={`text-[11px] font-semibold ${scoreError ? 'text-rose-700 dark:text-rose-300' : status === 'scoring' ? 'text-amber-700 dark:text-amber-300' : 'text-slate-600 dark:text-slate-300'}`}>{scoreStatus}</span>
                             )}
+                            {scorePolling && status === 'scoring' && !scoreError && <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">自动查询中</span>}
                             {isCompleted && <span className="agent-task-badge rounded-full px-1.5 py-0.5 text-[10px] font-semibold">已完成</span>}
                         </div>
                         {hasStarted && onRefreshScore && (
