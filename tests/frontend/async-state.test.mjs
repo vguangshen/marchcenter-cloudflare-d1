@@ -333,7 +333,6 @@ test('agent task starts unstarted, shows score actions after entering, and resto
         await page.evaluate(() => { window.__agentResult = { status: 'scoring', score: null }; });
         await page.getByRole('button', { name: '刷新得分', exact: true }).click();
         await page.getByText('评分中', { exact: true }).waitFor();
-        await page.getByText('每分钟自动查询', { exact: true }).waitFor();
         assert.equal(await page.getByRole('button', { name: '得分详情', exact: true }).count(), 0);
 
         await page.evaluate(() => { window.__agentResult = { status: 'completed', score: 0 }; });
@@ -848,7 +847,9 @@ test('a task found scoring is checked once a minute, and a manual refresh restar
         await page.getByText('未查分', { exact: true }).waitFor();
         await page.evaluate(() => { window.__agentResult = { status: 'scoring', score: null }; });
         await page.getByRole('button', { name: '查询得分', exact: true }).click();
-        await page.getByText('每分钟自动查询', { exact: true }).waitFor();
+        await page.getByText('评分中', { exact: true }).waitFor();
+        // Checks run quietly: no extra hint that would resize the card.
+        assert.equal(await page.getByText('每分钟自动查询').count(), 0);
         const resultCalls = () => page.evaluate(() => window.__calls.filter(call => call.url === '/paas-v2/result').length);
         assert.equal(await resultCalls(), 1);
 
@@ -862,7 +863,7 @@ test('a task found scoring is checked once a minute, and a manual refresh restar
         await page.clock.fastForward(30_000);
         await page.getByRole('button', { name: '刷新得分', exact: true }).click();
         await page.waitForFunction(() => window.__calls.filter(call => call.url === '/paas-v2/result').length === 3);
-        await page.getByText('每分钟自动查询', { exact: true }).waitFor();
+        await page.getByText('评分中', { exact: true }).waitFor();
         await page.clock.fastForward(45_000);
         assert.equal(await resultCalls(), 3);
 
@@ -870,7 +871,6 @@ test('a task found scoring is checked once a minute, and a manual refresh restar
         await page.clock.fastForward(16_000);
         await page.getByRole('button', { name: '得分详情', exact: true }).waitFor();
         assert.match(await page.getByRole('status').textContent(), /78\s*分/);
-        assert.equal(await page.getByText('每分钟自动查询', { exact: true }).count(), 0);
         await page.clock.fastForward(300_000);
         assert.equal(await resultCalls(), 4);
     } finally { await page.close(); }

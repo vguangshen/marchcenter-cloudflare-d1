@@ -42,9 +42,8 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
     }, [session]);
 
     const stopReturnPolling = useCallback((cardId) => {
-        const poll = clearPoll(session, cardId);
-        if (poll) updateCardState(cardId, poll.binding, { polling: false });
-    }, [session, updateCardState]);
+        clearPoll(session, cardId);
+    }, [session]);
 
     const refreshAgentTaskScore = useCallback((link) => {
         const cardId = link.id;
@@ -113,7 +112,6 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
         const binding = taskBinding(link);
         const poll = { binding, timer: null, waitingVisible: false, check: null, schedule: null };
         session.returnPolls.set(cardId, poll);
-        updateCardState(cardId, binding, { polling: true });
         poll.schedule = () => {
             poll.timer = window.setTimeout(poll.check, SCORING_POLL_INTERVAL_MS);
         };
@@ -133,7 +131,7 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
         };
         if (immediate) void poll.check();
         else poll.schedule();
-    }, [isCurrentSession, refreshAgentTaskScore, session, stopReturnPolling, updateCardState]);
+    }, [isCurrentSession, refreshAgentTaskScore, session, stopReturnPolling]);
     useEffect(() => {
         startPollingRef.current = startScorePolling;
     }, [startScorePolling]);
