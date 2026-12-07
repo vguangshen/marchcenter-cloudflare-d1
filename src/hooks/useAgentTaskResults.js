@@ -4,10 +4,10 @@ import { confirmAction, notify } from '../utils/uiFeedback';
 
 const EMPTY_CARD_STATES = Object.freeze({});
 const RESULT_STATUSES = new Set(['in_progress', 'scoring', 'completed']);
-// While the platform is still grading, keep checking with a gentle backoff so
-// students do not have to press the refresh button again and again.
-const SCORING_POLL_DELAYS_MS = [3000, 5000, 10_000, 15_000, 20_000, 30_000];
-const SCORING_POLL_MAX_MS = 10 * 60_000;
+// While the platform is still grading, check once a minute until the score
+// arrives, so students need not keep pressing refresh and the platform is not
+// queried too often. A manual refresh restarts the minute.
+const SCORING_POLL_INTERVAL_MS = 60_000;
 
 function taskBinding(link) {
     return JSON.stringify([link.ssoMethod, link.ssoConfigId, link.url,
@@ -75,6 +75,15 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
                 // Any check that finds the task still being graded (a manual
                 // refresh, opening score details) keeps following it up.
                 else if (!session.returnPolls.has(cardId)) startPollingRef.current?.(link, { immediate: false });
+                else {
+                    // A manual check while waiting: the next automatic one is a
+                    // full minute after it rather than right behind it.
+                    const poll = session.returnPolls.get(cardId);
+                    if (poll.timer !== null) {
+                        window.clearTimeout(poll.timer);
+                        poll.schedule();
+                    }
+                }
                 return result;
             } catch (error) {
                 if (isActive()) {
@@ -102,13 +111,11 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
             return;
         }
         const binding = taskBinding(link);
-        const poll = { binding, timer: null, attempt: 0, startedAt: Date.now(), waitingVisible: false, check: null };
+        const poll = { binding, timer: null, waitingVisible: false, check: null, schedule: null };
         session.returnPolls.set(cardId, poll);
         updateCardState(cardId, binding, { polling: true });
-        const schedule = () => {
-            const delay = SCORING_POLL_DELAYS_MS[Math.min(poll.attempt, SCORING_POLL_DELAYS_MS.length - 1)];
-            poll.attempt += 1;
-            poll.timer = window.setTimeout(poll.check, delay);
+        poll.schedule = () => {
+            poll.timer = window.setTimeout(poll.check, SCORING_POLL_INTERVAL_MS);
         };
         poll.check = async () => {
             poll.timer = null;
@@ -121,13 +128,11 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
             }
             const result = await refreshAgentTaskScore(link);
             if (session.returnPolls.get(cardId) !== poll) return;
-            if (result?.status !== 'scoring' || Date.now() - poll.startedAt >= SCORING_POLL_MAX_MS) {
-                return stopReturnPolling(cardId);
-            }
-            schedule();
+            if (result?.status !== 'scoring') return stopReturnPolling(cardId);
+            poll.schedule();
         };
         if (immediate) void poll.check();
-        else schedule();
+        else poll.schedule();
     }, [isCurrentSession, refreshAgentTaskScore, session, stopReturnPolling, updateCardState]);
     useEffect(() => {
         startPollingRef.current = startScorePolling;
@@ -181,7 +186,8 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
     }, [bindings, session]);
 
     // A card whose saved result is still being graded when the page loads
-    // follows it up on its own, once per card and task for this sign-in.
+    // checks right away, then follows it up on its own, once per card and
+    // task for this sign-in.
     useEffect(() => {
         if (!isCurrentSession()) return;
         for (const link of links) {
@@ -189,7 +195,7 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
             const key = `${link.id}:${taskBinding(link)}`;
             if (session.restoredPolls.has(key)) continue;
             session.restoredPolls.add(key);
-            startScorePolling(link, { immediate: false });
+            startScorePolling(link, { immediate: true });
         }
     }, [isCurrentSession, links, session, startScorePolling]);
 
