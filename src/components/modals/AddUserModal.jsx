@@ -3,6 +3,7 @@ import { CalendarClock, Calculator, CheckCheck, Eraser, Eye, EyeOff, Loader2, Sh
 import { api } from '../../utils/api';
 import { notify } from '../../utils/uiFeedback';
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { useModalSizeTransition } from '../../hooks/useModalSizeTransition';
 import ModulePermissionSelector, { BatchPermissionTimeEditor } from './ModulePermissionSelector';
 import { applySelectedTimeRules, clearSelectedTimeRules, getPermissionCounts, permissionRulesForSave } from '../../utils/permissionTime';
@@ -40,6 +41,8 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
     // join it directly; students join it through the class chosen below.
     const choosesGroup = currentUser?.role === 'super_admin' && (selectedRole === 'teacher' || selectedRole === 'student');
     const [adminGroups, setAdminGroups] = useState([]);
+    const [groupsError, setGroupsError] = useState('');
+    const [groupsRevision, setGroupsRevision] = useState(0);
     const [groupChoice, setGroupChoice] = useState('direct');
     const adminIds = useMemo(() => new Set(adminGroups.filter(group => group.kind !== 'custom').map(group => String(group.id))), [adminGroups]);
     const teacherGroup = groupChoice === 'all' ? 'direct' : groupChoice;
@@ -61,11 +64,13 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
     useEffect(() => {
         if (!isOpen || currentUser?.role !== 'super_admin') return undefined;
         const controller = new AbortController();
+        setGroupsError('');
         api.get('/users/groups', { signal: controller.signal, retry: 0, fallback: '读取用户组失败' })
             .then(data => setAdminGroups((data.groups || []).filter(group => group.id !== 'direct')))
-            .catch(() => {});
+            // Without the list only '超级管理员直属' can be chosen, so say why.
+            .catch(error => { if (!controller.signal.aborted) setGroupsError(error.message || '读取用户组失败'); });
         return () => controller.abort();
-    }, [isOpen, currentUser?.role]);
+    }, [isOpen, currentUser?.role, groupsRevision]);
 
     // Keep the chosen class inside the group filter.
     useEffect(() => {
@@ -83,7 +88,10 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
     const [permissionSearchTerm, setPermissionSearchTerm] = useState('');
     const [singleForm, setSingleForm] = useState(EMPTY_SINGLE_FORM);
     const [batchForm, setBatchForm] = useState(DEFAULT_BATCH_FORM);
-    const dialogRef = useModalAccessibility(isOpen, onClose);
+    const { requestClose, guardProps } = useUnsavedChangesGuard(isOpen, {
+        singleForm, batchForm, selectedRole, selectedClassId, groupChoice, permissionIds, permissionTimeRules
+    }, onClose);
+    const dialogRef = useModalAccessibility(isOpen, requestClose);
     const modeContentRef = useRef(null);
     useModalSizeTransition(dialogRef, modeContentRef, { open: isOpen });
 
@@ -231,7 +239,7 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
 
     return (
         <div className="mc-modal-backdrop mc-modal-backdrop--critical">
-            <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="add-user-title" tabIndex={-1} className="mc-modal mc-modal--wide mc-modal--resizable max-h-[84vh]">
+            <div ref={dialogRef} {...guardProps} role="dialog" aria-modal="true" aria-labelledby="add-user-title" tabIndex={-1} className="mc-modal mc-modal--wide mc-modal--resizable max-h-[84vh]">
                 <div className="mc-modal__header">
                     <div className="flex items-center gap-2">
                         <div className="rounded-lg bg-indigo-100 p-1.5 text-indigo-600"><UserPlus className="h-4 w-4" /></div>
@@ -240,7 +248,7 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
                             <p className="text-[11px] text-slate-400"><span className="lg:hidden">先创建账号，再在下方配置模块权限与时间控制。</span><span className="hidden lg:inline">左侧创建账号，右侧配置模块权限与时间控制。</span></p>
                         </div>
                     </div>
-                    <button type="button" onClick={onClose} aria-label="关闭添加账号窗口" className="mc-icon-button mc-modal__close"><X className="h-5 w-5" /></button>
+                    <button type="button" onClick={requestClose} aria-label="关闭添加账号窗口" className="mc-icon-button mc-modal__close"><X className="h-5 w-5" /></button>
                 </div>
 
                 <div className="mc-modal__body custom-scrollbar flex-1 overflow-y-auto p-4 lg:flex lg:min-h-0 lg:overflow-hidden lg:p-0">
@@ -272,6 +280,12 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
                                 <option value="direct">超级管理员直属</option>
                                 {adminGroups.map(group => <option key={group.id} value={String(group.id)}>{group.kind === 'custom' ? group.name : `${group.username} 的组`}{group.isDisabled ? '（已禁用）' : ''}</option>)}
                             </select>
+                            {groupsError && (
+                                <div role="alert" className="mc-alert mc-alert--warning mt-2 items-center justify-between !p-2.5 text-[11px]">
+                                    <span>用户组列表读取失败（{groupsError}），当前只能选择「超级管理员直属」。</span>
+                                    <button type="button" onClick={() => setGroupsRevision(value => value + 1)} className="mc-button mc-button--secondary mc-button--compact shrink-0">重试</button>
+                                </div>
+                            )}
                             <p className="mt-1.5 ml-1 text-[11px] leading-4 text-slate-500">
                                 {selectedRole === 'teacher'
                                     ? (teacherGroup === 'direct'
@@ -366,7 +380,7 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
                 </div>
 
                 <div className="mc-modal__footer">
-                    <button type="button" onClick={onClose} className="mc-button mc-button--secondary">取消</button>
+                    <button type="button" onClick={requestClose} className="mc-button mc-button--secondary">取消</button>
                     <button type="button" onClick={handleSubmit} disabled={loading} className="mc-button mc-button--primary">
                         {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <UserPlus className="mr-2 h-4 w-4" />}
                         {loading ? '处理中…' : mode === 'single' ? '添加账号' : `批量生成 (${batchPreview.length})`}

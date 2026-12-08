@@ -32,7 +32,7 @@ before(async () => {
         export const revokeSession = async token => { (window.__revokedSessions ||= []).push(token); };
         export const stopImpersonationSession = async token => { (window.__stoppedImpersonations ||= []).push(token); };
     `;
-    const feedbackStub = `export const feedbackEvents={notify:'fixture-notify',confirm:'fixture-confirm'}; export const notify=(message,type)=>window.__notifications.push({message,type}); export const confirmAction=async()=>true;`;
+    const feedbackStub = `export const feedbackEvents={notify:'fixture-notify',confirm:'fixture-confirm'}; export const notify=(message,type)=>window.__notifications.push({message,type}); export const confirmAction=async options=>{(window.__confirmations ||= []).push(options); return window.__confirmAnswer ?? true;};`;
     const result = await build({
         entryPoints: [path.resolve('tests/frontend/fixtures/async-state-harness.jsx')],
         bundle: true, format: 'esm', write: false, logLevel: 'silent',
@@ -265,6 +265,89 @@ test('an account without an email can bind one from the profile dialog', async (
         assert.deepEqual(await page.evaluate(() => window.__calls.map(call => `${call.method} ${call.url}`)),
             ['POST /users/me/email/code', 'PATCH /users/me/email']);
         assert.deepEqual(await page.evaluate(() => window.__notifications), [{ message: '邮箱已绑定', type: 'success' }]);
+    } finally { await page.close(); }
+});
+
+test('editor dialogs ask before Escape, close or cancel discards typed changes', async () => {
+    const page = await browser.newPage();
+    try {
+        // Untouched: Escape closes at once.
+        await page.goto(`${origin}/?mode=gift-editor`);
+        await page.getByRole('dialog').waitFor();
+        await page.keyboard.press('Escape');
+        await page.getByText('EDITOR CLOSED', { exact: true }).waitFor();
+        assert.equal(await page.evaluate(() => (window.__confirmations || []).length), 0);
+
+        // Edited: Escape asks; "继续编辑" keeps the dialog and the text.
+        await page.goto(`${origin}/?mode=gift-editor`);
+        const title = page.getByRole('dialog').locator('input').first();
+        await title.fill('改过的标题');
+        await page.evaluate(() => { window.__confirmAnswer = false; });
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => (window.__confirmations || []).length === 1);
+        assert.equal(await title.inputValue(), '改过的标题');
+        assert.equal(await page.getByText('EDITOR CLOSED', { exact: true }).count(), 0);
+        assert.equal(await page.evaluate(() => window.__confirmations[0].confirmText), '放弃修改');
+
+        // The cancel button asks too, and "放弃修改" closes.
+        await page.evaluate(() => { window.__confirmAnswer = true; });
+        await page.getByRole('button', { name: '取消', exact: true }).click();
+        await page.getByText('EDITOR CLOSED', { exact: true }).waitFor();
+        assert.equal(await page.evaluate(() => window.__confirmations.length), 2);
+
+        // Typing a value back to the original counts as unchanged.
+        await page.goto(`${origin}/?mode=gift-editor`);
+        await title.fill('临时');
+        await title.fill('练习链接');
+        await page.getByRole('button', { name: '关闭编辑礼物窗口', exact: true }).click();
+        await page.getByText('EDITOR CLOSED', { exact: true }).waitFor();
+        assert.equal(await page.evaluate(() => (window.__confirmations || []).length), 0);
+    } finally { await page.close(); }
+});
+
+test('the new-user dialog reports a failed group list and can retry it', async () => {
+    const page = await browser.newPage();
+    try {
+        await page.goto(`${origin}/?mode=add-user&failGroups=1`);
+        const alert = page.getByRole('alert').filter({ hasText: '用户组列表读取失败' });
+        await alert.waitFor();
+        assert.match(await alert.innerText(), /网络连接中断/);
+        await page.evaluate(() => { window.__failGroups = false; });
+        await alert.getByRole('button', { name: '重试', exact: true }).click();
+        await page.locator('#add-user-group option', { hasText: 'group-admin 的组' }).waitFor({ state: 'attached' });
+        assert.equal(await alert.count(), 0);
+
+        // The dialog is guarded too: a typed username asks before closing.
+        await page.getByPlaceholder(/例如：/).first().fill('teacher09');
+        await page.evaluate(() => { window.__confirmAnswer = false; });
+        await page.getByRole('button', { name: '关闭添加账号窗口', exact: true }).click();
+        await page.waitForFunction(() => (window.__confirmations || []).length === 1);
+        assert.equal(await page.getByText('EDITOR CLOSED', { exact: true }).count(), 0);
+    } finally { await page.close(); }
+});
+
+test('AI settings highlight the vendor that matches the saved address', async () => {
+    const page = await browser.newPage();
+    const pressed = () => page.locator('button[aria-pressed="true"]').allInnerTexts();
+    try {
+        // The built-in default is Zhipu GLM, saved before `provider` existed.
+        await page.goto(`${origin}/?mode=ai-settings&apiUrl=${encodeURIComponent('https://open.bigmodel.cn/api/paas/v4/chat/completions')}`);
+        await page.getByText('智谱 GLM 参数配置').waitFor();
+        assert.equal((await pressed()).length, 1);
+        assert.match((await pressed())[0], /智谱 GLM/);
+
+        await page.goto(`${origin}/?mode=ai-settings&apiUrl=${encodeURIComponent('https://llm.example.invalid/v1/chat/completions')}`);
+        await page.getByText('Custom / 其他 参数配置').waitFor();
+
+        await page.goto(`${origin}/?mode=ai-settings&provider=deepseek&apiUrl=${encodeURIComponent('https://proxy.example.invalid/chat')}`);
+        await page.getByText('DeepSeek 参数配置').waitFor();
+
+        // Choosing a vendor replaces another vendor's default address.
+        await page.goto(`${origin}/?mode=ai-settings&apiUrl=${encodeURIComponent('https://open.bigmodel.cn/api/paas/v4/chat/completions')}`);
+        await page.getByRole('button', { name: /Kimi/ }).click();
+        await page.getByText('Kimi (Moonshot) 参数配置').waitFor();
+        assert.deepEqual(await page.evaluate(() => [window.__aiConfig.provider, window.__aiConfig.apiUrl]),
+            ['moonshot', 'https://api.moonshot.cn/v1/chat/completions']);
     } finally { await page.close(); }
 });
 

@@ -4,7 +4,10 @@ import App from '../../../src/App.jsx';
 import AgentTaskCard from '../../../src/components/cards/AgentTaskCard.jsx';
 import CompetitionEventsManager from '../../../src/components/competition-events/CompetitionEventsManager.jsx';
 import WindowTransition from '../../../src/components/feedback/WindowTransition.jsx';
+import AddUserModal from '../../../src/components/modals/AddUserModal.jsx';
+import EditGiftModal from '../../../src/components/modals/EditGiftModal.jsx';
 import ProfileModal from '../../../src/components/modals/ProfileModal.jsx';
+import ApiEngine from '../../../src/components/views/settings/ApiEngine.jsx';
 import TaskAppModal from '../../../src/components/modals/TaskAppModal.jsx';
 import UserManager from '../../../src/components/views/settings/UserManager.jsx';
 import { useAgentTaskResults } from '../../../src/hooks/useAgentTaskResults.js';
@@ -75,6 +78,10 @@ window.__profileUser = {
 window.__testApi = async (method, url, body, requestToken) => {
     window.__calls.push({ method, url, body });
     if (method === 'POST' && url === '/sso/class/remove') return { deleted: true, className: '演示班' };
+    if (mode === 'add-user' && method === 'GET' && url === '/users/groups') {
+        if (window.__failGroups) throw new Error('网络连接中断');
+        return { groups: [{ id: 41, username: 'group-admin', kind: 'admin' }] };
+    }
     if (method === 'POST' && url === '/sso/account-readiness/73/repair') {
         const student = { loginRole: 'student', studentIndex: 1 };
         return body.targets ? { repaired: [student], failed: [] }
@@ -269,10 +276,30 @@ function CompetitionEventsFixture() {
         </>
     );
 }
+function GiftEditorFixture() {
+    const [open, setOpen] = useState(true);
+    return open ? <EditGiftModal isOpen gift={{ id: 1, title: '练习链接', content: 'https://gifts.example', type: 'link' }}
+        onClose={() => setOpen(false)} onSave={() => setOpen(false)} /> : <p>EDITOR CLOSED</p>;
+}
+function AddUserFixture() {
+    const [open, setOpen] = useState(true);
+    if (scenario.get('failGroups') === '1') window.__failGroups = true;
+    return open ? <AddUserModal isOpen currentUser={{ id: 1, role: 'super_admin' }} onAdd={async () => {}}
+        onClose={() => setOpen(false)} /> : <p>EDITOR CLOSED</p>;
+}
+function AiSettingsFixture() {
+    const [aiConfig, setAiConfig] = useState(() => ({
+        apiKey: '', modelName: 'model', maxTokens: 2000, apiUrl: scenario.get('apiUrl') || '',
+        ...(scenario.get('provider') ? { provider: scenario.get('provider') } : {})
+    }));
+    window.__aiConfig = aiConfig;
+    return <ApiEngine aiConfig={aiConfig} setAiConfig={setAiConfig} onSave={async () => {}} onTest={async () => {}} onDiscoverModels={async () => ({ models: [] })} />;
+}
 const fixtures = {
     profile: ProfileFixture, platform: PlatformFixture, auth: AuthFixture,
     'agent-score': AgentScoreFixture, 'user-directory': UserDirectoryFixture,
-    'competition-events': CompetitionEventsFixture
+    'competition-events': CompetitionEventsFixture, 'gift-editor': GiftEditorFixture,
+    'add-user': AddUserFixture, 'ai-settings': AiSettingsFixture
 };
 const Fixture = fixtures[mode] || App;
 // Tests that must control the very first requests (e.g. background

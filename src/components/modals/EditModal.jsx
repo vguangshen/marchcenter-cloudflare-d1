@@ -12,6 +12,7 @@ import { api } from '../../utils/api';
 import { notify } from '../../utils/uiFeedback';
 import { getNowString, incrementPermissionTime, inputTimeFromStored, storedTimeFromInput } from '../../utils/permissionTime';
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { DEFAULT_CARD_STYLE, normalizeCardStyle } from '../../constants/cardStyles';
 import CardStylePicker from './CardStylePicker';
 import SuggestionInput from './SuggestionInput';
@@ -23,7 +24,6 @@ import {
 } from './competitionEditConfig';
 
 const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = [], existingTitles = [], ssoConfigs = [], authToken }) => {
-    const dialogRef = useModalAccessibility(isOpen, onClose);
     const [formData, setFormData] = useState({
         title: '',
         subtitle: '',
@@ -92,6 +92,8 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
     const [aiMappingScope, setAiMappingScope] = useState('');
     const [aiMappingMessage, setAiMappingMessage] = useState(null);
     const [connectionAutoMessage, setConnectionAutoMessage] = useState('');
+    const { requestClose, guardProps } = useUnsavedChangesGuard(isOpen, formData, onClose);
+    const dialogRef = useModalAccessibility(isOpen, requestClose);
     const matchingSsoConfigs = ssoConfigs.filter(item => (
         parseSsoConfig(item).method === formData.ssoMethod && parseSsoConfig(item).canaryOnly !== true
     ));
@@ -584,13 +586,13 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
 
     return (
         <div className="mc-modal-backdrop">
-            <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="edit-competition-title" tabIndex={-1} className="edit-competition-modal mc-modal max-w-lg">
+            <div ref={dialogRef} {...guardProps} role="dialog" aria-modal="true" aria-labelledby="edit-competition-title" tabIndex={-1} className="edit-competition-modal mc-modal max-w-lg">
                 <div className="edit-competition-modal__header mc-modal__header">
                     <h3 id="edit-competition-title" className="flex items-center gap-2 text-base font-bold text-slate-800">
                         {initialData ? <Edit2 className="w-5 h-5 text-indigo-500"/> : <Plus className="w-5 h-5 text-indigo-500"/>}
                         {initialData ? '编辑竞赛卡片' : '添加新竞赛'}
                     </h3>
-                    <button type="button" onClick={onClose} aria-label="关闭竞赛卡片编辑窗口" className="mc-icon-button mc-modal__close"><X className="h-5 w-5" /></button>
+                    <button type="button" onClick={requestClose} aria-label="关闭竞赛卡片编辑窗口" className="mc-icon-button mc-modal__close"><X className="h-5 w-5" /></button>
                 </div>
 
                 <div className="edit-competition-modal__body mc-modal__body custom-scrollbar space-y-6 sm:p-6">
@@ -1279,7 +1281,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
 
                 {/* 底部按钮 */}
                 <div className="edit-competition-modal__footer mc-modal__footer">
-                    <button type="button" onClick={onClose} className="mc-button mc-button--secondary">取消</button>
+                    <button type="button" onClick={requestClose} className="mc-button mc-button--secondary">取消</button>
                     <button
                         type="button"
                         onClick={() => {

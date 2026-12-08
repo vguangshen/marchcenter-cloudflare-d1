@@ -77,6 +77,14 @@ const PROVIDERS = [
         defaultApiUrl: 'https://api.moonshot.cn/v1/chat/completions'
     },
     {
+        id: 'zhipu',
+        name: '智谱 GLM',
+        icon: Cpu,
+        desc: '国产大模型，中文能力强',
+        color: 'text-sky-600',
+        defaultApiUrl: 'https://open.bigmodel.cn/api/paas/v4/chat/completions'
+    },
+    {
         id: 'custom',
         name: 'Custom / 其他',
         icon: Settings, // 使用 Lucide 的 Settings 图标
@@ -86,9 +94,17 @@ const PROVIDERS = [
     }
 ];
 
+// Configs saved before `provider` existed only carry a URL: match it to a
+// known vendor, and treat any other address as a custom endpoint.
+function inferProviderId(apiUrl) {
+    const url = String(apiUrl || '').trim();
+    if (!url) return 'openai';
+    return PROVIDERS.find(provider => provider.defaultApiUrl && provider.defaultApiUrl === url)?.id || 'custom';
+}
+
 const ApiEngine = ({ aiConfig, setAiConfig, onSave, onTest, onDiscoverModels }) => {
-    // 确保有一个默认选中的 provider
-    const [selectedProviderId, setSelectedProviderId] = useState(aiConfig?.provider || 'openai');
+    const selectedProviderId = PROVIDERS.some(provider => provider.id === aiConfig?.provider)
+        ? aiConfig.provider : inferProviderId(aiConfig?.apiUrl);
     const [saving, setSaving] = useState(false);
     const [testing, setTesting] = useState(false);
     const [feedback, setFeedback] = useState(null);
@@ -106,7 +122,6 @@ const ApiEngine = ({ aiConfig, setAiConfig, onSave, onTest, onDiscoverModels }) 
         setDiscoveredModels([]);
         setDiscoveryError('');
         setDiscoverySignature('');
-        setSelectedProviderId(providerId);
         // 切换时，如果 Base URL 是空的或者还是旧的默认值，则自动填充新厂商的默认值
         const newProvider = PROVIDERS.find(p => p.id === providerId);
         const currentApiUrl = aiConfig.apiUrl;
@@ -273,6 +288,8 @@ const ApiEngine = ({ aiConfig, setAiConfig, onSave, onTest, onDiscoverModels }) 
                         return (
                             <button
                                 key={provider.id}
+                                type="button"
+                                aria-pressed={isActive}
                                 onClick={() => handleProviderChange(provider.id)}
                                 className={`
                                     relative group p-4 rounded-2xl border-2 text-left transition-all duration-300

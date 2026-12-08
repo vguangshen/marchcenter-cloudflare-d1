@@ -2,10 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import { GLASS_INPUT } from '../../constants/config';
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 
 const EditGiftModal = ({ isOpen, onClose, gift, onSave }) => {
     const [formData, setFormData] = useState({ title: '', content: '', type: 'link' });
-    const dialogRef = useModalAccessibility(isOpen, onClose);
+    const { requestClose, guardProps } = useUnsavedChangesGuard(isOpen, formData, onClose);
+    const dialogRef = useModalAccessibility(isOpen, requestClose);
 
     useEffect(() => {
         if (isOpen && gift) {
@@ -21,10 +23,10 @@ const EditGiftModal = ({ isOpen, onClose, gift, onSave }) => {
 
     return (
         <div className="mc-modal-backdrop mc-modal-backdrop--nested">
-            <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="edit-gift-title" tabIndex={-1} className="mc-modal max-w-md">
+            <div ref={dialogRef} {...guardProps} role="dialog" aria-modal="true" aria-labelledby="edit-gift-title" tabIndex={-1} className="mc-modal max-w-md">
                 <div className="mc-modal__header">
                     <h3 id="edit-gift-title" className="text-base font-bold text-slate-800 dark:text-slate-100">编辑礼物</h3>
-                    <button type="button" onClick={onClose} aria-label="关闭编辑礼物窗口" className="mc-icon-button mc-modal__close"><X className="h-5 w-5" /></button>
+                    <button type="button" onClick={requestClose} aria-label="关闭编辑礼物窗口" className="mc-icon-button mc-modal__close"><X className="h-5 w-5" /></button>
                 </div>
                 <div className="mc-modal__body space-y-4">
                     <div>
@@ -44,7 +46,7 @@ const EditGiftModal = ({ isOpen, onClose, gift, onSave }) => {
                     </div>
                 </div>
                 <div className="mc-modal__footer">
-                    <button type="button" onClick={onClose} className="mc-button mc-button--secondary">取消</button>
+                    <button type="button" onClick={requestClose} className="mc-button mc-button--secondary">取消</button>
                     <button type="button" onClick={() => onSave(gift.id, formData)} className="mc-button mc-button--primary">保存修改</button>
                 </div>
             </div>
