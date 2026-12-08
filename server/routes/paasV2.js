@@ -17,13 +17,6 @@ import { createRequestDeadline as deadlineSignal } from '../utils/requestDeadlin
 
 const router = express.Router();
 
-const SOFTWARE_UNIQUE_OPTIONS = Object.freeze([
-    { id: 'PT0401', softwareUnique: 'KJDZSWRJXT', name: '跨境电子商务人机协同产教融合平台' },
-    { id: 'PT0402', softwareUnique: 'scyxcjrh', name: '市场营销人机协同通用能力平台' },
-    { id: 'PT0403', softwareUnique: 'kjrjxt09', name: '财经人机协同产教融合平台' },
-    { id: 'PT0404', softwareUnique: 'dzswcjrh', name: '电子商务人机协同产教融合平台' }
-]);
-
 const SYNC_ENDPOINT = 'http://paas.itmc.org.cn/paascode/synchronize/getSoftwareInfoToJson';
 const DAYU_LOGIN_ENDPOINT = 'https://dayu.itmc.org.cn/prod-api/auth/login';
 const DAYU_HOT_INDEX_ENDPOINT = 'https://dayu.itmc.org.cn/prod-api/agent/explore/getHotIndex';
@@ -363,33 +356,6 @@ router.delete('/platforms/:softwareUnique', authMiddleware, adminOnly, async (re
         }
         return res.json({ success: true });
     } catch (error) { return res.status(500).json({ error: error.message || '软件平台删除失败' }); }
-});
-
-router.post('/platforms/import', authMiddleware, adminOnly, async (req, res) => {
-    try {
-        const input = req.body?.platforms;
-        if (!Array.isArray(input) || input.length > 200) return res.status(400).json({ error: '平台数据格式无效，单次最多导入 200 个平台' });
-        const normalized = input.map(normalizePlatformInput);
-        const statements = [];
-        const seen = new Set();
-        for (const platform of normalized) {
-            const key = platform.softwareUnique.toLowerCase();
-            if (seen.has(key)) continue;
-            seen.add(key);
-            const existing = await findPlatform(platform.softwareUnique);
-            if (!existing) {
-                statements.push(['INSERT OR IGNORE INTO paas_v2_platforms (software_unique, code, name, theme) VALUES (?, ?, ?, ?)', [platform.softwareUnique, platform.code, platform.name, platform.theme]]);
-            } else {
-                // Migrate untouched built-in defaults without overwriting a cloud edit.
-                const defaults = SOFTWARE_UNIQUE_OPTIONS.find(item => item.softwareUnique.toLowerCase() === key);
-                if (existing.builtin && defaults && existing.code === defaults.id && existing.name === defaults.name && existing.theme === 'violet') {
-                    statements.push(['UPDATE paas_v2_platforms SET code = ?, name = ?, theme = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [platform.code, platform.name, platform.theme, existing.id]]);
-                }
-            }
-        }
-        await pool.batch(statements);
-        return res.json({ success: true, platforms: await listPlatforms() });
-    } catch (error) { return res.status(error.status || 500).json({ error: error.message || '旧版本地软件数据迁移失败' }); }
 });
 
 router.get('/options', authMiddleware, adminOnly, async (_req, res) => {

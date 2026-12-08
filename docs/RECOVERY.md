@@ -10,8 +10,8 @@
 `17ef4afdc8aac08c8dcf022d52c910dd834860e7`。恢复参照为 Cloudflare 生产
 Worker `f6dd2835-58ca-4614-83d1-c343ae47c938` 所服务的前端产物。
 
-原始线上前端备份在 `.deploy-backups/cloudflare-f6dd2835/dist`，45 个文件的
-来源、大小和 SHA256 见同目录上层的 `manifest.json`。完成恢复时重新检查了生产
+原始线上前端备份（45 个文件，含来源、大小和 SHA256 清单）当时保存在本地
+`.deploy-backups/cloudflare-f6dd2835/`，已于 2026-12-08 清理。完成恢复时重新检查了生产
 首页，仍与该备份一致。另对全部线上 JS 与恢复源码的 API 调用路径进行了 AST
 比对，已见路径均有对应实现。
 
@@ -45,8 +45,8 @@ background-repeat: no-repeat;
 从而消除左右两侧重复绘制的细线，保留主题本身有意设置的边框。
 
 本地生产构建的实际页面已在 Chrome 日间/夜间模式检查，计算样式均为
-`border-box` / `no-repeat`。截图在
-`.deploy-backups/recovery-verification/login-desktop.jpg` 和 `login-night.jpg`。
+`border-box` / `no-repeat`。截图当时保存在本地
+`.deploy-backups/recovery-verification/`，已于 2026-12-08 清理。
 这是独立本地测试环境，不是修改后的公网部署。
 
 ## 配置与数据库
@@ -78,8 +78,8 @@ npm test
 ```
 
 `npm test` 包含恢复功能的前端语义测试、官方兼容层测试、真实 Worker/D1 本地
-端到端测试及原项目验证脚本。恢复过程中的完整日志保存在
-`.deploy-backups/recovery-build.log`、`recovery-check.log`、`recovery-test.log`。
+端到端测试及原项目验证脚本。恢复过程中的完整日志当时保存在
+本地 `.deploy-backups/`，已于 2026-12-08 清理。
 
 测试中的远程平台请求使用本地 mock；没有为验证而修改生产账号或数据。
 本轮仅修改本地代码，没有 push 到 GitHub 或重新部署 Cloudflare。

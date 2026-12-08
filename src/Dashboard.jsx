@@ -33,8 +33,7 @@ import { useTicketUnread } from './hooks/useTicketUnread';
 import { useModalSizeTransition } from './hooks/useModalSizeTransition';
 import {
     DEFAULT_AGENT_PLATFORMS, normalizeAgentPlatforms, normalizePlatformKey,
-    normalizeAgentPlatformTheme, agentPlatformThemeStyle, platformLabel,
-    readLegacyAgentPlatforms, clearLegacyAgentPlatforms
+    normalizeAgentPlatformTheme, agentPlatformThemeStyle, platformLabel
 } from './utils/paasV2Platforms';
 
 // 后台、节日特效和大型弹窗仅在真正使用时下载，避免占用登录页首包。
@@ -256,22 +255,14 @@ export default function Dashboard({ auth, site, appearance }) {
     const loadAgentPlatforms = useCallback(async ({ signal } = {}) => {
         if (!token) return [];
         const requestId = ++platformRequestRef.current;
-        let data = await api.get('/paas-v2/platforms', { signal, fallback: '软件平台读取失败' });
-        const legacy = isAdmin ? readLegacyAgentPlatforms() : [];
-        if (legacy.length) {
-            data = await api.post('/paas-v2/platforms/import', { platforms: legacy }, {
-                signal, fallback: '浏览器软件平台同步失败', retry: 0
-            });
-            clearLegacyAgentPlatforms();
-            notify('已将浏览器中的智能体软件数据同步到云端', 'success');
-        }
+        const data = await api.get('/paas-v2/platforms', { signal, fallback: '软件平台读取失败' });
         const platforms = normalizeAgentPlatforms(Array.isArray(data) ? data : data.platforms);
         if (requestId === platformRequestRef.current && !signal?.aborted) {
             setAgentPlatforms(platforms);
             setAgentPlatformsLoadError('');
         }
         return platforms;
-    }, [token, isAdmin]);
+    }, [token]);
 
     useEffect(() => {
         if (!token) {

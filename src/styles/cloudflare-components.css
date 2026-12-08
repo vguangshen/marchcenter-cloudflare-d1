@@ -1,5 +1,4 @@
-/* Recovered from the verified Cloudflare f6dd2835 front-end snapshot.
- * Shared control tokens and component rules; application logic stays in src/. */
+/* Shared control tokens and component rules (buttons, inputs, alerts, modals). */
 @layer components {
   .mc-button {
   box-sizing:border-box;
@@ -150,114 +149,6 @@
   backdrop-filter:blur(18px);
   box-shadow:0 8px 30px #0f172a0f
 }
-.mc-page-header {
-  flex-wrap:wrap;
-  justify-content:space-between;
-  align-items:flex-start;
-  gap:1rem;
-  min-width:0;
-  display:flex
-}
-.mc-page-header__content {
-  flex:18rem;
-  align-items:flex-start;
-  gap:.875rem;
-  min-width:0;
-  display:flex
-}
-.mc-page-header__icon {
-  width:2.75rem;
-  height:2.75rem;
-  color:var(--mc-color-accent);
-  background:color-mix(in srgb, var(--color-indigo-50, #eef2ff) 92%, transparent);
-  border:1px solid color-mix(in srgb, var(--color-indigo-500, #6366f1) 16%, transparent);
-  border-radius:.875rem;
-  flex:none;
-  place-items:center;
-  display:grid;
-  box-shadow:0 8px 18px color-mix(in srgb, var(--color-indigo-600, #4f46e5) 10%, transparent)
-}
-.dark .mc-page-header__icon {
-  color:var(--color-indigo-200, #c7d2fe);
-  background:color-mix(in srgb, var(--color-indigo-900, #312e81) 42%, transparent);
-  border-color:color-mix(in srgb, var(--color-indigo-400, #818cf8) 30%, transparent);
-  box-shadow:0 8px 18px #02061733
-}
-.mc-page-header__copy {
-  min-width:0;
-  padding-top:.125rem
-}
-.mc-page-header__eyebrow {
-  color:var(--mc-color-accent);
-  letter-spacing:.16em;
-  text-transform:uppercase;
-  margin-bottom:.25rem;
-  font-size:.625rem;
-  font-weight:900;
-  line-height:1.25
-}
-.mc-page-header__title-row {
-  flex-wrap:wrap;
-  align-items:center;
-  gap:.5rem;
-  display:flex
-}
-.mc-page-header__title {
-  color:var(--mc-color-text);
-  letter-spacing:-.025em;
-  margin:0;
-  font-size:1.5rem;
-  font-weight:900;
-  line-height:1.25
-}
-.mc-page-header__badge {
-  min-height:1.5rem;
-  color:var(--mc-color-accent);
-  background:color-mix(in srgb, var(--color-indigo-100, #e0e7ff) 90%, transparent);
-  border-radius:999px;
-  align-items:center;
-  padding:.25rem .625rem;
-  font-size:.6875rem;
-  font-weight:900;
-  line-height:1;
-  display:inline-flex
-}
-.dark .mc-page-header__badge {
-  color:var(--color-indigo-200, #c7d2fe);
-  background:color-mix(in srgb, var(--color-indigo-700, #4338ca) 42%, transparent)
-}
-.mc-page-header__description {
-  color:var(--mc-color-muted);
-  margin:.375rem 0 0;
-  font-size:.875rem;
-  font-weight:500;
-  line-height:1.5
-}
-.mc-page-header__actions {
-  flex-wrap:wrap;
-  flex:0 auto;
-  justify-content:flex-end;
-  align-items:center;
-  gap:.75rem;
-  display:flex
-}
-@media (width>=640px) {
-  .mc-page-header__title {
-  font-size:1.75rem
-}
-}
-@media (width<=639px) {
-  .mc-page-header__actions {
-  flex-basis:100%;
-  justify-content:flex-start
-}
-}
-.mc-section {
-  border:1px solid var(--mc-color-border);
-  background:var(--mc-color-surface-muted);
-  border-radius:1rem;
-  padding:1rem
-}
 .mc-alert {
   border:1px solid var(--mc-color-border);
   border-radius:1rem;
@@ -283,11 +174,6 @@
   background:#d1fae5d1;
   border-color:#34d39959
 }
-.mc-alert--info {
-  color:var(--color-indigo-700, #4338ca);
-  background:color-mix(in srgb, var(--color-indigo-100, #e0e7ff) 82%, transparent);
-  border-color:color-mix(in srgb, var(--color-indigo-400, #818cf8) 35%, transparent)
-}
 .dark .mc-alert--error {
   color:#fca5a5;
   background:#450a0a59;
@@ -302,11 +188,6 @@
   color:#6ee7b7;
   background:#064e3b52;
   border-color:#34d3994d
-}
-.dark .mc-alert--info {
-  color:var(--color-indigo-300, #a5b4fc);
-  background:color-mix(in srgb, var(--color-indigo-950, #1e1b4b) 45%, transparent);
-  border-color:color-mix(in srgb, var(--color-indigo-400, #818cf8) 35%, transparent)
 }
 .mc-modal-backdrop {
   z-index:var(--mc-z-modal);
@@ -333,9 +214,6 @@
 }
 .mc-modal-backdrop--top {
   z-index:var(--mc-z-modal-top)
-}
-.mc-modal-backdrop--topmost {
-  z-index:var(--mc-z-modal-topmost)
 }
 .mc-modal {
   border:1px solid var(--mc-color-border);
@@ -456,7 +334,6 @@
   --mc-z-modal-critical:130;
   --mc-z-modal-nested:140;
   --mc-z-modal-top:300;
-  --mc-z-modal-topmost:320;
   --mc-z-toast:1200;
   --mc-z-confirm:1210
 }

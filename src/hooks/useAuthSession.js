@@ -8,16 +8,10 @@ import { resetAccountReminder } from '../components/views/accountSecurity';
 function readCachedUser(token) {
     if (!token) return null;
     try {
+        // The cache names the login it belongs to, so a profile from another
+        // login is never shown while offline.
         const cached = JSON.parse(localStorage.getItem('authUser') || 'null');
-        if (!cached) return null;
-        if (Object.hasOwn(cached, 'token')) return cached.token === token ? cached.user : null;
-
-        // Legacy caches stored just a profile. Match its owner before using it
-        // while offline. The server still verifies the token on every API call.
-        const encoded = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-        const bytes = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
-        const claims = JSON.parse(new TextDecoder().decode(bytes));
-        return cached.id != null && String(cached.id) === String(claims.id) && cached.role === claims.role ? cached : null;
+        return cached?.token === token ? cached.user : null;
     } catch { return null; }
 }
 

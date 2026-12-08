@@ -39,11 +39,11 @@
 
 发布门禁有 6 项回归，覆盖检查失败、测试失败、未提交文件、校验过程中代码或提交变化、正常发布顺序及 dry-run。AI 除 6 项传输测试外，还有 4 项 Worker 路由回归，验证加密配置、生成、连接测试、角色权限、上游错误与重定向。
 
-完整日志在本地 `.deploy-backups/improvement-final-check.log`、`improvement-final-test.log` 和 `improvement-audit.json`；导出报告为 `improvement-unused-exports.log`。这些记录按项目规则不纳入源码或部署包。
+当时的完整日志与导出报告保存在本地 `.deploy-backups/`，已于 2026-12-08 清理，不再保留。
 
 测试覆盖真实本地 Worker/D1/R2、故障注入及 Chrome 行为。第三方平台请求使用 mock，没有真实登录第三方服务。
 登录按钮在日间/夜间、正常/悬停状态均验证 `background-origin: border-box` 和 `background-repeat: no-repeat`，并检查截图。
-截图位于本地 `_build/verification/login-button-light.png`、`login-button-dark.png`。
+当时的截图保存在本地 `_build/verification/`，已于 2026-12-08 清理。
 
 ## 凭据修复的验证范围
 

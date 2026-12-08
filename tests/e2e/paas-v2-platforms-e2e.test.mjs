@@ -27,21 +27,6 @@ test('platform cloud CRUD keeps identity case-insensitive and updates/deletes it
     assert.equal((await harness.rows('SELECT * FROM user_permissions WHERE competition_id = ?', competitionId)).length, 0);
 });
 
-test('legacy platform import preserves cloud edits and rejects invalid batches without partial imports', async () => {
-    const first = await harness.api('/api/paas-v2/platforms/import', { body: { platforms: [
-        { code: 'CUSTOM', name: '从本地导入', softwareUnique: 'legacy-test' },
-        { code: 'MKT', name: '本地内置重命名', softwareUnique: 'scyxcjrh' }
-    ] } });
-    assert.equal(first.status, 200);
-    assert.equal(first.data.platforms.find(item => item.softwareUnique === 'scyxcjrh').name, '本地内置重命名');
-    await harness.api('/api/paas-v2/platforms/legacy-test', { method: 'PUT', body: { code: 'CLOUD', name: '云端新名称', softwareUnique: 'legacy-test' } });
-    const second = await harness.api('/api/paas-v2/platforms/import', { body: { platforms: [{ code: 'OLD', name: '旧本地覆盖', softwareUnique: 'LEGACY-TEST' }] } });
-    assert.equal(second.data.platforms.find(item => item.softwareUnique === 'legacy-test').name, '云端新名称');
-    const invalid = await harness.api('/api/paas-v2/platforms/import', { body: { platforms: [{ code: 'OK', name: '不得部分导入', softwareUnique: 'must-not-save' }, { code: 'BAD', name: '错误平台', softwareUnique: '../bad' }] } });
-    assert.equal(invalid.status, 400);
-    assert.equal((await harness.rows("SELECT id FROM paas_v2_platforms WHERE software_unique = 'must-not-save'")).length, 0);
-});
-
 test('catalog returns saved cloud data and uses that data when a forced refresh fails', async () => {
     const [platform] = await harness.rows("SELECT id FROM paas_v2_platforms WHERE software_unique = 'scyxcjrh'");
     const tasks = [{ plugFlag: 'saved-task', title: '已保存任务', answerType: '1,2,3,4' }];

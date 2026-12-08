@@ -1126,8 +1126,8 @@ test('offline startup only restores a profile that belongs to the active login',
     for (const [cached, expectedUser] of [
         [{ token, user }, 'cached-user'],
         [{ token: 'previous-login', user }, 'anonymous'],
-        [user, 'cached-user'],
-        [{ ...user, id: 8 }, 'anonymous']
+        // A bare profile (the retired cache format) is never trusted.
+        [user, 'anonymous']
     ]) {
         const page = await browser.newPage();
         try {
