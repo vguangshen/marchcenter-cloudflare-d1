@@ -267,6 +267,17 @@ export async function sendBindingCodeEmail({ settings, to, username, code }) {
     }));
 }
 
+export async function sendCurrentEmailCodeEmail({ settings, to, username, code }) {
+    const normalized = normalizeEmailSettings(settings);
+    return sendWithResend(normalized, emailPayload(normalized, {
+        to, username, code,
+        subject: `${BRAND_NAME} 更换绑定邮箱验证码`,
+        heading: '确认更换绑定邮箱',
+        intro: '你的账号正在把绑定邮箱更换为新的地址。请在个人资料中输入下方验证码，确认这是本人操作。',
+        footer: `验证码在 ${normalized.codeTtlMinutes} 分钟内有效。如非本人操作，请立即修改密码并联系管理员。`
+    }));
+}
+
 export async function sendPasswordResetCodeEmail({ settings, to, username, code }) {
     const normalized = normalizeEmailSettings(settings);
     return sendWithResend(normalized, emailPayload(normalized, {

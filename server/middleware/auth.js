@@ -19,6 +19,7 @@ const PASSWORD_CHANGE_ALLOWED = new Set([
     'POST /api/auth/change-password',
     'PATCH /api/users/me/email',
     'POST /api/users/me/email/code',
+    'POST /api/users/me/email/current-code',
     'POST /api/auth/logout'
 ]);
 

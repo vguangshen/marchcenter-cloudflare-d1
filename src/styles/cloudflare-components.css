@@ -540,12 +540,3 @@
   border-color:var(--agent-theme-border,#4c1d95b8)!important;
   background-color:#0f172a!important
 }
-.maintenance-touch-hint {
-  display:none;
-}
-
-@media (any-pointer:coarse) {
-  .maintenance-touch-hint {
-    display:grid;
-  }
-}

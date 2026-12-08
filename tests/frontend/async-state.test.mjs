@@ -27,7 +27,8 @@ before(async () => {
             return data;
         };
         export const requestEmailBindingCode = email => request('POST', '/users/me/email/code', { email });
-        export const bindMyEmail = async (email, code) => (await request('PATCH', '/users/me/email', { email, code }))?.user;
+        export const requestCurrentEmailCode = () => request('POST', '/users/me/email/current-code', {});
+        export const bindMyEmail = async (email, code, currentCode) => (await request('PATCH', '/users/me/email', currentCode ? { email, code, currentCode } : { email, code }))?.user;
         export const onTokenRotated = listener => { window.addEventListener('fixture-token-rotated', listener); return () => window.removeEventListener('fixture-token-rotated', listener); };
         export const revokeSession = async token => { (window.__revokedSessions ||= []).push(token); };
         export const stopImpersonationSession = async token => { (window.__stoppedImpersonations ||= []).push(token); };
@@ -265,6 +266,35 @@ test('an account without an email can bind one from the profile dialog', async (
         assert.deepEqual(await page.evaluate(() => window.__calls.map(call => `${call.method} ${call.url}`)),
             ['POST /users/me/email/code', 'PATCH /users/me/email']);
         assert.deepEqual(await page.evaluate(() => window.__notifications), [{ message: '邮箱已绑定', type: 'success' }]);
+    } finally { await page.close(); }
+});
+
+test('a bound email is changed from the profile dialog with codes from both inboxes', async () => {
+    const page = await browser.newPage();
+    try {
+        await page.goto(`${origin}/?mode=profile`);
+        await page.getByText('fixture-user@example.invalid', { exact: true }).waitFor();
+        await page.getByRole('button', { name: '更换邮箱', exact: true }).click();
+        await page.getByText('先向当前邮箱 fixture-user@example.invalid 发送验证码，确认是本人操作。', { exact: true }).waitFor();
+
+        // The new address alone is not enough.
+        await page.getByLabel('新邮箱', { exact: true }).fill('New@Example.Invalid');
+        await page.getByLabel('新邮箱', { exact: true }).press('Enter');
+        await page.getByText('请先发送验证码到当前邮箱', { exact: true }).waitFor();
+
+        await page.getByRole('button', { name: '发送验证码' }).first().click();
+        await page.getByText('验证码已发送到 fixture-user@example.invalid', { exact: true }).waitFor();
+        await page.getByLabel('当前邮箱验证码', { exact: true }).fill('135790');
+        await page.getByLabel('新邮箱', { exact: true }).press('Enter');
+        await page.getByLabel('邮箱验证码', { exact: true }).fill('246810');
+        await page.getByRole('button', { name: '确认更换', exact: true }).click();
+        await page.getByText('new@example.invalid', { exact: true }).waitFor();
+        assert.equal(await page.getByText('PROFILE CLOSED', { exact: true }).count(), 0);
+        assert.deepEqual(await page.evaluate(() => window.__calls.map(call => `${call.method} ${call.url}`)),
+            ['POST /users/me/email/current-code', 'POST /users/me/email/code', 'PATCH /users/me/email']);
+        assert.deepEqual(await page.evaluate(() => window.__calls.at(-1).body),
+            { email: 'new@example.invalid', code: '246810', currentCode: '135790' });
+        assert.deepEqual(await page.evaluate(() => window.__notifications), [{ message: '邮箱已更换', type: 'success' }]);
     } finally { await page.close(); }
 });
 
@@ -586,7 +616,8 @@ test('maintenance requires a hold and shows disabled action help on touch', asyn
         } finally {
             await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         }
-        const info = dialog.getByRole('button', { name: '查看删除班级说明' });
+        // No separate info button: tapping the greyed-out button itself shows why.
+        const info = dialog.getByRole('group', { name: '删除班级', exact: true });
         const disabled = dialog.getByRole('button', { name: '删除班级', exact: true });
         const cancel = dialog.getByRole('button', { name: '取消', exact: true });
         const tooltip = dialog.getByRole('tooltip').filter({ hasText: '班级删除映射未配置' });

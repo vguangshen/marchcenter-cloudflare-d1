@@ -96,7 +96,17 @@ window.__testApi = async (method, url, body, requestToken) => {
         window.__emailCodeSentTo = body.email;
         return { success: true, retryAfter: 60 };
     }
+    if (method === 'POST' && url === '/users/me/email/current-code') {
+        window.__currentCodeSent = true;
+        return { success: true, retryAfter: 60 };
+    }
     if (method === 'PATCH' && url === '/users/me/email') {
+        // A bound address is replaced only with the code sent to it as well.
+        if (window.__profileUser.email && (!window.__currentCodeSent || body.currentCode !== '135790')) {
+            const error = new Error('当前邮箱验证码错误或已过期，请重新获取');
+            error.status = 400;
+            throw error;
+        }
         if (body.email !== window.__emailCodeSentTo || body.code !== '246810') {
             const error = new Error('邮箱验证码无效或已过期');
             error.status = 400;

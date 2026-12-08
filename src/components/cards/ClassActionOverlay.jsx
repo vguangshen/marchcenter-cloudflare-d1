@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Info, Loader2, RotateCcw, ShieldCheck, Trash2, Wrench } from 'lucide-react';
+import { Loader2, RotateCcw, ShieldCheck, Trash2, Wrench } from 'lucide-react';
 
 const DIRECT_AVAILABILITY = { delete: '直接跳转不支持删除班级' };
 
@@ -9,13 +9,15 @@ function MaintenanceButton({ icon: Icon, label, hint, disabled, tone, alignRight
     const hideTooltip = () => onTooltipChange(false);
 
     return (
-        <div className={`relative flex min-w-0 items-stretch gap-0.5 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 ${disabled ? 'cursor-not-allowed' : ''}`}
+        <div className={`relative flex min-w-0 items-stretch rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 ${disabled ? 'cursor-not-allowed' : ''}`}
             role={describeDisabledButton ? 'group' : undefined}
             tabIndex={describeDisabledButton ? 0 : undefined}
             aria-label={describeDisabledButton ? label : undefined}
             aria-describedby={describeDisabledButton ? tooltipId : undefined}
             onPointerEnter={event => { if (hint && event.pointerType !== 'touch') onTooltipChange(true); }}
             onPointerLeave={hideTooltip}
+            // Touch has no hover: tapping the greyed-out button toggles its reason.
+            onPointerUp={event => { if (describeDisabledButton && event.pointerType === 'touch') onTooltipChange(!showTooltip); }}
             onFocus={event => { if (hint && event.target.matches(':focus-visible')) onTooltipChange(true); }}
             onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) hideTooltip(); }}
             onKeyDown={event => {
@@ -30,13 +32,6 @@ function MaintenanceButton({ icon: Icon, label, hint, disabled, tone, alignRight
                     : `border-transparent bg-gradient-to-r text-white shadow-lg hover:scale-105 active:scale-95 ${tone}`}`}>
                 <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />{label}
             </button>
-            {describeDisabledButton && (
-                <button type="button" className="maintenance-touch-hint grid w-8 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:text-slate-300 dark:hover:bg-slate-800"
-                    tabIndex={-1} aria-label={`查看${label}说明`} aria-controls={tooltipId} aria-expanded={showTooltip}
-                    onClick={() => onTooltipChange(!showTooltip)}>
-                    <Info aria-hidden="true" className="h-4 w-4" />
-                </button>
-            )}
             {hint && (
                 <span id={tooltipId} role="tooltip" hidden={!showTooltip}
                     className={`pointer-events-none absolute bottom-full z-10 mb-2 w-44 break-words rounded-lg bg-slate-900 px-2.5 py-2 text-left text-[11px] font-medium leading-4 text-white shadow-lg ring-1 ring-white/10 dark:bg-slate-100 dark:text-slate-900 ${alignRight ? 'right-0' : 'left-0'}`}>

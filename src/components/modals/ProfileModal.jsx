@@ -87,7 +87,7 @@ export default function ProfileModal({ isOpen, onClose, onSaved, user }) {
 
     // The server returns the updated profile; keep the unsaved avatar draft.
     const bindEmail = async boundUser => {
-        notify('邮箱已绑定', 'success');
+        notify(needsEmail ? '邮箱已绑定' : '邮箱已更换', 'success');
         setEmailFormOpen(false);
         await synchronizeSavedUser(boundUser);
     };
@@ -191,12 +191,12 @@ export default function ProfileModal({ isOpen, onClose, onSaved, user }) {
                             </section>
                             <div className="space-y-5">
                                 <section className="rounded-2xl border border-slate-200/80 bg-slate-50/75 p-4 dark:border-slate-700 dark:bg-slate-900/55">
-                                    <div className="flex items-start gap-3"><div className="rounded-xl bg-emerald-100 p-2 text-emerald-600 dark:bg-emerald-950/70 dark:text-emerald-300"><ShieldCheck className="h-4 w-4" /></div><div className="min-w-0 flex-1"><h3 className="text-sm font-black text-slate-800 dark:text-white">账号信息</h3><p className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">{needsEmail ? '用户名和身份由系统管理；尚未绑定邮箱，可在此绑定。' : '用户名、登录邮箱和身份由系统管理，不能在此修改。'}</p></div></div>
+                                    <div className="flex items-start gap-3"><div className="rounded-xl bg-emerald-100 p-2 text-emerald-600 dark:bg-emerald-950/70 dark:text-emerald-300"><ShieldCheck className="h-4 w-4" /></div><div className="min-w-0 flex-1"><h3 className="text-sm font-black text-slate-800 dark:text-white">账号信息</h3><p className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">{needsEmail ? '用户名和身份由系统管理；尚未绑定邮箱，可在此绑定。' : '用户名和身份由系统管理；登录邮箱可验证后更换。'}</p></div></div>
                                     <div className="mt-4 grid gap-3 text-xs sm:grid-cols-2">
-                                        {[['登录用户名', username || '未设置'], ['登录邮箱', user?.email || '未绑定邮箱'], ['当前身份', ROLE_LABELS[user?.role] || user?.role || '平台用户'], ['所属班级', user?.className || '未分配班级']].map(([label, value]) => <div key={label} className="rounded-xl bg-white/80 p-3 dark:bg-slate-800/70"><span className="flex items-center gap-1 text-[10px] font-bold text-slate-400">{label === '登录邮箱' && <Mail className="h-3 w-3" />}{label}</span><span className="mt-1 flex items-center justify-between gap-2"><span className="min-w-0 truncate font-black text-slate-700 dark:text-slate-200">{value}</span>{label === '登录邮箱' && needsEmail && <button type="button" onClick={() => setEmailFormOpen(open => !open)} aria-expanded={emailFormOpen} className="shrink-0 text-[11px] font-black text-indigo-600 hover:underline dark:text-indigo-300">{emailFormOpen ? '收起' : '绑定邮箱'}</button>}</span></div>)}
+                                        {[['登录用户名', username || '未设置'], ['登录邮箱', user?.email || '未绑定邮箱'], ['当前身份', ROLE_LABELS[user?.role] || user?.role || '平台用户'], ['所属班级', user?.className || '未分配班级']].map(([label, value]) => <div key={label} className="rounded-xl bg-white/80 p-3 dark:bg-slate-800/70"><span className="flex items-center gap-1 text-[10px] font-bold text-slate-400">{label === '登录邮箱' && <Mail className="h-3 w-3" />}{label}</span><span className="mt-1 flex items-center justify-between gap-2"><span className="min-w-0 truncate font-black text-slate-700 dark:text-slate-200">{value}</span>{label === '登录邮箱' && <button type="button" onClick={() => setEmailFormOpen(open => !open)} aria-expanded={emailFormOpen} className="shrink-0 text-[11px] font-black text-indigo-600 hover:underline dark:text-indigo-300">{emailFormOpen ? '收起' : needsEmail ? '绑定邮箱' : '更换邮箱'}</button>}</span></div>)}
                                     </div>
-                                    {needsEmail && emailFormOpen && <div className="mt-4 rounded-xl bg-white/80 p-3 dark:bg-slate-800/70">
-                                        <EmailBindForm nested autoFocus onBound={bindEmail} />
+                                    {emailFormOpen && <div className="mt-4 rounded-xl bg-white/80 p-3 dark:bg-slate-800/70">
+                                        <EmailBindForm nested autoFocus currentEmail={user?.email || ''} onBound={bindEmail} />
                                         <p className="text-[10px] text-slate-400">绑定后可用邮箱验证码登录和找回密码。</p>
                                     </div>}
                                 </section>

@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createProductionHarness, E2E_JWT_SECRET } from './helpers/productionHarness.mjs';
 
-/** The HMAC the server stores for an email-binding code (see server/utils/verificationCode.js). */
-async function bindingCodeHash(userId, email, code) {
+/** The HMAC the server stores for an email code (see server/utils/verificationCode.js). */
+async function bindingCodeHash(userId, email, code, purpose = 'bind_email') {
     const encoder = new TextEncoder();
     const key = await crypto.subtle.importKey('raw', encoder.encode(E2E_JWT_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-    const digest = await crypto.subtle.sign('HMAC', key, encoder.encode(`bind_email:${userId}\n${email}:${code}`));
+    const digest = await crypto.subtle.sign('HMAC', key, encoder.encode(`${purpose}:${userId}\n${email}:${code}`));
     return Buffer.from(digest).toString('hex');
 }
 
@@ -114,10 +114,36 @@ test('bootstrap secret and default reset password require a password change befo
         });
         assert.equal(bound.status, 200, bound.text);
         assert.equal(bound.data.user.email, 'temporary-user@example.invalid');
-        const rebind = await request(harness, '/api/users/me/email', {
-            token: oldLogin.data.token, method: 'PATCH', body: { email: 'other@example.invalid' }
-        });
-        assert.equal(rebind.status, 409, 'a bound email can only be changed by an administrator');
+        // Replacing a bound email needs a code from the current inbox as well as the new one.
+        const storeCode = async (purpose, email, code) => {
+            const hash = await bindingCodeHash(created.data.id, email, code, purpose);
+            await harness.database.prepare(`INSERT INTO login_verification_codes (user_id, purpose, code_hash, requested_at, expires_at)
+                VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, purpose) DO UPDATE SET code_hash = excluded.code_hash,
+                requested_at = excluded.requested_at, expires_at = excluded.expires_at, attempt_count = 0, consumed_at = NULL`)
+                .bind(created.data.id, purpose, hash, Date.now(), Date.now() + 600_000).run();
+        };
+        const changeEmail = body => request(harness, '/api/users/me/email', { token: oldLogin.data.token, method: 'PATCH', body });
+        const sameEmail = await changeEmail({ email: 'temporary-user@example.invalid', code: '135790', currentCode: '246800' });
+        assert.equal(sameEmail.status, 400, 'the new address must differ from the bound one');
+        const currentUnsent = await request(harness, '/api/users/me/email/current-code', { token: oldLogin.data.token, body: {} });
+        assert.equal(currentUnsent.status, 503, 'current-address codes need a configured mail service too');
+        await storeCode('bind_email', 'other@example.invalid', '112233');
+        const withoutCurrent = await changeEmail({ email: 'other@example.invalid', code: '112233' });
+        assert.equal(withoutCurrent.status, 400, 'a session alone cannot move the account to another inbox');
+        await storeCode('confirm_email_change', 'temporary-user@example.invalid', '445566');
+        const wrongCurrent = await changeEmail({ email: 'other@example.invalid', code: '112233', currentCode: '000000' });
+        assert.equal(wrongCurrent.status, 400);
+        assert.match(wrongCurrent.data.error, /当前邮箱验证码/);
+        const wrongNew = await changeEmail({ email: 'other@example.invalid', code: '000000', currentCode: '445566' });
+        assert.equal(wrongNew.status, 400);
+        assert.match(wrongNew.data.error, /新邮箱验证码/);
+        const emailChanged = await changeEmail({ email: 'Other@Example.invalid', code: '112233', currentCode: '445566' });
+        assert.equal(emailChanged.status, 200, emailChanged.text);
+        assert.equal(emailChanged.data.user.email, 'other@example.invalid');
+        const { results: leftover } = await harness.database.prepare(
+            `SELECT purpose FROM login_verification_codes WHERE user_id = ? AND purpose IN ('bind_email', 'confirm_email_change')`
+        ).bind(created.data.id).all();
+        assert.deepEqual(leftover, [], 'both codes are spent once the email changes');
 
         const reset = await request(harness, `/api/users/${created.data.id}/reset-password`, {
             token: adminToken,
