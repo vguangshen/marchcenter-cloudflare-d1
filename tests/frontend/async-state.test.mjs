@@ -248,6 +248,26 @@ test('password commit is not reported as failed after a synchronization error', 
     } finally { await page.close(); }
 });
 
+test('an account without an email can bind one from the profile dialog', async () => {
+    const page = await browser.newPage();
+    try {
+        await page.goto(`${origin}/?mode=profile&remind=1`);
+        await page.getByText('未绑定邮箱', { exact: true }).waitFor();
+        await page.getByRole('button', { name: '绑定邮箱', exact: true }).click();
+        // Enter in the nested field sends the code instead of saving the profile.
+        await page.getByLabel('绑定邮箱', { exact: true }).fill('Bound@Example.Invalid');
+        await page.getByLabel('绑定邮箱', { exact: true }).press('Enter');
+        await page.getByLabel('邮箱验证码', { exact: true }).fill('246810');
+        await page.getByLabel('邮箱验证码', { exact: true }).press('Enter');
+        await page.getByText('bound@example.invalid', { exact: true }).waitFor();
+        assert.equal(await page.getByRole('button', { name: '绑定邮箱', exact: true }).count(), 0);
+        assert.equal(await page.getByText('PROFILE CLOSED', { exact: true }).count(), 0);
+        assert.deepEqual(await page.evaluate(() => window.__calls.map(call => `${call.method} ${call.url}`)),
+            ['POST /users/me/email/code', 'PATCH /users/me/email']);
+        assert.deepEqual(await page.evaluate(() => window.__notifications), [{ message: '邮箱已绑定', type: 'success' }]);
+    } finally { await page.close(); }
+});
+
 test('a delayed platform deletion blocks import, dismissal and duplicate mutation', async () => {
     const page = await browser.newPage();
     try {

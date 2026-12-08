@@ -6,7 +6,8 @@ import { validateEmail, validateNewPassword } from './accountSecurity';
 const LABEL = 'mb-1.5 block text-xs font-bold text-slate-600 dark:text-slate-300';
 const ERROR = 'min-h-4 text-[11px] font-bold text-red-600 dark:text-red-400';
 
-export function EmailBindForm({ onBound, autoFocus = false }) {
+// nested: render without a <form> of its own, for use inside another form.
+export function EmailBindForm({ onBound, autoFocus = false, nested = false }) {
     const emailId = useId();
     const codeId = useId();
     const [email, setEmail] = useState('');
@@ -43,7 +44,7 @@ export function EmailBindForm({ onBound, autoFocus = false }) {
     };
 
     const submit = async event => {
-        event.preventDefault();
+        event?.preventDefault();
         if (loading) return;
         if (!awaitingCode) { await send(); return; }
         if (!/^\d{6}$/.test(code)) { setError('请输入 6 位邮箱验证码'); return; }
@@ -58,8 +59,13 @@ export function EmailBindForm({ onBound, autoFocus = false }) {
         }
     };
 
+    // Enter in a field must not submit the surrounding form when nested.
+    const Container = nested ? 'div' : 'form';
+    const containerProps = nested
+        ? { onKeyDown: event => { if (event.key === 'Enter' && event.target.tagName === 'INPUT') submit(event); } }
+        : { onSubmit: submit, noValidate: true };
     return (
-        <form onSubmit={submit} className="space-y-1.5" noValidate>
+        <Container {...containerProps} className="space-y-1.5">
             <label className={LABEL} htmlFor={emailId}>绑定邮箱</label>
             <div className="flex gap-2">
                 <div className="relative min-w-0 flex-1">
@@ -78,11 +84,11 @@ export function EmailBindForm({ onBound, autoFocus = false }) {
                     <input id={codeId} autoComplete="one-time-code" inputMode="numeric" maxLength={6}
                         className="mc-input mc-input--compact min-w-0 flex-1" value={code} placeholder="输入邮件中的 6 位数字"
                         onChange={event => { setCode(event.target.value); setError(''); }} />
-                    <button type="submit" disabled={loading} className="mc-button mc-button--secondary mc-button--compact shrink-0">确认绑定</button>
+                    <button type={nested ? 'button' : 'submit'} onClick={nested ? submit : undefined} disabled={loading} className="mc-button mc-button--secondary mc-button--compact shrink-0">确认绑定</button>
                 </div>
             </>}
             <div className={ERROR} aria-live="polite">{error}</div>
-        </form>
+        </Container>
     );
 }
 

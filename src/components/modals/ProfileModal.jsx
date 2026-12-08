@@ -4,6 +4,7 @@ import { api, changePassword as requestPasswordChange } from '../../utils/api';
 import { notify } from '../../utils/uiFeedback';
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 import { useModalSizeTransition } from '../../hooks/useModalSizeTransition';
+import { EmailBindForm } from '../views/AccountSecurityForms';
 
 const MAX_AVATAR_BYTES = 100 * 1024;
 const AVATAR_DATA_URL = /^data:image\/(png|jpeg|webp|gif|avif);base64,([A-Za-z0-9+/]+={0,2})$/i;
@@ -29,6 +30,7 @@ export default function ProfileModal({ isOpen, onClose, onSaved, user }) {
     const [passwordError, setPasswordError] = useState('');
     const [passwordSuccess, setPasswordSuccess] = useState('');
     const [error, setError] = useState('');
+    const [emailFormOpen, setEmailFormOpen] = useState(false);
     const [refreshPending, setRefreshPending] = useState(null);
     const [refreshing, setRefreshing] = useState(false);
     const userRef = useRef(user);
@@ -53,6 +55,7 @@ export default function ProfileModal({ isOpen, onClose, onSaved, user }) {
         setChangingPassword(false);
         setPasswordError('');
         setPasswordSuccess('');
+        setEmailFormOpen(false);
         setRefreshPending(null);
     }, [isOpen, user?.id]);
 
@@ -61,6 +64,7 @@ export default function ProfileModal({ isOpen, onClose, onSaved, user }) {
     const displayName = username || 'mcgo.app 用户';
     const avatarInitial = Array.from(displayName.trim())[0]?.toUpperCase() || 'M';
     const changed = draft.avatarDataUrl !== profileDraft(user).avatarDataUrl;
+    const needsEmail = !user?.email;
     const setAvatar = value => { setDraft({ avatarDataUrl: value }); setError(''); };
 
     const synchronizeSavedUser = async (savedUser, closeAfterRefresh = false) => {
@@ -79,6 +83,13 @@ export default function ProfileModal({ isOpen, onClose, onSaved, user }) {
         setRefreshing(true);
         try { await synchronizeSavedUser(refreshPending.user, refreshPending.closeAfterRefresh); }
         finally { setRefreshing(false); }
+    };
+
+    // The server returns the updated profile; keep the unsaved avatar draft.
+    const bindEmail = async boundUser => {
+        notify('邮箱已绑定', 'success');
+        setEmailFormOpen(false);
+        await synchronizeSavedUser(boundUser);
     };
 
     const chooseFile = event => {
@@ -180,10 +191,14 @@ export default function ProfileModal({ isOpen, onClose, onSaved, user }) {
                             </section>
                             <div className="space-y-5">
                                 <section className="rounded-2xl border border-slate-200/80 bg-slate-50/75 p-4 dark:border-slate-700 dark:bg-slate-900/55">
-                                    <div className="flex items-start gap-3"><div className="rounded-xl bg-emerald-100 p-2 text-emerald-600 dark:bg-emerald-950/70 dark:text-emerald-300"><ShieldCheck className="h-4 w-4" /></div><div className="min-w-0 flex-1"><h3 className="text-sm font-black text-slate-800 dark:text-white">账号信息</h3><p className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">用户名、登录邮箱和身份由系统管理，不能在此修改。</p></div></div>
+                                    <div className="flex items-start gap-3"><div className="rounded-xl bg-emerald-100 p-2 text-emerald-600 dark:bg-emerald-950/70 dark:text-emerald-300"><ShieldCheck className="h-4 w-4" /></div><div className="min-w-0 flex-1"><h3 className="text-sm font-black text-slate-800 dark:text-white">账号信息</h3><p className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">{needsEmail ? '用户名和身份由系统管理；尚未绑定邮箱，可在此绑定。' : '用户名、登录邮箱和身份由系统管理，不能在此修改。'}</p></div></div>
                                     <div className="mt-4 grid gap-3 text-xs sm:grid-cols-2">
-                                        {[['登录用户名', username || '未设置'], ['登录邮箱', user?.email || '未绑定邮箱'], ['当前身份', ROLE_LABELS[user?.role] || user?.role || '平台用户'], ['所属班级', user?.className || '未分配班级']].map(([label, value]) => <div key={label} className="rounded-xl bg-white/80 p-3 dark:bg-slate-800/70"><span className="flex items-center gap-1 text-[10px] font-bold text-slate-400">{label === '登录邮箱' && <Mail className="h-3 w-3" />}{label}</span><span className="mt-1 block truncate font-black text-slate-700 dark:text-slate-200">{value}</span></div>)}
+                                        {[['登录用户名', username || '未设置'], ['登录邮箱', user?.email || '未绑定邮箱'], ['当前身份', ROLE_LABELS[user?.role] || user?.role || '平台用户'], ['所属班级', user?.className || '未分配班级']].map(([label, value]) => <div key={label} className="rounded-xl bg-white/80 p-3 dark:bg-slate-800/70"><span className="flex items-center gap-1 text-[10px] font-bold text-slate-400">{label === '登录邮箱' && <Mail className="h-3 w-3" />}{label}</span><span className="mt-1 flex items-center justify-between gap-2"><span className="min-w-0 truncate font-black text-slate-700 dark:text-slate-200">{value}</span>{label === '登录邮箱' && needsEmail && <button type="button" onClick={() => setEmailFormOpen(open => !open)} aria-expanded={emailFormOpen} className="shrink-0 text-[11px] font-black text-indigo-600 hover:underline dark:text-indigo-300">{emailFormOpen ? '收起' : '绑定邮箱'}</button>}</span></div>)}
                                     </div>
+                                    {needsEmail && emailFormOpen && <div className="mt-4 rounded-xl bg-white/80 p-3 dark:bg-slate-800/70">
+                                        <EmailBindForm nested autoFocus onBound={bindEmail} />
+                                        <p className="text-[10px] text-slate-400">绑定后可用邮箱验证码登录和找回密码。</p>
+                                    </div>}
                                 </section>
                                 <section className="rounded-2xl border border-violet-100 bg-violet-50/45 p-4 dark:border-violet-900/60 dark:bg-violet-950/20">
                                     <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-start gap-3"><div className="rounded-xl bg-violet-100 p-2 text-violet-600 dark:bg-violet-950/70 dark:text-violet-300"><KeyRound className="h-4 w-4" /></div><div><h3 className="text-sm font-black text-slate-800 dark:text-white">登录密码</h3><p className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">定期更新密码，保护您的 mcgo.app 账号。</p></div></div><button type="button" onClick={() => setShowPassword(value => !value)} className="mc-button mc-button--ghost mc-button--compact !px-2 !text-[11px]">{showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}{showPassword ? '隐藏密码' : '显示密码'}</button></div>
