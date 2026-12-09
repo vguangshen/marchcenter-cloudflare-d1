@@ -22,6 +22,17 @@ function storedDate(value) {
     return Number.isNaN(date.getTime()) ? null : date;
 }
 
+/**
+ * Whether a card's access window has ended for the signed-in user. The server
+ * checks the card's window and the user's own window, so access ends at
+ * whichever end comes first.
+ */
+export function isCardExpired(link, now = Date.now()) {
+    return [link?.lockTime, link?._overrideTime?.lockTime]
+        .map(storedDate)
+        .some(end => end && now > end.getTime());
+}
+
 export function inputTimeFromStored(value) {
     const date = storedDate(value);
     return date ? formatPermissionTime(date) : '';

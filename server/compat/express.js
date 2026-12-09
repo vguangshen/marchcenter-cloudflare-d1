@@ -43,6 +43,8 @@ function responseFacade(requestId) {
     const headers = new Headers();
     let payload = null;
     let sent = false;
+    // The real reason behind a 5xx answer, before it is masked for the client.
+    let serverError = null;
 
     const api = {
         get headersSent() { return sent; },
@@ -57,6 +59,7 @@ function responseFacade(requestId) {
         json(value) {
             if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json; charset=utf-8');
             let responseValue = value ?? null;
+            if (statusCode >= 500) serverError = String(value?.error || value?.message || '').trim() || null;
             if (statusCode === 500) {
                 console.error('[Worker internal response]', {
                     requestId,
@@ -90,6 +93,8 @@ function responseFacade(requestId) {
             sent = true;
             return api;
         },
+        get statusCode() { return statusCode; },
+        get serverError() { return serverError; },
         _toResponse() {
             if (!sent) return null;
             return new Response(payload, { status: statusCode, headers });
@@ -186,7 +191,7 @@ function createRouter() {
         patch(path, ...handlers) { return api._add('PATCH', path, handlers); },
         delete(path, ...handlers) { return api._add('DELETE', path, handlers); },
         options(path, ...handlers) { return api._add('OPTIONS', path, handlers); },
-        async handle(request, { bodyLimitBytes = DEFAULT_BODY_LIMIT_BYTES } = {}) {
+        async handle(request, { bodyLimitBytes = DEFAULT_BODY_LIMIT_BYTES, onServerError } = {}) {
             const url = new URL(request.url);
             const requestPath = normalizePath(url.pathname);
             const requestId = crypto.randomUUID();
@@ -263,9 +268,11 @@ function createRouter() {
                 return returned;
             };
 
+            let thrown = null;
             try {
                 await dispatch(0);
             } catch (error) {
+                thrown = error;
                 console.error('[Worker router]', { requestId, error });
                 if (!res.headersSent) {
                     const status = Number(error.status) || 500;
@@ -273,6 +280,17 @@ function createRouter() {
                         error: status >= 500 ? '服务器内部错误' : (error.message || '请求失败'),
                         ...(status >= 500 ? { code: 'internal_error', requestId } : {})
                     });
+                }
+            }
+            if (onServerError && res.headersSent && res.statusCode >= 500) {
+                try {
+                    onServerError({
+                        req, route: matched.path, requestId, status: res.statusCode,
+                        message: (thrown && (thrown.message || String(thrown))) || res.serverError || '服务器内部错误',
+                        error: thrown
+                    });
+                } catch (hookError) {
+                    console.error('[Worker router] error hook failed', hookError);
                 }
             }
             return res._toResponse() || new Response(null, { status: 204 });

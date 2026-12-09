@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import {
     Sparkles, Network, Key, Users, Megaphone, Gift, Palette,
     RefreshCw, Quote,
-    Database, Loader2, AlertTriangle, Mail, Edit2, Trash2, Headset, Settings
+    Database, Loader2, AlertTriangle, Mail, Edit2, Trash2, Headset, Settings, ScrollText
 } from 'lucide-react';
 
 // --- 组件引入 ---
@@ -26,6 +26,7 @@ import {
 import { THEMES } from './constants/themes';
 import { IMMERSIVE_WALLPAPERS } from './constants/immersiveWallpapers';
 import { prefersReducedMotion } from './utils/motionPreferences';
+import { isCardExpired } from './utils/permissionTime';
 import { useCompetitionActions } from './hooks/useCompetitionActions';
 import { useCompetitionCatalog } from './hooks/useCompetitionCatalog';
 import { useAgentTaskResults } from './hooks/useAgentTaskResults';
@@ -50,7 +51,8 @@ const SETTINGS_TAB_MODULES = {
     database: () => import('./components/views/settings/DatabaseManager'),
     'account-api': () => import('./components/views/settings/AccountManagementApiManager'),
     email: () => import('./components/views/settings/EmailServiceManager'),
-    support: () => import('./components/views/settings/SupportChatManager')
+    support: () => import('./components/views/settings/SupportChatManager'),
+    logs: () => import('./components/views/settings/SystemLogManager')
 };
 const ApiEngine = lazy(SETTINGS_TAB_MODULES.api);
 const SsoManager = lazy(SETTINGS_TAB_MODULES.sso);
@@ -62,6 +64,7 @@ const DatabaseManager = lazy(SETTINGS_TAB_MODULES.database);
 const AccountManagementApiManager = lazy(SETTINGS_TAB_MODULES['account-api']);
 const EmailServiceManager = lazy(SETTINGS_TAB_MODULES.email);
 const SupportChatManager = lazy(SETTINGS_TAB_MODULES.support);
+const SystemLogManager = lazy(SETTINGS_TAB_MODULES.logs);
 const CompetitionEventsManager = lazy(() => import('./components/competition-events/CompetitionEventsManager'));
 const TeacherCompetitionNotice = lazy(() => import('./components/competition-events/TeacherCompetitionNotice'));
 
@@ -378,7 +381,8 @@ export default function Dashboard({ auth, site, appearance }) {
         { id: 'support', label: '客服管理', icon: Headset },
         { id: 'announcements', label: '系统公告', icon: Megaphone },
         { id: 'gifts', label: '赠送礼物', icon: Gift },
-        { id: 'site', label: '站点设置', icon: Palette }
+        { id: 'site', label: '站点设置', icon: Palette },
+        { id: 'logs', label: '日志管理', icon: ScrollText }
     ] : [
         { id: 'users', label: '用户管理', icon: Users }
     ];
@@ -638,7 +642,10 @@ export default function Dashboard({ auth, site, appearance }) {
         // 如果 links 不是数组，返回空数组防止报错
         if (!Array.isArray(links)) return [];
 
-        const base = links;
+        // A card whose time is up disappears for everyone; in card edit mode
+        // the super administrator still sees it, to extend or delete it.
+        const showExpired = isAdmin && isCardEditMode;
+        const base = showExpired ? links : links.filter(link => !isCardExpired(link, dashboardNow));
         const keyword = String(searchTerm || '').trim().toLocaleLowerCase('zh-CN');
         if (!keyword) return base;
         return base.filter(link => {
@@ -647,7 +654,7 @@ export default function Dashboard({ auth, site, appearance }) {
             const moduleTitle = String(link.agentModule?.title || '').toLocaleLowerCase('zh-CN');
             return title.includes(keyword) || category.includes(keyword) || moduleTitle.includes(keyword);
         });
-    }, [links, searchTerm]);
+    }, [dashboardNow, isAdmin, isCardEditMode, links, searchTerm]);
 
     const competitionLinks = useMemo(() => filteredLinks.filter(link => link.ssoMethod !== 'paasV2'), [filteredLinks]);
     const agentLinks = useMemo(() => filteredLinks.filter(link => link.ssoMethod === 'paasV2'), [filteredLinks]);
@@ -1057,6 +1064,7 @@ export default function Dashboard({ auth, site, appearance }) {
                                 {settingsPanel('sso', <SsoManager configs={ssoConfigs} token={token} fetchConfigs={fetchSsoConfigs} onBindingsChange={refreshCompetitionBindings} loadError={ssoConfigsLoadError} onRetry={fetchSsoConfigs} />)}
                                 {settingsPanel('email', <EmailServiceManager />)}
                                 {canManageSupport && settingsPanel('support', <SupportChatManager active={settingsActive && settingsTab === 'support'} canConfigure={isAdmin} onOpenAiSettings={() => setSettingsTab('api')} />)}
+                                {isAdmin && settingsPanel('logs', <SystemLogManager active={settingsActive && settingsTab === 'logs'} />)}
                                 {settingsPanel('users', (
                                     <UserManager
                                         users={users}

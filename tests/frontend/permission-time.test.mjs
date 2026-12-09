@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applySelectedTimeRules, clearSelectedTimeRules, getPermissionCounts, incrementPermissionTime } from '../../src/utils/permissionTime.js';
+import { applySelectedTimeRules, clearSelectedTimeRules, getPermissionCounts, incrementPermissionTime, isCardExpired } from '../../src/utils/permissionTime.js';
 
 test('批量时间只改已选模块，空时间字段保留原值和其他规则', () => {
     const original = {
@@ -55,4 +55,18 @@ test('stored UTC rule times round-trip through the local datetime input without 
     const form = permissionRulesForForm(original);
     assert.deepEqual(permissionRulesForSave(form, original),
         { 7: { unlockTime: '2026-12-01T01:00:00.000Z', lockTime: null, marker: 'keep' } });
+});
+
+test('a card is expired once its end or the user\'s own end has passed, whichever comes first', () => {
+    const now = Date.parse('2026-06-01T00:00:00Z');
+    assert.equal(isCardExpired({ lockTime: '2026-05-01T00:00:00.000Z' }, now), true);
+    assert.equal(isCardExpired({ lockTime: '2026-07-01T00:00:00.000Z' }, now), false);
+    assert.equal(isCardExpired({ lockTime: null }, now), false);
+    // Stored without a zone means UTC, as the server writes it.
+    assert.equal(isCardExpired({ lockTime: '2026-05-31 23:59:00' }, now), true);
+    // The card has ended even though the user's own window runs longer.
+    assert.equal(isCardExpired({ lockTime: '2026-05-01T00:00:00.000Z', _overrideTime: { lockTime: '2026-07-01T00:00:00.000Z' } }, now), true);
+    assert.equal(isCardExpired({ lockTime: null, _overrideTime: { lockTime: '2026-07-01T00:00:00.000Z' } }, now), false);
+    assert.equal(isCardExpired({ lockTime: '2026-07-01T00:00:00.000Z', _overrideTime: { lockTime: '2026-05-01T00:00:00.000Z' } }, now), true);
+    assert.equal(isCardExpired({ lockTime: '2026-05-01T00:00:00.000Z', _overrideTime: { unlockTime: null, lockTime: null } }, now), true);
 });

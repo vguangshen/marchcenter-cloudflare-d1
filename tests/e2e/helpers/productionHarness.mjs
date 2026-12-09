@@ -313,6 +313,9 @@ export async function createProductionHarness(options = {}) {
                 DELETE FROM user_competition_expert_student_bindings;
                 DELETE FROM user_competition_expert_accounts;
                 DELETE FROM user_class_removals;
+                DELETE FROM competition_expiry_cleanups;
+                DELETE FROM system_logs;
+                DELETE FROM user_competition_time_rules;
                 DELETE FROM user_login_locations;
                 DELETE FROM module_init_confirmations;
                 DELETE FROM competitions;

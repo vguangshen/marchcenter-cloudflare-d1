@@ -44,18 +44,13 @@ import {
 } from '../utils/officialCompat/expertStudentBinding.js';
 import { attachSsoModuleInitRoutes } from './ssoModuleInit.js';
 import { hasCompetitionPlatformIdentity, launchCompetitionEvent } from '../services/competitionEvents.js';
+import { REMOTE_CLASS_ACCOUNTS } from '../services/competitionExpiryCleanup.js';
+import { recordServerError } from '../services/systemLogs.js';
 
 const router = express.Router();
 const CLASS_DELETE_METHODS = ACCOUNT_CAPABLE_METHODS;
-// The platform derives the shared class name from its teacher's username.
-const REMOTE_CLASS_ACCOUNTS = `competition_id = ? AND user_id IN (
-    SELECT id FROM users WHERE username = ?
-    UNION ALL
-    SELECT student.id FROM users teacher
-    JOIN classes c ON c.teacher_user_id = teacher.id
-    JOIN users student ON student.class_id = c.id
-    WHERE teacher.username = ?
-)`;
+// The platform derives the shared class name from its teacher's username;
+// REMOTE_CLASS_ACCOUNTS matches that teacher and their students on one card.
 
 async function withNamedLock(name, action, signal) {
     return withD1Lock(name, action, { waitMs: 10000, leaseMs: 6 * 60 * 1000, signal });
@@ -380,7 +375,16 @@ router.post('/execute/stream', authMiddleware, async (req, res) => {
                     send('result', { data: result });
                 } catch (error) {
                     const failure = deadline.signal.aborted ? deadline.signal.reason : error;
-                    send('error', { error: failure?.message || '免密登录执行失败', status: failure?.status || 500, code: failure?.code });
+                    const status = failure?.status || 500;
+                    send('error', { error: failure?.message || '免密登录执行失败', status, code: failure?.code });
+                    // The stream already answered 200, so the router's 5xx hook
+                    // never sees this failure: log it here.
+                    if (status >= 500) {
+                        recordServerError({
+                            req, route: '/api/sso/execute/stream', requestId: null, status,
+                            message: failure?.message || '免密登录执行失败', error: failure
+                        });
+                    }
                 } finally {
                     deadline.dispose();
                     if (!closed) {

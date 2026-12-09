@@ -1176,6 +1176,234 @@ test('JAVA class remove surfaces account-management executor failure as 502', as
     assert.equal((await harness.rows('SELECT * FROM user_class_removals')).length, 0);
 });
 
+const EXPIRY_CRON = '*/10 * * * *';
+const PAST = '2026-01-01T00:00:00.000Z';
+const LATER_PAST = '2026-02-01T00:00:00.000Z';
+const FUTURE = '2999-01-01T00:00:00.000Z';
+
+async function runExpiryCleanup() {
+    const worker = await harness.miniflare.getWorker();
+    await worker.scheduled({ cron: EXPIRY_CRON, scheduledTime: new Date() });
+}
+
+const classDeleteRequests = () => harness.platform.state.requests
+    .filter(request => request.path.endsWith('/api/v1/db/delete'));
+
+/** A Java card with class deletion set up, used by a teacher who entered it. */
+async function expiringJavaCard({ lockTime = PAST, method = 'java' } = {}) {
+    const { competitionId } = await routeConfig(officialConfig(method));
+    await seedAccountService();
+    await bindClassDelete(competitionId);
+    await harness.run('UPDATE competitions SET lock_time = ? WHERE id = ?', lockTime, competitionId);
+    await harness.seedUser({ id: 7, username: 'e2e-teacher', role: 'teacher' });
+    await harness.run('INSERT INTO user_workflow_status (user_id, competition_id) VALUES (7, ?)', competitionId);
+    await harness.run(
+        "INSERT INTO user_platform_account_status (user_id, competition_id, login_role, student_index) VALUES (7, ?, 'teacher', 1)",
+        competitionId
+    );
+    return competitionId;
+}
+
+test('an ended access window deletes the owner\'s whole class through the account-management API once', async () => {
+    const competitionId = await expiringJavaCard();
+    harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_info', deletedRows: 3 }, { table: 'user_class', deletedRows: 1 }] });
+    await runExpiryCleanup();
+
+    assert.equal(classDeleteRequests().length, 1);
+    assert.match(JSON.stringify(classDeleteRequests()[0].body), /mce2e-teacher/, 'the teacher\'s own class is deleted');
+    assert.deepEqual(await harness.rows('SELECT * FROM user_platform_account_status WHERE competition_id = ?', competitionId), [],
+        'the next entry rebuilds the accounts');
+    const [record] = await harness.rows('SELECT user_id, lock_time, status, attempts FROM competition_expiry_cleanups');
+    assert.deepEqual({ ...record, user_id: Number(record.user_id) }, { user_id: 7, lock_time: PAST, status: 'done', attempts: 1 });
+    assert.equal((await harness.rows('SELECT * FROM user_class_removals')).length, 0, 'the card is not turned into a ghost');
+
+    await runExpiryCleanup();
+    assert.equal(classDeleteRequests().length, 1, 'a handled window is not cleaned again');
+
+    // Extended, then ended again: the rebuilt class is cleaned once more.
+    await harness.run('UPDATE competitions SET lock_time = ? WHERE id = ?', LATER_PAST, competitionId);
+    harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 1 }] });
+    await runExpiryCleanup();
+    assert.equal(classDeleteRequests().length, 2);
+});
+
+test('expiry cleanup waits until access has ended for the whole class', async () => {
+    const competitionId = await expiringJavaCard({ lockTime: FUTURE });
+    await runExpiryCleanup();
+    assert.equal(classDeleteRequests().length, 0, 'the card has not ended');
+
+    // The teacher's own window has ended, but a student of the class who used
+    // the card may still enter until the card ends.
+    await harness.run(
+        'INSERT INTO user_competition_time_rules (user_id, competition_id, unlock_time, lock_time) VALUES (7, ?, NULL, ?)',
+        competitionId, PAST
+    );
+    await harness.seedUser({ id: 9, username: 'e2e-student', role: 'student' });
+    await harness.run("INSERT INTO classes (id, name, teacher_user_id) VALUES (900, 'e2e class', 7)");
+    try {
+        await harness.run('UPDATE users SET class_id = 900 WHERE id = 9');
+        await harness.run('INSERT INTO user_workflow_status (user_id, competition_id) VALUES (9, ?)', competitionId);
+        await runExpiryCleanup();
+        assert.equal(classDeleteRequests().length, 0, 'a student still inside the window keeps the class');
+
+        // Once the student's window ends too, the class goes.
+        await harness.run(
+            'INSERT INTO user_competition_time_rules (user_id, competition_id, unlock_time, lock_time) VALUES (9, ?, NULL, ?)',
+            competitionId, LATER_PAST
+        );
+        harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 1 }] });
+        await runExpiryCleanup();
+        assert.equal(classDeleteRequests().length, 1);
+        assert.match(JSON.stringify(classDeleteRequests()[0].body), /mce2e-teacher/, 'the shared class is the teacher\'s');
+        const [record] = await harness.rows('SELECT user_id, lock_time FROM competition_expiry_cleanups');
+        assert.deepEqual({ ...record, user_id: Number(record.user_id) }, { user_id: 7, lock_time: LATER_PAST },
+            'the class ends with its last member');
+    } finally {
+        await harness.run('UPDATE users SET class_id = NULL WHERE id = 9');
+        await harness.run('DELETE FROM classes WHERE id = 900');
+    }
+});
+
+test('expiry cleanup leaves super administrators, switched-off class deletion and other platforms alone', async () => {
+    // A super administrator is not bound by the card's window.
+    let competitionId = await expiringJavaCard();
+    await harness.run('UPDATE user_workflow_status SET user_id = 1 WHERE competition_id = ?', competitionId);
+    await harness.run('UPDATE user_platform_account_status SET user_id = 1 WHERE competition_id = ?', competitionId);
+    await runExpiryCleanup();
+    assert.equal(classDeleteRequests().length, 0, 'the super administrator keeps their class');
+
+    // Class deletion switched off on the card: nothing is tried or logged.
+    await harness.reset();
+    competitionId = await expiringJavaCard();
+    await bindClassDelete(competitionId, { ...CLASS_DELETE_MAPPING, enabled: false });
+    await runExpiryCleanup();
+    assert.equal(classDeleteRequests().length, 0);
+    assert.equal((await harness.rows('SELECT * FROM competition_expiry_cleanups')).length, 0, 'not counted as a failed attempt');
+    assert.equal((await harness.rows('SELECT * FROM system_logs')).length, 0);
+
+    await harness.reset();
+    await expiringJavaCard({ method: 'net' });
+    await runExpiryCleanup();
+    assert.equal(harness.platform.state.requests.length, 0, 'other platforms only hide the card');
+    assert.equal((await harness.rows('SELECT * FROM competition_expiry_cleanups')).length, 0);
+});
+
+test('a class deleted by hand is still cleaned at expiry, since students may have rebuilt it', async () => {
+    const competitionId = await expiringJavaCard();
+    await harness.run('INSERT INTO user_class_removals (user_id, competition_id) VALUES (7, ?)', competitionId);
+    harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 1 }] });
+    await runExpiryCleanup();
+    assert.equal(classDeleteRequests().length, 1);
+});
+
+test('a failed expiry cleanup is recorded and retried on the next run', async () => {
+    const competitionId = await expiringJavaCard();
+    harness.platform.queueJava('delete', { success: false, error: '数据库连接失败', code: 'db_error' });
+    await runExpiryCleanup();
+    let [record] = await harness.rows('SELECT status, attempts, last_error FROM competition_expiry_cleanups');
+    assert.equal(record.status, 'failed');
+    assert.equal(record.attempts, 1);
+    assert.match(record.last_error, /数据库连接失败/);
+    assert.equal((await harness.rows('SELECT * FROM user_platform_account_status WHERE competition_id = ?', competitionId)).length, 1,
+        'accounts are kept until the class is really gone');
+
+    harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 1 }] });
+    await runExpiryCleanup();
+    [record] = await harness.rows('SELECT status, attempts FROM competition_expiry_cleanups');
+    assert.deepEqual({ ...record }, { status: 'done', attempts: 2 });
+    assert.equal(classDeleteRequests().length, 2);
+});
+
+// The system log runs in the background after the response; give it a moment.
+async function systemLogs(query = '') {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+        const response = await harness.api(`/api/system-logs${query}`);
+        if (response.status !== 200 || response.data.items.length) return response;
+        await delay(25);
+    }
+    return harness.api(`/api/system-logs${query}`);
+}
+
+test('a failed class delete is logged with its real reason, folds repeats, and reopens after being handled', async () => {
+    const { competitionId } = await routeConfig(officialConfig('java'));
+    await seedAccountService();
+    await bindClassDelete(competitionId);
+    harness.platform.queueJava('delete', { success: false, error: '数据库连接失败', code: 'db_error' });
+    assert.equal((await harness.api('/api/sso/class/remove', { body: { competitionId } })).status, 502);
+
+    let logs = await systemLogs('?status=open');
+    assert.equal(logs.status, 200);
+    assert.equal(logs.data.items.length, 1);
+    const [entry] = logs.data.items;
+    assert.equal(entry.level, 'error');
+    assert.equal(entry.category, 'class_delete');
+    assert.equal(entry.categoryLabel, '删除班级');
+    assert.equal(entry.source, 'POST /api/sso/class/remove');
+    assert.match(entry.message, /数据库连接失败/);
+    assert.equal(entry.statusCode, 502);
+    assert.equal(entry.competitionId, competitionId);
+    assert.equal(entry.competitionTitle, 'E2E competition');
+    assert.equal(entry.username, 'e2e-admin');
+    assert.deepEqual(entry.details.request, { competitionId });
+    assert.equal(logs.data.summary.open.error, 1);
+
+    harness.platform.queueJava('delete', { success: false, error: '数据库连接失败', code: 'db_error' });
+    await harness.api('/api/sso/class/remove', { body: { competitionId } });
+    for (let attempt = 0; attempt < 20 && logs.data.items[0].occurrences < 2; attempt += 1) {
+        await delay(25);
+        logs = await harness.api('/api/system-logs');
+    }
+    assert.equal(logs.data.items.length, 1, 'a repeat folds into the open entry');
+    assert.equal(logs.data.items[0].occurrences, 2);
+
+    const resolved = await harness.api('/api/system-logs/resolve', { body: { ids: [entry.id] } });
+    assert.deepEqual(resolved.data, { success: true, count: 1 });
+    assert.equal((await harness.api('/api/system-logs')).data.items.length, 0, 'handled entries leave the open view');
+    const handled = (await harness.api('/api/system-logs?status=resolved')).data.items;
+    assert.equal(handled[0].resolvedBy, 'e2e-admin');
+
+    harness.platform.queueJava('delete', { success: false, error: '数据库连接失败', code: 'db_error' });
+    await harness.api('/api/sso/class/remove', { body: { competitionId } });
+    logs = await systemLogs('?status=open');
+    assert.equal(logs.data.items.length, 1, 'a new occurrence after handling opens a new entry');
+    assert.notEqual(logs.data.items[0].id, entry.id);
+
+    assert.equal((await harness.api('/api/system-logs?status=all&q=%E6%95%B0%E6%8D%AE%E5%BA%93')).data.total, 2, 'search covers handled entries too');
+    assert.deepEqual((await harness.api('/api/system-logs/resolved', { method: 'DELETE' })).data, { success: true, count: 1 });
+    assert.equal((await harness.api('/api/system-logs?status=all')).data.total, 1);
+});
+
+test('only the super administrator can read or change the system log', async () => {
+    await harness.seedUser({ id: 8, username: 'e2e-log-admin', role: 'admin' });
+    const token = await harness.issueToken({ id: 8, username: 'e2e-log-admin', role: 'admin' });
+    const headers = { Authorization: `Bearer ${token}` };
+    assert.equal((await harness.api('/api/system-logs', { headers })).status, 403);
+    assert.equal((await harness.api('/api/system-logs/resolve', { headers, body: { all: true } })).status, 403);
+    assert.equal((await harness.api('/api/system-logs/resolved', { headers, method: 'DELETE' })).status, 403);
+});
+
+test('automatic class cleanups log each deletion and each failure against the card and owner', async () => {
+    const competitionId = await expiringJavaCard();
+    harness.platform.queueJava('delete', { success: false, error: '数据库连接失败', code: 'db_error' });
+    await runExpiryCleanup();
+    let [failure] = (await harness.api('/api/system-logs?category=class_cleanup')).data.items;
+    assert.equal(failure.level, 'error');
+    assert.equal(failure.competitionId, competitionId);
+    assert.equal(failure.username, 'e2e-teacher');
+    assert.match(failure.message, /删除 e2e-teacher 到期的班级失败：.*数据库连接失败/);
+    assert.equal(failure.details.attempts, 1);
+    assert.match(failure.details.nextStep, /自动重试/);
+
+    harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 1 }] });
+    await runExpiryCleanup();
+    const entries = (await harness.api('/api/system-logs?category=class_cleanup')).data.items;
+    const done = entries.find(item => item.level === 'info');
+    assert.match(done.message, /已删除 e2e-teacher 到期的班级 mce2e-teacher/);
+    assert.equal(done.details.lockTime, PAST);
+    [failure] = entries.filter(item => item.level === 'error');
+    assert.equal(failure.occurrences, 1, 'the earlier failure stays as it was');
+});
+
 test('official class remove rejects direct methods', async () => {
     const { competitionId } = await routeConfig(officialConfig('direct'));
     const response = await harness.api('/api/sso/class/remove', {

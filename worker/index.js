@@ -25,6 +25,9 @@ import ticketRoutes from '../server/routes/tickets.js';
 import supportChatRoutes from '../server/routes/supportChat.js';
 import { cleanDeletedUserAttachments, isAttachmentForm, MAX_ATTACHMENT_REQUEST_BYTES } from '../server/utils/privateAttachments.js';
 import { syncLatestBingWallpaper } from '../server/services/wallpaperService.js';
+import { EXPIRY_CLEANUP_CRON, runCompetitionExpiryCleanup } from '../server/services/competitionExpiryCleanup.js';
+import systemLogRoutes from '../server/routes/systemLogs.js';
+import { pruneSystemLogs, recordServerError, writeSystemLog } from '../server/services/systemLogs.js';
 
 const app = express();
 // This is a request-independent, best-effort optimization cache.  It is
@@ -53,6 +56,7 @@ app.use('/api/paas-v2', paasV2Routes);
 app.use('/api/map', mapRoutes);
 app.use('/api/tickets', ticketRoutes);
 app.use('/api/support-chat', supportChatRoutes);
+app.use('/api/system-logs', systemLogRoutes);
 app.get('/api/health', (_req, res) => res.json({ ok: true, runtime: 'cloudflare-workers', database: 'd1' }));
 app.get('/api/ready', async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -265,7 +269,8 @@ export default {
                     const response = await serveWallpaper(request, env, Number(wallpaperMatch[1]), ctx);
                     return withSecurityHeaders(response, request, env);
                 }
-                const response = await app.handle(request, { bodyLimitBytes: bodyLimit })
+                // Every 5xx answer goes to the super administrator's log.
+                const response = await app.handle(request, { bodyLimitBytes: bodyLimit, onServerError: recordServerError })
                     || Response.json({ error: '接口不存在' }, { status: 404 });
                 return withSecurityHeaders(response, request, env);
             }
@@ -299,11 +304,28 @@ export default {
         }, services);
     },
 
-    async scheduled(_controller, env, ctx) {
+    async scheduled(controller, env, ctx) {
+        if (controller?.cron === EXPIRY_CLEANUP_CRON) {
+            await runWithRuntime(env, ctx, async () => {
+                try {
+                    const summary = await runCompetitionExpiryCleanup({ now: controller.scheduledTime || Date.now() });
+                    if (summary.due) console.log('Expired class cleanup completed', summary);
+                } catch (error) {
+                    await writeSystemLog({
+                        category: 'scheduled', source: 'cron 到期清理班级',
+                        message: `到期清理任务未能运行：${error.message || error}`, details: { error }
+                    });
+                    throw error;
+                }
+            });
+            return;
+        }
         await runWithRuntime(env, ctx, async () => {
+            const names = ['清理已删除用户的附件', '同步必应壁纸', '清理过期日志'];
             const jobs = await Promise.allSettled([
                 cleanDeletedUserAttachments(),
-                syncLatestBingWallpaper({ selectWhenEnabled: true })
+                syncLatestBingWallpaper({ selectWhenEnabled: true }),
+                pruneSystemLogs()
             ]);
             if (jobs[1].status === 'fulfilled') {
                 const result = jobs[1].value;
@@ -314,7 +336,12 @@ export default {
                 });
             }
             for (const [index, job] of jobs.entries()) {
-                if (job.status === 'rejected') console.error(index === 0 ? 'Attachment cleanup failed' : 'Scheduled Bing wallpaper sync failed', job.reason);
+                if (job.status !== 'rejected') continue;
+                console.error(`Scheduled job failed: ${names[index]}`, job.reason);
+                await writeSystemLog({
+                    category: 'scheduled', source: `cron ${names[index]}`,
+                    message: `${names[index]}失败：${job.reason?.message || job.reason}`, details: { error: job.reason }
+                });
             }
             const failed = jobs.find(job => job.status === 'rejected');
             if (failed) throw failed.reason;
