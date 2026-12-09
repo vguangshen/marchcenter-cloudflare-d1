@@ -62,7 +62,8 @@ assert.doesNotMatch(headersSource, /\/api\//, '_headers 不得包含 /api/* 规�
 
 const wranglerSource = await read('wrangler.jsonc');
 assert.match(wranglerSource, /not_found_handling":\s*"none"/, '必须关闭 single-page-application，由 Worker 控制 fallback');
-assert.match(wranglerSource, /run_worker_first":\s*\["\/api\/\*"\]/);
+// The API, and the entry page (so a plain-HTTP visit is sent to HTTPS), run the Worker first.
+assert.match(wranglerSource, /run_worker_first":\s*\["\/api\/\*", "\/", "\/index\.html"\]/);
 
 const workerSource = await read('worker/index.js');
 assert.match(

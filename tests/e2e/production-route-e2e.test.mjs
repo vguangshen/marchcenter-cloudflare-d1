@@ -1688,3 +1688,29 @@ test('a queued class is not deleted once a new account has taken the username', 
     }
 });
 
+
+test('plain HTTP on the site\'s HTTPS host is sent to HTTPS, so login never runs from an http:// origin', async () => {
+    const page = await harness.miniflare.dispatchFetch('http://mcgo.app/login?next=1', { redirect: 'manual' });
+    assert.equal(page.status, 301);
+    assert.equal(page.headers.get('Location'), 'https://mcgo.app/login?next=1');
+    await page.arrayBuffer();
+
+    const login = await harness.miniflare.dispatchFetch('http://mcgo.app/api/auth/login', {
+        method: 'POST', redirect: 'manual',
+        headers: { Origin: 'http://mcgo.app', 'Content-Type': 'application/json' }, body: '{}'
+    });
+    assert.equal(login.status, 308, 'an API call keeps its method');
+    assert.equal(login.headers.get('Location'), 'https://mcgo.app/api/auth/login');
+    await login.arrayBuffer();
+
+    const secure = await harness.miniflare.dispatchFetch('https://mcgo.app/api/auth/login', {
+        method: 'POST', headers: { Origin: 'https://mcgo.app', 'Content-Type': 'application/json' }, body: '{}'
+    });
+    assert.notEqual(secure.status, 403, 'the HTTPS origin is allowed');
+    assert.equal(secure.headers.get('Strict-Transport-Security'), 'max-age=31536000');
+    await secure.arrayBuffer();
+
+    // Other hosts (local development, tests) are left alone.
+    const local = await harness.api('/api/version');
+    assert.equal(local.status, 200);
+});

@@ -85,8 +85,22 @@ app.get('/api/version', (_req, res) => {
     return res.json({ commit: getEnv('APP_COMMIT_SHA') || null });
 });
 
+/**
+ * A plain-HTTP request to a host the site is served on over HTTPS (one of the
+ * allowed https:// origins). Such a page would call the API from an http://
+ * origin, which the API refuses, so nobody could log in from it.
+ */
+function isInsecureSiteRequest(url, env) {
+    return url.protocol === 'http:' && allowedOrigins(env).has(`https://${url.host}`);
+}
+
 function withSecurityHeaders(response, request, env) {
     const headers = new Headers(response.headers);
+    const url = new URL(request.url);
+    // Browsers keep to HTTPS for a year once they have seen the site over it.
+    if (url.protocol === 'https:' && allowedOrigins(env).has(url.origin)) {
+        headers.set('Strict-Transport-Security', 'max-age=31536000');
+    }
     if (!headers.has('Content-Security-Policy')) headers.set(
         'Content-Security-Policy',
         [
@@ -235,6 +249,11 @@ export default {
         return runWithRuntime(env, ctx, async () => {
             const url = new URL(request.url);
             const origin = request.headers.get('Origin');
+            if (isInsecureSiteRequest(url, env)) {
+                url.protocol = 'https:';
+                // 308 keeps the method and body of an API call.
+                return Response.redirect(url.toString(), ['GET', 'HEAD'].includes(request.method) ? 301 : 308);
+            }
 
             if (request.method === 'OPTIONS') {
                 if (origin && !allowedOrigins(env).has(origin)) {
