@@ -972,6 +972,29 @@ test('an agent return follows up while scoring, then stops at the final result',
     } finally { await page.close(); }
 });
 
+test('a provider return scrolls its agent task into view and makes only that card glow for a while', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 360 } });
+    try {
+        await page.clock.install();
+        await page.goto(`${origin}/?mode=agent-modules&deferCatalog=1&agentTaskId=42`);
+        await page.waitForFunction(() => typeof window.__releaseCatalog === 'function');
+        await page.evaluate(() => window.__releaseCatalog());
+        const glowing = page.locator('.agent-task-card--spotlight');
+        await glowing.waitFor();
+        assert.equal(await glowing.count(), 1);
+        assert.equal(await glowing.getAttribute('data-agent-task-id'), '42');
+        await glowing.getByText('刚刚返回', { exact: true }).waitFor();
+        const box = await glowing.evaluate(card => {
+            const rect = card.getBoundingClientRect();
+            return { top: rect.top, bottom: rect.bottom, viewport: window.innerHeight };
+        });
+        assert.ok(box.bottom > 0 && box.top < box.viewport, `returned card should be on screen: ${JSON.stringify(box)}`);
+        await page.clock.fastForward(7_500);
+        await glowing.waitFor({ state: 'detached' });
+        assert.equal(await page.getByText('刚刚返回', { exact: true }).count(), 0);
+    } finally { await page.close(); }
+});
+
 test('a task found scoring is checked once a minute, and a manual refresh restarts the minute', async () => {
     const page = await browser.newPage();
     try {

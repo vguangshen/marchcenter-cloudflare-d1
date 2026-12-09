@@ -29,7 +29,8 @@ const AgentTaskCard = ({
     scoreError = '',
     resetting = false,
     openingCompetitionKeys = new Set(),
-    isCardEditMode = false
+    isCardEditMode = false,
+    spotlight = false
 }) => {
     const isOpening = openingCompetitionKeys.has(`${link.id}:student:`);
     const hasEntered = Number(link.has_executed) === 1;
@@ -58,8 +59,9 @@ const AgentTaskCard = ({
     };
 
     return (
-        <article style={agentPlatformThemeStyle(theme)} className="agent-task-card group relative flex h-full min-h-[190px] overflow-hidden rounded-[22px] border bg-white/85 transition-all duration-300 hover:-translate-y-0.5 dark:bg-slate-900/85">
+        <article data-agent-task-id={link.id} style={agentPlatformThemeStyle(theme)} className={`agent-task-card ${spotlight ? 'agent-task-card--spotlight' : ''} group relative flex h-full min-h-[190px] overflow-hidden rounded-[22px] border bg-white/85 transition-all duration-300 hover:-translate-y-0.5 dark:bg-slate-900/85`}>
             <div className="agent-task-accent-bar absolute inset-y-0 left-0 w-1.5" />
+            {spotlight && <span aria-hidden="true" className="agent-task-spotlight-sheen" />}
             {isAdmin && isCardEditMode && (
                 <div className="absolute right-2 top-2 z-20 flex gap-1">
                     <button type="button" onClick={event => { event.preventDefault(); onEdit(link); }} className="rounded-lg border border-white bg-white/90 p-1.5 text-indigo-600 shadow-sm hover:bg-indigo-50"><Edit2 className="h-3 w-3" /></button>
@@ -72,8 +74,11 @@ const AgentTaskCard = ({
                     {cover ? <img loading="lazy" decoding="async" src={cover} alt="" className="h-12 w-12 shrink-0 rounded-xl object-cover shadow-sm" /> : <span className="agent-task-cover-placeholder grid h-12 w-12 shrink-0 place-items-center rounded-xl text-white shadow-sm"><Sparkles className="h-6 w-6" /></span>}
                     <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                            <span className="agent-task-badge inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-black"><Bot className="h-2.5 w-2.5" />智能体</span>
-                            <span className="truncate text-[10px] font-bold text-slate-400">{platformLabel(link)}</span>
+                            <span className="agent-task-badge inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-black"><Bot className="h-2.5 w-2.5" />智能体</span>
+                            {/* While it glows, the card says why in place of its platform name. */}
+                            {spotlight
+                                ? <span className="agent-task-spotlight-chip inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-black"><Sparkles aria-hidden="true" className="h-2.5 w-2.5" />刚刚返回</span>
+                                : <span className="truncate text-[10px] font-bold text-slate-400">{platformLabel(link)}</span>}
                         </div>
                         <h3 className="mt-1.5 truncate text-sm font-black text-slate-900 dark:text-white" title={link.title}>{link.title}</h3>
                     </div>

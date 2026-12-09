@@ -22,7 +22,11 @@ function clearPoll(session, cardId) {
     return poll;
 }
 
-export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks }) {
+export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks, onAgentTaskReturn }) {
+    const onReturnRef = useRef(onAgentTaskReturn);
+    useEffect(() => {
+        onReturnRef.current = onAgentTaskReturn;
+    }, [onAgentTaskReturn]);
     const session = useMemo(() => ({
         enabled: Boolean(token && userId != null), operations: new Map(), returnPolls: new Map(), lastLaunch: null,
         restoredPolls: new Set()
@@ -156,6 +160,7 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
             const link = session.lastLaunch;
             session.lastLaunch = null;
             refreshReturnedAgentTask(link);
+            onReturnRef.current?.(link);
         };
         window.addEventListener('focus', refreshOnReturn);
         document.addEventListener('visibilitychange', refreshOnReturn);

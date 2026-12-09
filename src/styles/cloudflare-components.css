@@ -415,8 +415,12 @@
   scrollbar-gutter:stable;
   scrollbar-width:thin;
   scrollbar-color:var(--agent-theme-solid,#7c3aed8c) transparent;
-  max-height:494px;
-  padding-right:.25rem;
+  /* The 10px bleed on each side leaves room for a returned card's glow,
+     which the scroll box would otherwise clip; the content area is unchanged. */
+  max-height:calc(494px + 20px);
+  margin:-10px;
+  padding:10px calc(.25rem + 10px) 10px 10px;
+  scroll-padding-block:10px;
   overflow-y:auto
 }
 .agent-task-scroll::-webkit-scrollbar {
@@ -492,6 +496,51 @@
 .agent-task-card:hover {
   box-shadow:0 14px 32px -12px var(--agent-theme-solid,#5046e599);
   border-color:var(--agent-theme-solid,#8b5cf6)!important
+}
+/* The task the user just came back from: a few soft pulses of light in the
+   platform's colour, a sheen across the card, then it settles back. */
+.agent-task-card--spotlight {
+  --agent-spotlight:var(--agent-theme-solid,#7c3aed);
+  border-color:var(--agent-spotlight)!important;
+  animation:agent-task-spotlight-glow 7s cubic-bezier(.4,0,.2,1) both
+}
+.agent-task-spotlight-sheen {
+  pointer-events:none;
+  position:absolute;
+  inset:0;
+  z-index:1;
+  background:linear-gradient(105deg,transparent 30%,color-mix(in srgb,var(--agent-spotlight) 22%,#fff0) 45%,#ffffffb3 50%,color-mix(in srgb,var(--agent-spotlight) 22%,#fff0) 55%,transparent 70%);
+  transform:translateX(-110%);
+  animation:agent-task-spotlight-sheen 1.6s .15s cubic-bezier(.4,0,.2,1) 2 both
+}
+.agent-task-spotlight-chip {
+  color:#fff;
+  background:var(--agent-theme-gradient,linear-gradient(135deg,#6366f1,#7c3aed));
+  box-shadow:0 2px 10px -2px var(--agent-spotlight);
+  animation:agent-task-spotlight-chip 7s ease both
+}
+@keyframes agent-task-spotlight-glow {
+  0% { box-shadow:0 8px 22px -10px var(--agent-spotlight) }
+  8%,36%,64% { box-shadow:0 0 0 2px var(--agent-spotlight),0 0 26px 6px color-mix(in srgb,var(--agent-spotlight) 60%,transparent) }
+  22%,50% { box-shadow:0 0 0 2px var(--agent-spotlight),0 0 12px 2px color-mix(in srgb,var(--agent-spotlight) 35%,transparent) }
+  82% { box-shadow:0 0 0 2px color-mix(in srgb,var(--agent-spotlight) 70%,transparent),0 0 14px 2px color-mix(in srgb,var(--agent-spotlight) 30%,transparent) }
+  100% { box-shadow:0 8px 22px -10px var(--agent-spotlight) }
+}
+@keyframes agent-task-spotlight-sheen {
+  to { transform:translateX(110%) }
+}
+@keyframes agent-task-spotlight-chip {
+  0% { opacity:0; transform:scale(.85) }
+  6%,85% { opacity:1; transform:none }
+  100% { opacity:0 }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-task-card--spotlight {
+    animation:none;
+    box-shadow:0 0 0 2px var(--agent-spotlight),0 0 14px 3px color-mix(in srgb,var(--agent-spotlight) 40%,transparent)
+  }
+  .agent-task-spotlight-sheen { display:none }
+  .agent-task-spotlight-chip { animation:none }
 }
 .agent-task-accent-bar,.agent-task-cover-placeholder {
   background:var(--agent-theme-gradient,linear-gradient(135deg, var(--color-indigo-500, #6366f1), #7c3aed))!important

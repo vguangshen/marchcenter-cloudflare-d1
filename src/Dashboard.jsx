@@ -29,6 +29,7 @@ import { prefersReducedMotion } from './utils/motionPreferences';
 import { useCompetitionActions } from './hooks/useCompetitionActions';
 import { useCompetitionCatalog } from './hooks/useCompetitionCatalog';
 import { useAgentTaskResults } from './hooks/useAgentTaskResults';
+import { useAgentTaskSpotlight } from './hooks/useAgentTaskSpotlight';
 import { useTicketUnread } from './hooks/useTicketUnread';
 import { useModalSizeTransition } from './hooks/useModalSizeTransition';
 import {
@@ -174,9 +175,15 @@ export default function Dashboard({ auth, site, appearance }) {
     const refreshCompetitionBindings = useCallback(() => {
         if (token && localStorage.getItem('authToken') === token) return fetchLinks({ animate: false });
     }, [fetchLinks, token]);
+    const { spotlightId: spotlightAgentTaskId, spotlightAgentTask } = useAgentTaskSpotlight();
     const {
         agentScoreStates, refreshAgentTaskScore, refreshReturnedAgentTask, trackAgentTaskReturn, handleResetAgentTask
-    } = useAgentTaskResults({ token, userId: currentUserId, links, setLinks, fetchLinks });
+    } = useAgentTaskResults({
+        token, userId: currentUserId, links, setLinks, fetchLinks,
+        // Coming back to this tab from the platform: point out the card
+        // without moving the page if it is already in view.
+        onAgentTaskReturn: link => spotlightAgentTask(link.id, { center: false })
+    });
     useEffect(() => {
         if (authStatus !== 'authenticated' || !linksLoadedForSession
             || (linksPhase !== 'ready' && linksPhase !== 'revealing')) return;
@@ -189,8 +196,12 @@ export default function Dashboard({ auth, site, appearance }) {
         const id = Number(taskIds[0]);
         if (taskIds.length !== 1 || !Number.isSafeInteger(id) || id <= 0 || String(id) !== taskIds[0]) return;
         const task = links.find(link => link.id === id && link.ssoMethod === 'paasV2');
-        if (task) refreshReturnedAgentTask(task);
-    }, [authStatus, links, linksLoadedForSession, linksPhase, refreshReturnedAgentTask]);
+        if (!task) return;
+        refreshReturnedAgentTask(task);
+        // The platform sent the user back to a fresh page: take them to the
+        // task they just worked on and make it glow.
+        void spotlightAgentTask(task.id, { center: true });
+    }, [authStatus, links, linksLoadedForSession, linksPhase, refreshReturnedAgentTask, spotlightAgentTask]);
     const {
         createPanel, setCreatePanel, creatingStudentCardId, deletingStudentKey,
         classActionKey, openingCompetitionKeys, repairFailuresByCard,
@@ -1262,6 +1273,7 @@ export default function Dashboard({ auth, site, appearance }) {
                                                                 onRefreshScore={refreshAgentTaskScore}
                                                                 openingCompetitionKeys={openingCompetitionKeys}
                                                                 isCardEditMode={isCardEditMode}
+                                                                spotlight={spotlightAgentTaskId === link.id}
                                                             />
                                                         </Suspense>
                                                 )} />
