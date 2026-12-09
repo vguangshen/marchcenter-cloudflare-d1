@@ -1571,13 +1571,16 @@ test('a used card with class deletion switched off is reported to the super admi
 
 /**
  * Teacher 7's class (900) and teacher 8's class (901); student 9 entered the
- * card in class 900, so their platform account is in class mce2e-teacher.
+ * card in class 900, so their platform account was made in class mce2e-teacher,
+ * then the student is moved to class 901.
  */
 const deletedClassNames = () => classDeleteRequests().map(request => {
     const body = typeof request.body === 'string' ? JSON.parse(request.body) : request.body;
     const payload = body && !body.operations ? JSON.parse(Object.keys(body)[0]) : body;
     return payload.operations.at(-1).where[0].value;
 });
+
+const studentRecords = () => harness.rows('SELECT class_owner_username FROM user_platform_account_status WHERE user_id = 9');
 
 async function withMovedStudent(run, { lockTime = FUTURE } = {}) {
     const competitionId = await expiringJavaCard({ lockTime });
@@ -1588,66 +1591,84 @@ async function withMovedStudent(run, { lockTime = FUTURE } = {}) {
         await harness.run('UPDATE users SET class_id = 900 WHERE id IN (7, 9)');
         await harness.run('UPDATE users SET class_id = 901 WHERE id = 8');
         await harness.run('INSERT INTO user_workflow_status (user_id, competition_id) VALUES (9, ?)', competitionId);
-        // The student's platform account was made in the first teacher's class.
         await harness.run(
             `INSERT INTO user_platform_account_status (user_id, competition_id, login_role, student_index, class_owner_username)
              VALUES (9, ?, 'student', 1, 'e2e-teacher')`,
             competitionId
         );
-        // Moving the student changes nothing on the platform.
+        // The move touches nothing on the platform, and clears the student's
+        // account record so their next entry syncs them into the new class.
         assert.equal((await harness.api('/api/users/9/class', { method: 'PATCH', body: { classId: 901 } })).status, 200);
         assert.equal(harness.platform.state.requests.length, 0);
-        assert.equal((await harness.rows('SELECT * FROM user_platform_account_status WHERE user_id = 9')).length, 1,
-            'the student keeps their platform account');
+        assert.deepEqual(await studentRecords(), []);
         await run(competitionId);
+        assert.equal((await harness.rows('SELECT * FROM users WHERE id = 9 AND class_id = 901')).length, 1,
+            'the moved student is never deleted');
     } finally {
         await harness.run('DELETE FROM users WHERE id IN (8, 9)');
         await harness.run('DELETE FROM classes WHERE id IN (900, 901)');
     }
 }
 
-test('the old class of a moved student is kept until the student is deleted by hand', async () => {
-    await withMovedStudent(async () => {
-        // The old teacher is deleted: the class still holds the moved student's account.
-        assert.equal((await harness.api('/api/users/7', { method: 'DELETE' })).status, 200);
-        const [held] = await waitFor(async () => {
-            const rows = await queuedDeletions();
-            return rows[0]?.status === 'held' ? rows : null;
-        }, 'the held class');
-        assert.equal(held.owner_username, 'e2e-teacher');
-        await runExpiryCleanup();
-        assert.equal(classDeleteRequests().length, 0, 'held across cron runs');
-        assert.match((await accountLogs()).at(-1).message, /暂不删除.*e2e-student/);
-        assert.equal((await harness.rows('SELECT * FROM user_platform_account_status WHERE user_id = 9')).length, 1);
+/** The student entered again; `classOwner` is the class their account was made in. */
+const studentEntered = (competitionId, classOwner) => harness.run(
+    `INSERT INTO user_platform_account_status (user_id, competition_id, login_role, student_index, class_owner_username)
+     VALUES (9, ?, 'student', 1, ?)`,
+    competitionId, classOwner
+);
 
-        // The new teacher deletes the student by hand: now the old class goes.
-        const teacherToken = await harness.issueToken({ id: 8, username: 'e2e-teacher-two', role: 'teacher' });
+test('deleting the old teacher deletes the old class whole, even with a moved student', async () => {
+    await withMovedStudent(async competitionId => {
+        await studentEntered(competitionId, 'e2e-teacher-two');
         harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 1 }] });
-        const removed = await harness.api('/api/users/9', { method: 'DELETE', headers: { Authorization: `Bearer ${teacherToken}` } });
-        assert.equal(removed.status, 200);
+        assert.equal((await harness.api('/api/users/7', { method: 'DELETE' })).status, 200);
         await waitFor(async () => classDeleteRequests().length, 'the class delete');
-        const body = JSON.stringify(classDeleteRequests()[0].body);
-        assert.match(body, /mce2e-teacher/);
-        assert.doesNotMatch(body, /mce2e-teacher-two/);
+        assert.deepEqual(deletedClassNames(), ['mce2e-teacher'], 'the old class, all at once');
         await waitFor(async () => (await queuedDeletions()).length === 0, 'the finished queue');
     });
 });
 
-test('an ended class that a moved student still has an account in waits for that student', async () => {
-    await withMovedStudent(async () => {
-        // The card has ended for everyone. The new teacher's class may go;
-        // the old one still holds the moved student's account.
-        harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 0 }] });
-        await runExpiryCleanup();
-        assert.deepEqual(deletedClassNames(), ['mce2e-teacher-two']);
-        const logs = await harness.rows("SELECT message FROM system_logs WHERE category = 'class_cleanup' ORDER BY id");
-        assert.ok(logs.some(log => /e2e-teacher 到期的班级暂不删除.*e2e-student/.test(log.message)));
+test('a moved student whose account was still in the old class is resynced when that class is deleted', async () => {
+    await withMovedStudent(async competitionId => {
+        // Recorded before the move was tracked: the account is still in the old class.
+        await studentEntered(competitionId, 'e2e-teacher');
+        harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 1 }] });
+        assert.equal((await harness.api('/api/users/7', { method: 'DELETE' })).status, 200);
+        await waitFor(async () => (await queuedDeletions()).length === 0, 'the finished queue');
+        assert.deepEqual(await studentRecords(), [], 'the next entry rebuilds the account in the new class');
+    });
+});
 
-        await harness.run('DELETE FROM users WHERE id = 9');
+test('an ended old class is deleted whole, and so is the new class it ended for', async () => {
+    await withMovedStudent(async competitionId => {
+        await studentEntered(competitionId, 'e2e-teacher');
+        harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 1 }] });
         harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 1 }] });
         await runExpiryCleanup();
-        assert.deepEqual(deletedClassNames(), ['mce2e-teacher-two', 'mce2e-teacher']);
+        assert.deepEqual(deletedClassNames().sort(), ['mce2e-teacher', 'mce2e-teacher-two']);
+        assert.deepEqual(await studentRecords(), []);
     }, { lockTime: PAST });
+});
+
+test('the manual class delete deletes the class whole and resyncs a student who moved out', async () => {
+    await withMovedStudent(async competitionId => {
+        await studentEntered(competitionId, 'e2e-teacher');
+        await harness.run('INSERT INTO user_permissions (user_id, competition_id) VALUES (7, ?)', competitionId);
+        await harness.run('INSERT INTO user_access_policies (user_id, configured) VALUES (7, 1)');
+        try {
+            const teacherToken = await harness.issueToken({ id: 7, username: 'e2e-teacher', role: 'teacher' });
+            harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 1 }] });
+            const response = await harness.api('/api/sso/class/remove', {
+                body: { competitionId }, headers: { Authorization: `Bearer ${teacherToken}` }
+            });
+            assert.equal(response.status, 200, JSON.stringify(response.data));
+            assert.deepEqual(deletedClassNames(), ['mce2e-teacher']);
+            assert.deepEqual(await studentRecords(), []);
+        } finally {
+            await harness.run('DELETE FROM user_permissions WHERE user_id = 7');
+            await harness.run('DELETE FROM user_access_policies WHERE user_id = 7');
+        }
+    });
 });
 
 test('a queued class is not deleted once a new account has taken the username', async () => {
@@ -1667,31 +1688,3 @@ test('a queued class is not deleted once a new account has taken the username', 
     }
 });
 
-test('the manual class delete is refused while a moved student still has an account in the class', async () => {
-    await withMovedStudent(async competitionId => {
-        await harness.run('INSERT INTO user_permissions (user_id, competition_id) VALUES (7, ?)', competitionId);
-        await harness.run('INSERT INTO user_access_policies (user_id, configured) VALUES (7, 1)');
-        try {
-            const teacherToken = await harness.issueToken({ id: 7, username: 'e2e-teacher', role: 'teacher' });
-            const response = await harness.api('/api/sso/class/remove', {
-                body: { competitionId }, headers: { Authorization: `Bearer ${teacherToken}` }
-            });
-            assert.equal(response.status, 409, JSON.stringify(response.data));
-            assert.match(response.data.error, /e2e-student/);
-            assert.equal(classDeleteRequests().length, 0);
-        } finally {
-            await harness.run('DELETE FROM user_permissions WHERE user_id = 7');
-            await harness.run('DELETE FROM user_access_policies WHERE user_id = 7');
-        }
-    });
-});
-
-test('a student who moved, but whose account was made in their new class, does not hold the old class', async () => {
-    await withMovedStudent(async () => {
-        await harness.run("UPDATE user_platform_account_status SET class_owner_username = 'e2e-teacher-two' WHERE user_id = 9");
-        harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 1 }] });
-        assert.equal((await harness.api('/api/users/7', { method: 'DELETE' })).status, 200);
-        await waitFor(async () => classDeleteRequests().length, 'the class delete');
-        assert.deepEqual(deletedClassNames(), ['mce2e-teacher']);
-    });
-});

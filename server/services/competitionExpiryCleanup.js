@@ -1,7 +1,7 @@
 import pool from '../config/db.js';
 import { normalizeRole } from '../utils/roleAccess.js';
 import { CLASS_DELETE_CARD_COLUMNS, CLASS_DELETE_ENABLED, deleteOwnerClassOnPlatform } from './platformClassDelete.js';
-import { MOVED_MEMBERS, forgetClass } from './accountClassCleanup.js';
+import { forgetClass } from './accountClassCleanup.js';
 import { writeSystemLog } from './systemLogs.js';
 
 // The scheduled run that looks for ended access windows.
@@ -71,8 +71,7 @@ async function readExpiryCandidates() {
                c.lock_time AS cardLockTime, rule.lock_time AS ruleLockTime, everyone.member_id AS memberId,
                owner.id AS userId, owner.username, owner.role, owner.class_id AS classId,
                owner_class.name AS className, owner_teacher.username AS classTeacherUsername,
-               cleanup.lock_time AS handledLockTime, cleanup.status AS cleanupStatus, cleanup.attempts,
-               ${MOVED_MEMBERS('owner.username', 'c.id')} AS heldBy
+               cleanup.lock_time AS handledLockTime, cleanup.status AS cleanupStatus, cleanup.attempts
         FROM everyone
         JOIN competitions c ON c.id = everyone.competition_id
         JOIN users owner ON owner.id = everyone.owner_id
@@ -143,7 +142,7 @@ async function cleanUpClass(row) {
     await pool.batch([
         [`DELETE FROM user_platform_account_status WHERE ${REMOTE_CLASS_ACCOUNTS}`, accounts],
         [`DELETE FROM user_competition_expert_student_bindings WHERE ${REMOTE_CLASS_ACCOUNTS}`, accounts],
-        ...forgetClass(row.userId, row.competitionId),
+        ...forgetClass(row.userId, row.username, row.competitionId),
         recordCleanup(row, 'done')
     ]);
     return outcome;
@@ -163,23 +162,9 @@ function logContext(row) {
  * later runs. Every deletion and every failure goes to the system log.
  */
 export async function runCompetitionExpiryCleanup({ now = Date.now() } = {}) {
-    const ended = (await readExpiryCandidates()).filter(row => isDue(row, now));
-    // A class that a moved-away student still has an account in waits until
-    // that student's account is deleted by hand; repeat logs fold into one.
-    for (const row of ended.filter(item => item.heldBy)) {
-        await writeSystemLog({
-            level: 'info', category: 'class_cleanup', source: 'cron 到期清理班级',
-            message: `${row.username} 到期的班级暂不删除：已调到其他班级的学生 ${row.heldBy} 的平台账号还在这个班级里`,
-            details: {
-                lockTime: row.lockTime, movedStudents: row.heldBy,
-                nextStep: '这些学生的账号被管理员或新教师删除后，班级会在下一次检查时删除'
-            },
-            ...logContext(row)
-        });
-    }
-    const due = ended.filter(row => !row.heldBy).sort(dueOrder);
+    const due = (await readExpiryCandidates()).filter(row => isDue(row, now)).sort(dueOrder);
     const batch = due.slice(0, MAX_CLEANUPS_PER_RUN);
-    const summary = { due: due.length, held: ended.length - due.length, cleaned: 0, failed: 0 };
+    const summary = { due: due.length, cleaned: 0, failed: 0 };
     for (const row of batch) {
         try {
             const outcome = await cleanUpClass(row);

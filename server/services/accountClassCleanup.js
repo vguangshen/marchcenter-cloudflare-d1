@@ -15,13 +15,12 @@ import { writeSystemLog } from './systemLogs.js';
  *   deleted or their access ends. The same is remembered whenever an account
  *   changes class or role, since the class it used is named after the owner
  *   at the time it entered the card.
- * - A student moved to another class keeps the platform account they made in
- *   the old class (each account records the class it was made in), and
- *   deleting a class deletes every account in it. So a class is held back,
- *   not deleted, while a student who moved away from it still has an account
- *   in it, here, at expiry and on the manual 删除班级; it is deleted once those
- *   students' accounts have been deleted by hand (by an administrator or
- *   their new teacher). Moving a student changes nothing on the platform.
+ * - A class is always deleted whole, with every account in it. A student
+ *   moved to another class belongs to the new class: the move clears their
+ *   account records here, so their next entry syncs them into the new class,
+ *   and when an old class of theirs is deleted, the records of every account
+ *   made in it are cleared again, so a deleted account is rebuilt in their
+ *   current class on their next entry rather than left unusable.
  * - Which cards: only cards the account or its class's students entered, as
  *   recorded here, whatever the account's permissions are now. A card whose
  *   permission was later removed still had a class made; a card never
@@ -47,24 +46,6 @@ const USED_CARDS = `
     UNION SELECT user_id, competition_id FROM user_competition_student_accounts`;
 
 const IDS = 'SELECT value FROM json_each(?)';
-
-/**
- * Usernames (joined with "、") of living accounts whose platform account on
- * `card` was made in the class of the owner named `ownerName`, but who now
- * belong to a class with another owner. Deleting that class would delete
- * their accounts. Null when there are none.
- */
-export const MOVED_MEMBERS = (ownerName, card) => `(
-    SELECT group_concat(username, '、') FROM (
-        SELECT DISTINCT moved.username
-        FROM user_platform_account_status account
-        JOIN users moved ON moved.id = account.user_id
-        LEFT JOIN classes moved_class ON moved_class.id = moved.class_id
-        LEFT JOIN users moved_teacher ON moved_teacher.id = moved_class.teacher_user_id
-        WHERE account.competition_id = ${card}
-          AND account.class_owner_username = ${ownerName} COLLATE NOCASE
-          AND COALESCE(moved_teacher.username, moved.username) != ${ownerName} COLLATE NOCASE
-        ORDER BY moved.username))`;
 
 /**
  * A statement that remembers, for the owner of each account's current class
@@ -114,31 +95,54 @@ export function queueAccountClassDeletions(userIds, actor) {
     ];
 }
 
-// Students outside the owner's class whose readiness on the card is cleared
-// when the class goes: a student moved before moves were remembered may have
-// had their account in it. They are synced again on their next entry, which
-// rebuilds a missing account; for everyone else that is one harmless sync.
-const STUDENTS_OUTSIDE = `user_id IN (
+// Accounts on a card that may have been in the deleted class of `ownerName`:
+// every account recorded as made there, and, for accounts recorded before
+// that was kept, every student now outside that owner's class (one of them
+// may have moved out of it). They sync again on their next entry, which
+// rebuilds a deleted account in their current class; for anyone else it is
+// one harmless extra sync.
+const MADE_IN_CLASS = `competition_id = ? AND (class_owner_username = ? COLLATE NOCASE OR user_id IN (
     SELECT student.id FROM users student
     LEFT JOIN classes student_class ON student_class.id = student.class_id
-    WHERE student.role = 'student' AND COALESCE(student_class.teacher_user_id, student.id) != ?)`;
+    LEFT JOIN users student_teacher ON student_teacher.id = student_class.teacher_user_id
+    WHERE student.role = 'student' AND COALESCE(student_teacher.username, student.username) != ? COLLATE NOCASE))`;
+
+const MADE_IN_CLASS_BINDINGS = `competition_id = ? AND user_id IN (
+    SELECT user_id FROM user_platform_account_status WHERE ${MADE_IN_CLASS})`;
+
+/**
+ * Statements for once the platform class of `ownerName` on a card has been
+ * deleted, so that nobody is left with a record of an account that is gone.
+ */
+export function resyncClassAccounts(ownerName, competitionId) {
+    const scope = [competitionId, ownerName, ownerName];
+    return [
+        // Bindings first: they are found through the account records.
+        [`DELETE FROM user_competition_expert_student_bindings WHERE ${MADE_IN_CLASS_BINDINGS}`, [competitionId, ...scope]],
+        [`DELETE FROM user_platform_account_status WHERE ${MADE_IN_CLASS}`, scope]
+    ];
+}
 
 /** Statements for once an owner's class on a card has been deleted, or given up on. */
-export function forgetClass(ownerId, competitionId) {
+export function forgetClass(ownerId, ownerName, competitionId) {
     return [
-        [`DELETE FROM user_platform_account_status WHERE competition_id = ? AND ${STUDENTS_OUTSIDE}`, [competitionId, ownerId]],
-        [`DELETE FROM user_competition_expert_student_bindings WHERE competition_id = ? AND ${STUDENTS_OUTSIDE}`, [competitionId, ownerId]],
+        ...resyncClassAccounts(ownerName, competitionId),
         ['DELETE FROM platform_class_usage WHERE owner_user_id = ? AND competition_id = ?', [ownerId, competitionId]]
     ];
 }
 
 /**
- * The statement for an account about to change class or role: the cards it
- * used are remembered for its current class's owner, because its platform
- * accounts stay in that class.
+ * Statements for an account about to change class or role. The cards it used
+ * are remembered for its current class's owner, whose class keeps its old
+ * platform accounts, and its account records are cleared so its next entry
+ * syncs it into its new class, which manages it from then on.
  */
 export function leaveClass(userId) {
-    return [rememberClassUsage([userId])];
+    return [
+        rememberClassUsage([userId]),
+        ['DELETE FROM user_platform_account_status WHERE user_id = ?', [userId]],
+        ['DELETE FROM user_competition_expert_student_bindings WHERE user_id = ?', [userId]]
+    ];
 }
 
 /** Start on the queued deletions once the answer has gone out. */
@@ -180,23 +184,8 @@ function baseDetails(row) {
 async function finish(row) {
     await pool.batch([
         ['DELETE FROM platform_class_deletions WHERE id = ?', [row.id]],
-        ...(row.ownerUserId ? forgetClass(row.ownerUserId, row.competitionId) : [])
+        ...forgetClass(row.ownerUserId ?? 0, row.ownerUsername, row.competitionId)
     ]);
-}
-
-async function hold(row) {
-    if (row.status === 'held') return;
-    await pool.query("UPDATE platform_class_deletions SET status = 'held', updated_at = CURRENT_TIMESTAMP WHERE id = ?", [row.id]);
-    await writeSystemLog({
-        level: 'info',
-        message: `已删除账号 ${row.ownerUsername} 的班级暂不删除：已调到其他班级的学生 ${row.heldBy} 的平台账号还在这个班级里`,
-        details: {
-            ...baseDetails(row),
-            movedStudents: row.heldBy,
-            nextStep: '这些学生的账号被管理员或新教师删除后，班级会自动删除'
-        },
-        ...logContext(row)
-    });
 }
 
 /** Why a queued class cannot be deleted at all, if so; retrying would not help. */
@@ -270,27 +259,19 @@ export async function runAccountClassDeletions({ limit = MAX_DELETIONS_PER_RUN }
         `SELECT d.id, d.competition_id AS competitionId, d.owner_username AS ownerUsername, d.owner_role AS ownerRole,
                 d.requested_by_username AS requestedByUsername, d.status, d.attempts, d.created_at AS createdAt,
                 d.updated_at AS updatedAt, d.owner_user_id AS ownerUserId, c.id AS cardId, ${CLASS_DELETE_CARD_COLUMNS},
-                ${MOVED_MEMBERS('d.owner_username', 'd.competition_id')} AS heldBy,
                 EXISTS (SELECT 1 FROM users WHERE username = d.owner_username COLLATE NOCASE) AS nameReused
          FROM platform_class_deletions d
          LEFT JOIN competitions c ON c.id = d.competition_id
-         WHERE d.status IN ('pending', 'held')
+         WHERE d.status = 'pending'
             OR (d.status = 'failed' AND d.attempts < ? AND d.updated_at < datetime('now', '${RETRY_AFTER}'))
             OR (d.status = 'running' AND d.updated_at < datetime('now', '${STALE_RUN}'))
-         ORDER BY CASE d.status WHEN 'pending' THEN 0 WHEN 'held' THEN 1 WHEN 'failed' THEN 2 ELSE 3 END, d.id`,
-        [MAX_ATTEMPTS]
+         ORDER BY CASE d.status WHEN 'pending' THEN 0 WHEN 'failed' THEN 1 ELSE 2 END, d.id
+         LIMIT ?`,
+        [MAX_ATTEMPTS, limit]
     );
-    const summary = { deleted: 0, failed: 0, skipped: 0, held: 0 };
-    let started = 0;
+    const summary = { deleted: 0, failed: 0, skipped: 0 };
     for (const row of rows) {
-        if (row.heldBy && row.cardId) {
-            await hold(row);
-            summary.held += 1;
-            continue;
-        }
-        if (started >= limit) break;
         if (!await claim(row)) continue;
-        started += 1;
         summary[await deleteOne(row)] += 1;
     }
     return summary;

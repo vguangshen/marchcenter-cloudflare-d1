@@ -24,7 +24,7 @@ import { SSO_LAUNCH_TIMEOUT_MS, SSO_REPAIR_TIMEOUT_MS } from '../../src/constant
 import {
     classOwnerOf, isPlatformAccountReady, markPlatformAccountReady
 } from '../utils/platformAccountStatus.js';
-import { MOVED_MEMBERS } from '../services/accountClassCleanup.js';
+import { resyncClassAccounts } from '../services/accountClassCleanup.js';
 import { issueManualCredential, restoreOriginalPassword, deletePlatformClass as deleteManagedPlatformClass } from '../utils/accountManagementApi.js';
 import { readAccountManagementConfig } from '../utils/accountManagementStore.js';
 import { ACCOUNT_CAPABLE_METHODS, readJavaClassDeleteBinding } from '../utils/competitionMaintenance.js';
@@ -1159,14 +1159,6 @@ router.post('/class/remove', authMiddleware, async (req, res) => {
         if (!CLASS_DELETE_METHODS.has(card.ssoMethod)) {
             return res.status(400).json({ error: '当前接入方式不支持远端删除班级' });
         }
-        // Deleting a class deletes every account in it, including those of
-        // students since moved to another class, who still use them.
-        const [[held]] = await pool.query(`SELECT ${MOVED_MEMBERS('?', '?')} AS students`, [competitionId, classOwnerOf(req.user), classOwnerOf(req.user)]);
-        if (held?.students) {
-            return res.status(409).json({
-                error: `班级里还有已调到其他班级的学生（${held.students}）的平台账号，删除班级会一并删掉他们的账号，暂不能删除`
-            });
-        }
 
         const context = { user: req.user, cardUrl: card.url, loginRole: 'teacher', studentIndex: null };
         const { effectiveConfig } = await resolvePlatformConfig({
@@ -1215,7 +1207,9 @@ router.post('/class/remove', authMiddleware, async (req, res) => {
              VALUES (?, ?, CURRENT_TIMESTAMP)
              ON CONFLICT(user_id, competition_id) DO UPDATE SET removed_at = CURRENT_TIMESTAMP`, scope],
             [`DELETE FROM user_platform_account_status WHERE ${REMOTE_CLASS_ACCOUNTS}`, accounts],
-            [`DELETE FROM user_competition_expert_student_bindings WHERE ${REMOTE_CLASS_ACCOUNTS}`, accounts]
+            [`DELETE FROM user_competition_expert_student_bindings WHERE ${REMOTE_CLASS_ACCOUNTS}`, accounts],
+            // Students who moved out of this class sync into their new class on their next entry.
+            ...resyncClassAccounts(classOwnerOf(req.user), competitionId)
         ]);
         return res.json({
             success: true,
