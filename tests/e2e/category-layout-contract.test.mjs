@@ -8,6 +8,8 @@ const editModal = await readFile(new URL('../../src/components/modals/EditModal.
 const contestCard = await readFile(new URL('../../src/components/cards/ContestCard.jsx', import.meta.url), 'utf8');
 const competitionActions = await readFile(new URL('../../src/hooks/useCompetitionActions.js', import.meta.url), 'utf8');
 const mainSource = await readFile(new URL('../../src/main.jsx', import.meta.url), 'utf8');
+const staleChunkSource = await readFile(new URL('../../src/utils/staleChunk.js', import.meta.url), 'utf8');
+const errorBoundarySource = await readFile(new URL('../../src/components/AppErrorBoundary.jsx', import.meta.url), 'utf8');
 const workerSource = await readFile(new URL('../../worker/index.js', import.meta.url), 'utf8');
 const styles = await readFile(new URL('../../src/index.css', import.meta.url), 'utf8');
 
@@ -213,8 +215,12 @@ test('card theme picker supports transparent and white surfaces', () => {
 
 test('stale hashed chunks recover without leaving a permanently stuck tab', () => {
     assert.match(mainSource, /unhandledrejection/);
-    assert.match(mainSource, /__mc_chunk_reload/);
-    assert.match(mainSource, /attempts >= 2/);
+    assert.match(mainSource, /vite:preloadError/);
+    assert.match(mainSource, /<AppErrorBoundary>/);
+    assert.match(staleChunkSource, /__mc_chunk_reload/);
+    assert.match(staleChunkSource, /attempts >= 2/);
+    // A lazy chunk that fails while rendering (e.g. the dashboard after login) reloads too.
+    assert.match(errorBoundarySource, /isStaleChunkError\(error\) && recoverFromStaleChunk\(\)/);
     assert.match(workerSource, /withEntryDocumentHeaders/);
     assert.match(workerSource, /Cache-Control', 'no-store, max-age=0, must-revalidate'/);
 });

@@ -1,8 +1,10 @@
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+import { normalizeUsername } from './username.js';
+
 export function normalizeRegistrationInput(value = {}) {
     return {
-        username: String(value.username || '').trim(),
+        username: normalizeUsername(value.username),
         email: String(value.email || '').trim().toLowerCase(),
         password: typeof value.password === 'string' ? value.password : '',
         code: String(value.code || '').trim()

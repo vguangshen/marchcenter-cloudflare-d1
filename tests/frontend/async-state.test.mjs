@@ -30,6 +30,7 @@ before(async () => {
         export const requestCurrentEmailCode = () => request('POST', '/users/me/email/current-code', {});
         export const bindMyEmail = async (email, code, currentCode) => (await request('PATCH', '/users/me/email', currentCode ? { email, code, currentCode } : { email, code }))?.user;
         export const onTokenRotated = listener => { window.addEventListener('fixture-token-rotated', listener); return () => window.removeEventListener('fixture-token-rotated', listener); };
+        export const onPasswordChangeRequired = () => () => {};
         export const revokeSession = async token => { (window.__revokedSessions ||= []).push(token); };
         export const stopImpersonationSession = async token => { (window.__stoppedImpersonations ||= []).push(token); };
     `;

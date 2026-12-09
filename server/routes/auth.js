@@ -17,14 +17,19 @@ import { withD1Lock } from '../utils/d1Lock.js';
 import { readUserProfile } from '../utils/userProfile.js';
 import { endImpersonation, readRecentImpersonations, startImpersonation } from '../utils/impersonation.js';
 import { createVerificationCode, verificationCodeHash } from '../utils/verificationCode.js';
+import { normalizeUsername, usernameSpellings } from '../utils/username.js';
 
 const router = express.Router();
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 8;
 const CODE_MAX_ATTEMPTS = 5;
+// Email-code requests are limited per address (from one IP), plus a much
+// higher ceiling per IP against floods. A whole school often shares one public
+// IP, so a per-IP limit alone blocked every teacher after a handful of requests.
 const REGISTRATION_EMAIL_MAX_PER_WINDOW = 5;
 const LOGIN_EMAIL_MAX_PER_WINDOW = 8;
 const PASSWORD_RESET_EMAIL_MAX_PER_WINDOW = 5;
+const EMAIL_CODE_MAX_PER_IP_WINDOW = 150;
 const GENERIC_EMAIL_RESPONSE = Object.freeze({
     message: '如果该邮箱对应可用账号，我们会发送验证码',
     accepted: true
@@ -93,19 +98,33 @@ function clientIp(req) {
 }
 
 async function loginAttemptKey(req, username) {
-    return attemptKey(`${clientIp(req)}:${String(username || '').trim().toLowerCase()}`);
+    return attemptKey(`${clientIp(req)}:${normalizeUsername(username).toLowerCase()}`);
 }
 
-async function registrationEmailAttemptKey(req) {
-    return attemptKey(`${clientIp(req)}:registration-email`);
+/**
+ * Checks and counts one email-code request: at most `perAddress` per address
+ * from this IP, and EMAIL_CODE_MAX_PER_IP_WINDOW from the IP in all. Every
+ * request counts, whether or not the address has an account, so the answer
+ * never tells which addresses exist. Returns false when a limit is reached.
+ */
+async function allowEmailCodeRequest(req, purpose, email, perAddress, now) {
+    const ip = clientIp(req);
+    const addressKey = await attemptKey(`${ip}:${purpose}:${String(email || '').trim().toLowerCase()}`);
+    // One ceiling for every kind of code from the IP.
+    const ipKey = await attemptKey(`${ip}:email-code`);
+    if (await currentLoginAttempts(addressKey, now) >= perAddress
+        || await currentLoginAttempts(ipKey, now) >= EMAIL_CODE_MAX_PER_IP_WINDOW) {
+        return false;
+    }
+    await recordFailedLogin(addressKey, now);
+    await recordFailedLogin(ipKey, now);
+    return true;
 }
 
-async function loginEmailAttemptKey(req) {
-    return attemptKey(`${clientIp(req)}:login-email`);
-}
-
-async function passwordResetEmailAttemptKey(req) {
-    return attemptKey(`${clientIp(req)}:password-reset-email`);
+/** Minutes until a login lockout ends, rounded up, at least 1. */
+async function lockoutMinutesLeft(key, now) {
+    const [rows] = await pool.query('SELECT expires_at AS expiresAt FROM login_attempts WHERE attempt_key = ?', [key]);
+    return Math.max(1, Math.ceil((Number(rows[0]?.expiresAt || now) - now) / 60000));
 }
 
 async function currentLoginAttempts(attemptKey, now) {
@@ -144,19 +163,17 @@ router.post('/register/verification-code/request', async (req, res) => {
     }
 
     try {
-        const sendAttemptKey = await registrationEmailAttemptKey(req);
         const now = Date.now();
-        if (await currentLoginAttempts(sendAttemptKey, now) >= REGISTRATION_EMAIL_MAX_PER_WINDOW) {
+        if (!await allowEmailCodeRequest(req, 'registration-email', input.email, REGISTRATION_EMAIL_MAX_PER_WINDOW, now)) {
             return res.status(429).json({ error: '注册验证码发送过于频繁，请稍后再试' });
         }
         const [existingUsers] = await pool.query(
             `SELECT id FROM users
-             WHERE lower(username) = lower(?) OR lower(email) = lower(?)
+             WHERE lower(username) IN (SELECT lower(value) FROM json_each(?)) OR lower(email) = lower(?)
              LIMIT 1`,
-            [input.username, input.email]
+            [JSON.stringify(usernameSpellings(input.username)), input.email]
         );
         if (existingUsers.length) {
-            await recordFailedLogin(sendAttemptKey, now);
             return res.json({
                 ...GENERIC_EMAIL_RESPONSE,
                 expiresIn: emailConfig.codeTtlMinutes * 60,
@@ -199,7 +216,6 @@ router.post('/register/verification-code/request', async (req, res) => {
                 consumed_at = NULL`,
             [input.email, input.username, codeHash, now, expiresAt]
         );
-        await recordFailedLogin(sendAttemptKey, now);
 
         try {
             await sendRegistrationCodeEmail({
@@ -248,9 +264,9 @@ router.post("/register", async (req, res) => {
 
         const [existingUsers] = await pool.query(
             `SELECT id FROM users
-             WHERE lower(username) = lower(?) OR lower(email) = lower(?)
+             WHERE lower(username) IN (SELECT lower(value) FROM json_each(?)) OR lower(email) = lower(?)
              LIMIT 1`,
-            [input.username, input.email]
+            [JSON.stringify(usernameSpellings(input.username)), input.email]
         );
         if (existingUsers.length) return res.status(409).json({ error: "用户名或邮箱已被注册" });
 
@@ -374,15 +390,25 @@ router.post("/login", async (req, res) => {
     const attemptKey = await loginAttemptKey(req, username);
     const now = Date.now();
     if (await currentLoginAttempts(attemptKey, now) >= LOGIN_MAX_ATTEMPTS) {
-        return res.status(429).json({ error: '登录尝试过于频繁，请稍后再试' });
+        const minutes = await lockoutMinutesLeft(attemptKey, now);
+        res.setHeader('Retry-After', String(minutes * 60));
+        return res.status(429).json({
+            error: `密码错误次数过多，该账号在这台设备上已暂时锁定，请 ${minutes} 分钟后再试；忘记密码可联系老师或管理员重置`,
+            code: 'login_locked',
+            retryAfter: minutes * 60
+        });
     }
     try {
+        // The name as typed, and its canonical form (full-width characters
+        // typed in 全角 mode become ordinary ones), so both kinds of stored name match.
+        const typed = username.trim();
+        const canonical = normalizeUsername(username);
         const [rows] = await pool.query(
-            `SELECT *, (username = ? COLLATE BINARY) AS exact_username,
-                       (email = ? COLLATE NOCASE) AS matched_email FROM users
-             WHERE username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE
-             ORDER BY exact_username DESC, matched_email DESC, id LIMIT 2`,
-            Array(4).fill(username.trim())
+            `SELECT *, (username COLLATE BINARY IN (?, ?)) AS exact_username,
+                       (email COLLATE NOCASE IN (?, ?)) AS matched_email FROM users
+             WHERE username COLLATE NOCASE IN (?, ?) OR email COLLATE NOCASE IN (?, ?)
+             ORDER BY (username = ? COLLATE BINARY) DESC, exact_username DESC, matched_email DESC, id LIMIT 2`,
+            [...Array(4).fill([typed, canonical]).flat(), typed]
         );
         if (!rows.length || (rows.length > 1 && !rows[0].exact_username && !rows[0].matched_email)) {
             await recordFailedLogin(attemptKey, now);
@@ -419,11 +445,9 @@ router.post('/verification-code/request', async (req, res) => {
 
     try {
         const now = Date.now();
-        const sendAttemptKey = await loginEmailAttemptKey(req);
-        if (await currentLoginAttempts(sendAttemptKey, now) >= LOGIN_EMAIL_MAX_PER_WINDOW) {
+        if (!await allowEmailCodeRequest(req, 'login-email', email, LOGIN_EMAIL_MAX_PER_WINDOW, now)) {
             return res.status(429).json({ error: '验证码请求过于频繁，请稍后再试' });
         }
-        await recordFailedLogin(sendAttemptKey, now);
 
         const codeTtlMs = emailConfig.codeTtlMinutes * 60 * 1000;
         const codeResendMs = emailConfig.resendSeconds * 1000;
@@ -577,11 +601,9 @@ router.post('/password-reset/verification-code/request', async (req, res) => {
 
     try {
         const now = Date.now();
-        const sendAttemptKey = await passwordResetEmailAttemptKey(req);
-        if (await currentLoginAttempts(sendAttemptKey, now) >= PASSWORD_RESET_EMAIL_MAX_PER_WINDOW) {
+        if (!await allowEmailCodeRequest(req, 'password-reset-email', email, PASSWORD_RESET_EMAIL_MAX_PER_WINDOW, now)) {
             return res.status(429).json({ error: '密码重置验证码发送过于频繁，请稍后再试' });
         }
-        await recordFailedLogin(sendAttemptKey, now);
 
         const [rows] = await pool.query(
             `SELECT id, username, email, is_disabled

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, onTokenRotated, onUnauthorized, revokeSession, stopImpersonationSession } from '../utils/api';
+import { api, onPasswordChangeRequired, onTokenRotated, onUnauthorized, revokeSession, stopImpersonationSession } from '../utils/api';
 import { getTabToken, setTabToken } from '../utils/tabSession';
 import { prefersReducedMotion } from '../utils/motionPreferences';
 import { notify } from '../utils/uiFeedback';
@@ -200,8 +200,8 @@ export function useAuthSession() {
         localStorage.setItem('authToken', next);
         setTabToken(next);
         verifiedTokenRef.current = next;
-        if (cachedUser) cacheUser(next, { ...cachedUser, passwordChangeRecommended: false });
-        setCurrentUser(user => user ? { ...user, passwordChangeRecommended: false } : user);
+        if (cachedUser) cacheUser(next, { ...cachedUser, passwordChangeRecommended: false, passwordChangeEnforced: false });
+        setCurrentUser(user => user ? { ...user, passwordChangeRecommended: false, passwordChangeEnforced: false } : user);
         setToken(next);
     }), []);
 
@@ -212,6 +212,13 @@ export function useAuthSession() {
         logout();
         notify('登录状态已失效或账号已被禁用，请重新登录', 'warning');
     }), [logout]);
+
+    // The server refused a request until the password is changed (its clock
+    // says the grace period is over); reload the profile so the
+    // change-password screen opens even if this PC's clock disagrees.
+    useEffect(() => onPasswordChangeRequired(() => {
+        refreshCurrentUser().catch(() => {});
+    }), [refreshCurrentUser]);
 
     return {
         currentUser,

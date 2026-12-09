@@ -23,6 +23,7 @@ export function passwordChangeDue(user, now = Date.now()) {
 }
 
 export function isPasswordChangeEnforced(user, now = Date.now()) {
+    if (user?.passwordChangeRecommended && user.passwordChangeEnforced) return true;
     const due = passwordChangeDue(user, now);
     return due !== null && now >= due;
 }

@@ -1,5 +1,6 @@
 import pool from '../config/db.js';
 import { normalizeRole } from './roleAccess.js';
+import { isPasswordChangeEnforced } from './password.js';
 
 export const MAX_AVATAR_BYTES = 100 * 1024;
 const AVATAR_DATA_URL = /^data:image\/(png|jpeg|webp|gif|avif);base64,([A-Za-z0-9+/]+={0,2})$/i;
@@ -39,6 +40,9 @@ export async function readUserProfile(userId) {
         classTeacherUsername: user.class_teacher_username || null,
         avatarDataUrl: user.avatar_data_url || null,
         passwordChangeRecommended: Boolean(user.password_change_recommended),
-        passwordChangeDeadline: user.password_change_recommended ? user.password_change_deadline || null : null
+        passwordChangeDeadline: user.password_change_recommended ? user.password_change_deadline || null : null,
+        // Decided on the server's clock, as authMiddleware enforces it: a PC
+        // whose clock runs behind must still show the change-password screen.
+        passwordChangeEnforced: isPasswordChangeEnforced(user.password_change_recommended, user.password_change_deadline)
     };
 }

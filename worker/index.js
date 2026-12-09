@@ -94,6 +94,20 @@ function isInsecureSiteRequest(url, env) {
     return url.protocol === 'http:' && allowedOrigins(env).has(`https://${url.host}`);
 }
 
+/**
+ * Where a page opened on the Worker's workers.dev address is sent: the site's
+ * own https origin (the first in CORS_ORIGINS). The page would work there but
+ * every login from it would be refused, as its origin is not allowed.
+ */
+function canonicalSiteUrl(url, env) {
+    if (!url.hostname.endsWith('.workers.dev') || url.pathname.startsWith('/api/')) return null;
+    const allowed = allowedOrigins(env);
+    // A workers.dev address that is itself allowed (a deployment without its own domain) is the site.
+    if (allowed.has(url.origin)) return null;
+    const site = [...allowed].find(origin => origin.startsWith('https://'));
+    return site && site !== url.origin ? new URL(`${url.pathname}${url.search}${url.hash}`, site).toString() : null;
+}
+
 function withSecurityHeaders(response, request, env) {
     const headers = new Headers(response.headers);
     const url = new URL(request.url);
@@ -254,6 +268,8 @@ export default {
                 // 308 keeps the method and body of an API call.
                 return Response.redirect(url.toString(), ['GET', 'HEAD'].includes(request.method) ? 301 : 308);
             }
+            const siteUrl = ['GET', 'HEAD'].includes(request.method) ? canonicalSiteUrl(url, env) : null;
+            if (siteUrl) return Response.redirect(siteUrl, 302);
 
             if (request.method === 'OPTIONS') {
                 if (origin && !allowedOrigins(env).has(origin)) {
@@ -317,7 +333,10 @@ export default {
                 request.method === 'GET'
                 && !/\.[A-Za-z0-9_-]{1,10}$/.test(url.pathname)
             ) {
-                const spaDocument = await env.ASSETS.fetch(new Request(`${url.origin}/index.html`, request));
+                // Fetch the entry document as "/": asking for /index.html makes
+                // the asset handler answer 307 to "/", which dropped the deep
+                // path's query (e.g. /dashboard?agentTaskId=5).
+                const spaDocument = await env.ASSETS.fetch(new Request(`${url.origin}/`, request));
                 return withSecurityHeaders(withEntryDocumentHeaders(spaDocument), request, env);
             }
             return withSecurityHeaders(assetResponse, request, env);

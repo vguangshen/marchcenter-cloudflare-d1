@@ -71,7 +71,8 @@ assert.match(
   /if \(\s*request\.method === 'GET'\s*&& !\/\\.\[A-Za-z0-9_-\]\{1,10\}\$\/\.test\(url\.pathname\)\s*\)/,
   'SPA fallback 必须排除带文件扩展名的请求（hash 资源返回真实 404）'
 );
-assert.match(workerSource, /env\.ASSETS\.fetch\(new Request\(`\$\{url\.origin\}\/index\.html`, request\)\)/);
+// The entry document is fetched as "/": "/index.html" answers 307 and the deep path's query is lost.
+assert.match(workerSource, /env\.ASSETS\.fetch\(new Request\(`\$\{url\.origin\}\/`, request\)\)/);
 assert.match(
   workerSource,
   /url\.pathname === '\/favicon\.ico'[\s\S]*?Response\.redirect\(`\$\{url\.origin\}\/favicon\.svg`, 308\)/,

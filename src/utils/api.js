@@ -5,6 +5,7 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 const DEFAULT_RETRY_COUNT = 1;
 const DEFAULT_RETRY_DELAY_MS = 250;
 const UNAUTHORIZED_EVENT = 'marchcenter:unauthorized';
+const PASSWORD_CHANGE_REQUIRED_EVENT = 'marchcenter:password-change-required';
 const TOKEN_ROTATED_EVENT = 'marchcenter:token-rotated';
 // Tokens being replaced by a password change. The server revokes them just
 // before returning the new token, so a parallel request may briefly see 401.
@@ -210,6 +211,11 @@ export const apiFetch = async (input, options = {}) => {
                     detail: { url, status: response.status, token: sentToken }
                 }));
             }
+            if (response.status === 403 && ownApi) {
+                response.clone().json().then(data => {
+                    if (data?.code === 'password_change_required') window.dispatchEvent(new CustomEvent(PASSWORD_CHANGE_REQUIRED_EVENT));
+                }).catch(() => {});
+            }
             if (attempt < retryCount && isRetryableMethod(method) && isRetryableStatus(response.status)) {
                 await response.body?.cancel();
                 await wait(Number(retryDelayMs) * (attempt + 1), requestSignal.signal);
@@ -391,6 +397,11 @@ export const stopImpersonationSession = (token) => {
 export const onTokenRotated = (listener) => {
     window.addEventListener(TOKEN_ROTATED_EVENT, listener);
     return () => window.removeEventListener(TOKEN_ROTATED_EVENT, listener);
+};
+
+export const onPasswordChangeRequired = (listener) => {
+    window.addEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, listener);
+    return () => window.removeEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, listener);
 };
 
 export const onUnauthorized = (listener) => {

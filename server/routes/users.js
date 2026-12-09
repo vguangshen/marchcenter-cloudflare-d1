@@ -17,6 +17,7 @@ import { queueDeletedUserAttachments } from '../utils/privateAttachments.js';
 import { leaveClass, queueAccountClassDeletions, startAccountClassDeletions } from '../services/accountClassCleanup.js';
 import { requestBindingCode, requestCurrentEmailCode, bindVerifiedEmail } from '../services/emailBinding.js';
 import { isValidEmail } from '../services/emailService.js';
+import { normalizeUsername, usernameSpellings } from '../utils/username.js';
 
 const router = express.Router();
 const RESET_REVOKE_DELAYS_MS = Object.freeze({ immediate: 0, '1d': 24 * 60 * 60 * 1000, '7d': 7 * 24 * 60 * 60 * 1000 });
@@ -245,7 +246,7 @@ async function createUsersBatch(actorUser, inputUsers) {
     const names = new Set();
     const identifiers = new Set();
     const normalizedUsers = inputUsers.map((item, index) => {
-        const normalizedUsername = String(item?.username || '').trim();
+        const normalizedUsername = normalizeUsername(item?.username);
         const role = normalizeRole(item?.role);
         if (!normalizedUsername || normalizedUsername.length > 64 || typeof item?.password !== 'string' || item.password.length < 6 || item.password.length > 128) {
             throw httpError(`第 ${index + 1} 个账号的用户名或密码无效`);
@@ -308,7 +309,8 @@ async function createUsersBatch(actorUser, inputUsers) {
 
     const [existing] = await pool.query(`WITH ids AS (SELECT value FROM json_each(?))
         SELECT username FROM users WHERE username COLLATE NOCASE IN ids OR email COLLATE NOCASE IN ids`,
-    [jsonList(identifiers)]);
+    // Also an older account stored under the full-width spelling of a new name.
+    [jsonList([...identifiers, ...normalizedUsers.flatMap(item => usernameSpellings(item.username))])]);
     if (existing.length) throw httpError(`用户已存在：${existing.map(item => item.username).join('、')}`, 409);
     const groupOwnerIds = [...new Set(normalizedUsers.map(item => item.groupOwnerId).filter(Boolean))];
     if (groupOwnerIds.length) {

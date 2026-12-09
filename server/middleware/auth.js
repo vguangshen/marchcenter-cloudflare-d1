@@ -7,6 +7,7 @@ import { waitUntil } from "../config/runtime.js";
 import { createLastSeenWriteTracker } from "../utils/lastSeenWriteTracker.js";
 import { isPasswordChangeEnforced } from "../utils/password.js";
 import { isImpersonationRestricted, readActiveImpersonation } from "../utils/impersonation.js";
+import { SESSION_REJECTED_HEADER } from "../compat/express.js";
 
 const lastSeenWriteTracker = createLastSeenWriteTracker();
 
@@ -49,32 +50,35 @@ async function readSessionUser(userId, token) {
     }
 }
 
+// A 401 here means the McGo login itself is invalid; the browser logs out.
+const rejectSession = (res, body) => res.status(401).setHeader(SESSION_REJECTED_HEADER, '1').json(body);
+
 export const authMiddleware = async (req, res, next) => {
     const authHeader = req.headers.authorization || "";
     const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : null;
 
-    if (!token) return res.status(401).json({ error: "未登录" });
+    if (!token) return rejectSession(res, { error: "未登录" });
 
     let payload;
     try {
         payload = await verifyToken(token, getJwtSecret());
     } catch {
-        return res.status(401).json({ error: "登录状态无效或已过期" });
+        return rejectSession(res, { error: "登录状态无效或已过期" });
     }
 
     try {
         const user = await readSessionUser(payload.id, token);
         if (!user || user.is_disabled) {
-            return res.status(401).json({ error: user ? "账号已被禁用" : "用户不存在" });
+            return rejectSession(res, { error: user ? "账号已被禁用" : "用户不存在" });
         }
         const revokeAt = user.session_revoke_at ? new Date(user.session_revoke_at).getTime() : 0;
         const revokeBefore = user.session_revoke_before ? new Date(user.session_revoke_before).getTime() : 0;
         const sessionIssuedAt = Number(payload.issuedAtMs || Number(payload.iat || 0) * 1000);
         if (revokeAt && revokeBefore && Date.now() >= revokeAt && sessionIssuedAt < revokeBefore) {
-            return res.status(401).json({ error: "登录会话已失效，请重新登录" });
+            return rejectSession(res, { error: "登录会话已失效，请重新登录" });
         }
         if (Number(user.session_signed_out)) {
-            return res.status(401).json({ error: "登录会话已退出，请重新登录" });
+            return rejectSession(res, { error: "登录会话已退出，请重新登录" });
         }
         // An impersonation token only works while its session is open and the
         // super administrator behind it still is one.
@@ -82,7 +86,7 @@ export const authMiddleware = async (req, res, next) => {
         if (payload.impersonationId) {
             impersonation = await readActiveImpersonation(payload.impersonationId, user.id);
             if (!impersonation) {
-                return res.status(401).json({ error: "模拟登录已结束", code: 'impersonation_ended' });
+                return rejectSession(res, { error: "模拟登录已结束", code: 'impersonation_ended' });
             }
             if (isImpersonationRestricted(req.method, req.path)) {
                 return res.status(403).json({

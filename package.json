@@ -37,7 +37,8 @@
     "ignore": [
       "scripts/check-jpeg-progressive.mjs",
       "scripts/optimize-wallpapers.mjs",
-      "tests/e2e/start-local-acceptance.mjs"
+      "tests/e2e/start-local-acceptance.mjs",
+      "src/browser-check.js"
     ],
     "ignoreDependencies": [
       "cloudflare"
@@ -57,8 +58,10 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.9.0",
     "knip": "^6.32.1",
+    "lightningcss": "^1.33.0",
     "miniflare": "^5.20261023.1-beta",
     "playwright-core": "^1.62.1",
+    "postcss": "^8.5.32",
     "sharp": "^0.35.5",
     "tailwindcss": "^4.3.3",
     "vite": "^8.3.5",

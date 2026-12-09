@@ -38,6 +38,19 @@ function compilePath(path) {
     return { regex: new RegExp(`^${escaped}/?$`), names };
 }
 
+/**
+ * Set on a 401 that means "this McGo login is no longer valid" (see
+ * middleware/auth.js). The browser logs the user out on any 401, so a 401
+ * without it, passed on from an outside platform or the account-management
+ * executor (a rejected key or signature), is sent as 502 instead.
+ */
+export const SESSION_REJECTED_HEADER = 'X-Session-Rejected';
+
+function upstreamAuthFailure(value) {
+    const body = value && typeof value === 'object' && !Array.isArray(value) ? value : { error: String(value ?? '') };
+    return { ...body, error: body.error || body.message || '外部服务拒绝了访问凭据', code: body.code || 'upstream_auth_failed' };
+}
+
 function responseFacade(requestId) {
     let statusCode = 200;
     const headers = new Headers();
@@ -58,6 +71,10 @@ function responseFacade(requestId) {
         },
         json(value) {
             if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json; charset=utf-8');
+            if (statusCode === 401 && !headers.has(SESSION_REJECTED_HEADER)) {
+                statusCode = 502;
+                value = upstreamAuthFailure(value);
+            }
             let responseValue = value ?? null;
             if (statusCode >= 500) serverError = String(value?.error || value?.message || '').trim() || null;
             if (statusCode === 500) {
@@ -81,6 +98,7 @@ function responseFacade(requestId) {
             } else if (typeof value === 'object' && value !== null) {
                 return api.json(value);
             } else {
+                if (statusCode === 401 && !headers.has(SESSION_REJECTED_HEADER)) statusCode = 502;
                 payload = value == null ? '' : String(value);
                 if (!headers.has('Content-Type')) headers.set('Content-Type', 'text/plain; charset=utf-8');
             }

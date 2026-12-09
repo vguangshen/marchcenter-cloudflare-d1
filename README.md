@@ -127,7 +127,7 @@ npx wrangler secret put SOAP_STUDENT_INITIAL_PASSWORD
 npm run cf:deploy
 ```
 
-部署完成后访问 Wrangler 输出的 `workers.dev` 地址，或在 Cloudflare 控制台为 Worker 添加自定义域名。
+部署完成后访问站点域名（CORS_ORIGINS 中的第一个 https 地址，生产为 https://mcgo.app）。Wrangler 输出的 `workers.dev` 地址上的页面会被跳转到站点域名：在那个地址上登录会因来源不在 CORS_ORIGINS 中而被拒绝。
 
 该命令要求工作区已提交，先执行 `check` 和完整测试，复核代码未变化后发布，并写入 Git 提交号。`npm run cf:deploy:dry-run` 执行同样校验但不发布。`GET /api/version` 返回部署时的提交号；未注入时为 `null`。
 
