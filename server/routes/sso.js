@@ -22,8 +22,9 @@ import { createRequestDeadline } from '../utils/requestDeadline.js';
 import { BRAND_NAME } from '../../src/constants/brand.js';
 import { SSO_LAUNCH_TIMEOUT_MS, SSO_REPAIR_TIMEOUT_MS } from '../../src/constants/ssoTiming.js';
 import {
-    isPlatformAccountReady, markPlatformAccountReady
+    classOwnerOf, isPlatformAccountReady, markPlatformAccountReady
 } from '../utils/platformAccountStatus.js';
+import { MOVED_MEMBERS } from '../services/accountClassCleanup.js';
 import { issueManualCredential, restoreOriginalPassword, deletePlatformClass as deleteManagedPlatformClass } from '../utils/accountManagementApi.js';
 import { readAccountManagementConfig } from '../utils/accountManagementStore.js';
 import { ACCOUNT_CAPABLE_METHODS, readJavaClassDeleteBinding } from '../utils/competitionMaintenance.js';
@@ -109,7 +110,7 @@ async function prepareExpertStudentTarget(target, competitionId, effectiveConfig
     if (alreadyReady) return false;
     await executePlatformJump(effectiveConfig, target.context, officialDependencyOverrides());
     await markPlatformAccountReady(
-        target.context.user.id, competitionId, 'student', target.rosterIndex
+        target.context.user.id, competitionId, 'student', target.rosterIndex, undefined, classOwnerOf(target.context.user)
     );
     return true;
 }
@@ -333,7 +334,8 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
         });
         if (competitionId) {
             const saved = await markPlatformAccountReady(
-                req.user.id, competitionId, trustedContext.loginRole, trustedContext.studentIndex || 1, restoreCard
+                req.user.id, competitionId, trustedContext.loginRole, trustedContext.studentIndex || 1, restoreCard,
+                classOwnerOf(trustedContext.user)
             );
             if (!saved) throw Object.assign(new Error('竞赛入口已更新，请重新进入'), { status: 409 });
         }
@@ -1048,7 +1050,7 @@ router.post('/student-accounts/:competitionId', authMiddleware, async (req, res)
             studentIndex
         }, officialDependencyOverrides());
         await pool.query("UPDATE user_competition_student_accounts SET status = 'ready' WHERE id = ?", [reservationId]);
-        await markPlatformAccountReady(req.user.id, competitionId, 'student', studentIndex);
+        await markPlatformAccountReady(req.user.id, competitionId, 'student', studentIndex, undefined, classOwnerOf(context.user || req.user));
         return res.json({
             success: true,
             account: { competitionId, studentIndex, accountName, platformReady: 1, launchUrl: redirectUrl },
@@ -1156,6 +1158,14 @@ router.post('/class/remove', authMiddleware, async (req, res) => {
         const card = cards[0];
         if (!CLASS_DELETE_METHODS.has(card.ssoMethod)) {
             return res.status(400).json({ error: '当前接入方式不支持远端删除班级' });
+        }
+        // Deleting a class deletes every account in it, including those of
+        // students since moved to another class, who still use them.
+        const [[held]] = await pool.query(`SELECT ${MOVED_MEMBERS('?', '?')} AS students`, [competitionId, classOwnerOf(req.user), classOwnerOf(req.user)]);
+        if (held?.students) {
+            return res.status(409).json({
+                error: `班级里还有已调到其他班级的学生（${held.students}）的平台账号，删除班级会一并删掉他们的账号，暂不能删除`
+            });
         }
 
         const context = { user: req.user, cardUrl: card.url, loginRole: 'teacher', studentIndex: null };

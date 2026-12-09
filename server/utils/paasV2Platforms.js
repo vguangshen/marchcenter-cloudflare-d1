@@ -130,7 +130,7 @@ export async function listPlatforms() {
 export const competitionDependentTables = Object.freeze([
     'user_competition_student_accounts', 'user_manual_teacher_credentials', 'user_competition_expert_student_bindings',
     'user_competition_expert_accounts', 'user_class_removals', 'user_workflow_status', 'user_platform_account_status',
-    'user_permissions', 'user_competition_time_rules'
+    'user_permissions', 'user_competition_time_rules', 'platform_class_usage'
 ]);
 
 export async function deletePlatformAndTasks(platform) {

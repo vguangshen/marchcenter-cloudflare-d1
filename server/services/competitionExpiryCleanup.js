@@ -1,9 +1,7 @@
 import pool from '../config/db.js';
-import { deletePlatformClass } from '../utils/accountManagementApi.js';
-import { readJavaClassDeleteBinding } from '../utils/competitionMaintenance.js';
-import { mapMarchCenterToOfficialParameters, selectOfficialBaseUrl } from '../utils/officialCompat/officialJumpConfig.js';
 import { normalizeRole } from '../utils/roleAccess.js';
-import { resolvePlatformConfig } from '../utils/ssoPlatformConfig.js';
+import { CLASS_DELETE_CARD_COLUMNS, CLASS_DELETE_ENABLED, deleteOwnerClassOnPlatform } from './platformClassDelete.js';
+import { MOVED_MEMBERS, forgetClass } from './accountClassCleanup.js';
 import { writeSystemLog } from './systemLogs.js';
 
 // The scheduled run that looks for ended access windows.
@@ -55,6 +53,8 @@ async function readExpiryCandidates() {
             SELECT user_id, competition_id FROM user_workflow_status
             UNION SELECT user_id, competition_id FROM user_platform_account_status
             UNION SELECT user_id, competition_id FROM user_competition_student_accounts
+            -- students of the class whose accounts have since been deleted
+            UNION SELECT owner_user_id, competition_id FROM platform_class_usage
         ),
         members AS (
             SELECT DISTINCT touched.competition_id, COALESCE(teacher.id, member.id) AS owner_id, member.id AS member_id
@@ -67,12 +67,12 @@ async function readExpiryCandidates() {
             SELECT competition_id, owner_id, member_id FROM members
             UNION SELECT competition_id, owner_id, owner_id FROM members
         )
-        SELECT c.id AS competitionId, c.url, c.sso_method AS ssoMethod, c.sso_config_id AS ssoConfigId,
-               c.class_type AS classType, c.class_delete_mapping AS classDeleteMapping,
+        SELECT c.id AS competitionId, ${CLASS_DELETE_CARD_COLUMNS},
                c.lock_time AS cardLockTime, rule.lock_time AS ruleLockTime, everyone.member_id AS memberId,
                owner.id AS userId, owner.username, owner.role, owner.class_id AS classId,
                owner_class.name AS className, owner_teacher.username AS classTeacherUsername,
-               cleanup.lock_time AS handledLockTime, cleanup.status AS cleanupStatus, cleanup.attempts
+               cleanup.lock_time AS handledLockTime, cleanup.status AS cleanupStatus, cleanup.attempts,
+               ${MOVED_MEMBERS('owner.username', 'c.id')} AS heldBy
         FROM everyone
         JOIN competitions c ON c.id = everyone.competition_id
         JOIN users owner ON owner.id = everyone.owner_id
@@ -80,8 +80,7 @@ async function readExpiryCandidates() {
         LEFT JOIN users owner_teacher ON owner_teacher.id = owner_class.teacher_user_id
         LEFT JOIN user_competition_time_rules rule ON rule.user_id = everyone.member_id AND rule.competition_id = c.id
         LEFT JOIN competition_expiry_cleanups cleanup ON cleanup.user_id = owner.id AND cleanup.competition_id = c.id
-        WHERE c.sso_method = 'java' AND owner.role != 'super_admin'
-          AND json_valid(c.class_delete_mapping) AND json_extract(c.class_delete_mapping, '$.enabled') = 1
+        WHERE owner.role != 'super_admin' AND ${CLASS_DELETE_ENABLED}
     `);
     const classes = new Map();
     for (const row of rows) {
@@ -136,25 +135,7 @@ async function cleanUpClass(row) {
     };
     // Always ask the platform, even after a manual "删除班级": students may
     // have rebuilt the class since, and deleting a missing class is harmless.
-    const { reason, mapping, accountApiConfig } = await readJavaClassDeleteBinding(
-        row.classDeleteMapping ? JSON.parse(row.classDeleteMapping) : null
-    );
-    if (reason) throw new Error(reason);
-    const context = { user, cardUrl: row.url, loginRole: 'teacher', studentIndex: null };
-    const { effectiveConfig } = await resolvePlatformConfig({
-        configId: row.ssoConfigId, method: row.ssoMethod, classType: row.classType
-    }, context);
-    const identity = mapMarchCenterToOfficialParameters(
-        effectiveConfig, context, selectOfficialBaseUrl(effectiveConfig, context)
-    );
-    const result = await deletePlatformClass(accountApiConfig, {
-        system: row.ssoMethod,
-        platformUrl: row.url,
-        databaseName: mapping.databaseName,
-        className: identity.className,
-        mapping
-    });
-    const outcome = { className: identity.className, deleted: result.deleted, deletedRows: result.deletedRows };
+    const outcome = await deleteOwnerClassOnPlatform(row, user);
     // Without these the next entry would assume the accounts still exist; with
     // them gone, an extended window rebuilds the class on the next entry.
     const owner = user.classTeacherUsername || user.username;
@@ -162,6 +143,7 @@ async function cleanUpClass(row) {
     await pool.batch([
         [`DELETE FROM user_platform_account_status WHERE ${REMOTE_CLASS_ACCOUNTS}`, accounts],
         [`DELETE FROM user_competition_expert_student_bindings WHERE ${REMOTE_CLASS_ACCOUNTS}`, accounts],
+        ...forgetClass(row.userId, row.competitionId),
         recordCleanup(row, 'done')
     ]);
     return outcome;
@@ -181,9 +163,23 @@ function logContext(row) {
  * later runs. Every deletion and every failure goes to the system log.
  */
 export async function runCompetitionExpiryCleanup({ now = Date.now() } = {}) {
-    const due = (await readExpiryCandidates()).filter(row => isDue(row, now)).sort(dueOrder);
+    const ended = (await readExpiryCandidates()).filter(row => isDue(row, now));
+    // A class that a moved-away student still has an account in waits until
+    // that student's account is deleted by hand; repeat logs fold into one.
+    for (const row of ended.filter(item => item.heldBy)) {
+        await writeSystemLog({
+            level: 'info', category: 'class_cleanup', source: 'cron 到期清理班级',
+            message: `${row.username} 到期的班级暂不删除：已调到其他班级的学生 ${row.heldBy} 的平台账号还在这个班级里`,
+            details: {
+                lockTime: row.lockTime, movedStudents: row.heldBy,
+                nextStep: '这些学生的账号被管理员或新教师删除后，班级会在下一次检查时删除'
+            },
+            ...logContext(row)
+        });
+    }
+    const due = ended.filter(row => !row.heldBy).sort(dueOrder);
     const batch = due.slice(0, MAX_CLEANUPS_PER_RUN);
-    const summary = { due: due.length, cleaned: 0, failed: 0 };
+    const summary = { due: due.length, held: ended.length - due.length, cleaned: 0, failed: 0 };
     for (const row of batch) {
         try {
             const outcome = await cleanUpClass(row);

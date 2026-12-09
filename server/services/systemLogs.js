@@ -16,6 +16,7 @@ import { waitUntil } from '../config/runtime.js';
 export const LOG_LEVELS = Object.freeze(['error', 'warning', 'info']);
 export const LOG_CATEGORIES = Object.freeze({
     class_cleanup: '到期清理班级',
+    account_cleanup: '删除账号清理班级',
     class_delete: '删除班级',
     sso: '免密登录',
     agent: '智能体任务',

@@ -26,6 +26,7 @@ import supportChatRoutes from '../server/routes/supportChat.js';
 import { cleanDeletedUserAttachments, isAttachmentForm, MAX_ATTACHMENT_REQUEST_BYTES } from '../server/utils/privateAttachments.js';
 import { syncLatestBingWallpaper } from '../server/services/wallpaperService.js';
 import { EXPIRY_CLEANUP_CRON, runCompetitionExpiryCleanup } from '../server/services/competitionExpiryCleanup.js';
+import { pruneAccountClassDeletions, runAccountClassDeletions } from '../server/services/accountClassCleanup.js';
 import systemLogRoutes from '../server/routes/systemLogs.js';
 import { pruneSystemLogs, recordServerError, writeSystemLog } from '../server/services/systemLogs.js';
 
@@ -307,25 +308,35 @@ export default {
     async scheduled(controller, env, ctx) {
         if (controller?.cron === EXPIRY_CLEANUP_CRON) {
             await runWithRuntime(env, ctx, async () => {
-                try {
-                    const summary = await runCompetitionExpiryCleanup({ now: controller.scheduledTime || Date.now() });
-                    if (summary.due) console.log('Expired class cleanup completed', summary);
-                } catch (error) {
-                    await writeSystemLog({
-                        category: 'scheduled', source: 'cron 到期清理班级',
-                        message: `到期清理任务未能运行：${error.message || error}`, details: { error }
-                    });
-                    throw error;
+                // Classes of deleted accounts, then classes whose access ended.
+                const jobs = [
+                    ['删除账号后清理班级', () => runAccountClassDeletions()],
+                    ['到期清理班级', () => runCompetitionExpiryCleanup({ now: controller.scheduledTime || Date.now() })]
+                ];
+                let failure = null;
+                for (const [name, job] of jobs) {
+                    try {
+                        const summary = await job();
+                        if (summary.due || summary.deleted || summary.failed) console.log(`${name} completed`, summary);
+                    } catch (error) {
+                        failure ||= error;
+                        await writeSystemLog({
+                            category: 'scheduled', source: `cron ${name}`,
+                            message: `${name}任务未能运行：${error.message || error}`, details: { error }
+                        });
+                    }
                 }
+                if (failure) throw failure;
             });
             return;
         }
         await runWithRuntime(env, ctx, async () => {
-            const names = ['清理已删除用户的附件', '同步必应壁纸', '清理过期日志'];
+            const names = ['清理已删除用户的附件', '同步必应壁纸', '清理过期日志', '清理放弃的班级删除'];
             const jobs = await Promise.allSettled([
                 cleanDeletedUserAttachments(),
                 syncLatestBingWallpaper({ selectWhenEnabled: true }),
-                pruneSystemLogs()
+                pruneSystemLogs(),
+                pruneAccountClassDeletions()
             ]);
             if (jobs[1].status === 'fulfilled') {
                 const result = jobs[1].value;

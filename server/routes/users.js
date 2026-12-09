@@ -14,6 +14,7 @@ import { CONTENT_TYPES } from '../utils/contentRevision.js';
 import { extractGeoFromRequest } from '../utils/geolocation.js';
 import { normalizeAvatarDataUrl, readUserProfile } from '../utils/userProfile.js';
 import { queueDeletedUserAttachments } from '../utils/privateAttachments.js';
+import { leaveClass, queueAccountClassDeletions, startAccountClassDeletions } from '../services/accountClassCleanup.js';
 import { requestBindingCode, requestCurrentEmailCode, bindVerifiedEmail } from '../services/emailBinding.js';
 import { isValidEmail } from '../services/emailService.js';
 
@@ -721,7 +722,10 @@ router.patch('/:id/role', authMiddleware, adminOnly, async (req, res) => {
             throw httpError('该教师班级仍有学生，请先把学生调到其他班级再切换身份', 409);
         }
 
-        const statements = [];
+        // The platform classes it used so far are named after its current
+        // class's owner; a new role puts it in another class from its next entry.
+        const roleMovesClass = !(nextRole === ROLES.TEACHER && target.role === ROLES.TEACHER);
+        const statements = roleMovesClass ? leaveClass(target.id) : [];
         if (nextRole === ROLES.TEACHER && target.role === ROLES.TEACHER) {
             statements.push(['UPDATE classes SET created_by = ?, group_id = ?, updated_at = CURRENT_TIMESTAMP WHERE teacher_user_id = ?', [groupOwnerId, customGroupId, target.id]]);
         } else if (nextRole === ROLES.TEACHER) {
@@ -888,7 +892,7 @@ async function deleteUsersBatch(actorUser, inputIds) {
     const blocked = await findOccupiedTeacher(teacherIds);
     if (blocked) throw httpError(`教师 ${blocked.username} 班级仍有学生，请先删除或转移班级学生`, 409);
 
-    const statements = queueDeletedUserAttachments(ids);
+    const statements = [...queueAccountClassDeletions(ids, actor), ...queueDeletedUserAttachments(ids)];
     const dependentQueries = [
         'DELETE FROM user_permissions WHERE user_id IN (?)',
         'DELETE FROM user_competition_time_rules WHERE user_id IN (?)',
@@ -921,6 +925,7 @@ async function deleteUsersBatch(actorUser, inputIds) {
 router.delete('/batch', authMiddleware, userManagerOnly, async (req, res) => {
     try {
         const { ids, giftsRevision } = await deleteUsersBatch(req.user, req.body?.userIds || req.body?.ids);
+        startAccountClassDeletions();
         return res.json({ success: true, count: ids.length, userIds: ids, giftsRevision });
     } catch (err) {
         return res.status(err.status || 500).json({ error: err.message });
@@ -935,6 +940,8 @@ router.delete("/:id", authMiddleware, userManagerOnly, async (req, res) => {
             throw httpError('该教师班级仍有学生，请先删除或转移班级学生', 409);
         }
         const statements = [
+            ...queueAccountClassDeletions([target.id], req.user),
+            ...[
             "DELETE FROM user_permissions WHERE user_id = ?",
             "DELETE FROM user_competition_time_rules WHERE user_id = ?",
             "DELETE FROM user_access_policies WHERE user_id = ?",
@@ -950,13 +957,15 @@ router.delete("/:id", authMiddleware, userManagerOnly, async (req, res) => {
             "DELETE FROM user_gifts WHERE target_user_id = ?",
             "UPDATE logo_library SET created_by = NULL WHERE created_by = ?",
             "UPDATE wallpaper_library SET created_by = NULL WHERE created_by = ?"
-        ].map(sql => [sql, [req.params.id]]);
+            ].map(sql => [sql, [req.params.id]])
+        ];
         if (target.role === ROLES.TEACHER) {
             statements.push(['DELETE FROM classes WHERE teacher_user_id = ?', [target.id]]);
         }
         statements.push(...queueDeletedUserAttachments([target.id]));
         statements.push(['DELETE FROM users WHERE id = ?', [req.params.id]]);
         const giftsRevision = await deleteUsersAtomically(statements);
+        startAccountClassDeletions();
         res.json({ success: true, giftsRevision });
     } catch (err) {
         res.status(err.status || 500).json({ error: err.message });
@@ -987,7 +996,11 @@ router.patch("/:id/class", authMiddleware, userManagerOnly, async (req, res) => 
         if (actor.role === ROLES.ADMIN && !await isClassInAdminGroup(actor.id, classId)) {
             return res.status(403).json({ error: "只能把学生调到你创建的教师班级" });
         }
-        await pool.query('UPDATE users SET class_id = ? WHERE id = ?', [classId, target.id]);
+        // The platform classes it used so far stay with its old teacher; its
+        // next entry syncs its account into the new class.
+        const statements = Number(target.class_id) === classId ? [] : leaveClass(target.id);
+        statements.push(['UPDATE users SET class_id = ? WHERE id = ?', [classId, target.id]]);
+        await pool.batch(statements);
         res.json({ success: true, classId, className: classRow.name });
     } catch (err) {
         res.status(err.status || 500).json({ error: err.message });

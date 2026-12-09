@@ -497,6 +497,7 @@ router.delete("/:id", authMiddleware, adminOnly, async (req, res) => {
             "DELETE FROM user_competition_expert_accounts WHERE competition_id = ?",
             "DELETE FROM user_class_removals WHERE competition_id = ?",
             "DELETE FROM competition_expiry_cleanups WHERE competition_id = ?",
+            "DELETE FROM platform_class_usage WHERE competition_id = ?",
             "DELETE FROM user_workflow_status WHERE competition_id = ?",
             "DELETE FROM user_platform_account_status WHERE competition_id = ?",
             "DELETE FROM user_permissions WHERE competition_id = ?",

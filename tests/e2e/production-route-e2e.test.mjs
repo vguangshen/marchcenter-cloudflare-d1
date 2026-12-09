@@ -1449,3 +1449,249 @@ test('official module init rejects non-JAVA methods', async () => {
         assert.match(response.data.error, /不支持模块初始化/);
     }
 });
+
+// ---- Deleting an account deletes the platform classes it owns ----
+
+async function waitFor(check, label) {
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+        const value = await check();
+        if (value) return value;
+        await delay(25);
+    }
+    assert.fail(`timed out waiting for ${label}`);
+}
+
+const queuedDeletions = () => harness.rows('SELECT * FROM platform_class_deletions');
+const accountLogs = () => harness.rows("SELECT level, message, details FROM system_logs WHERE category = 'account_cleanup' ORDER BY id");
+
+test('deleting an account deletes its class on every Java card it used, and only those', async () => {
+    const usedCard = await expiringJavaCard({ lockTime: FUTURE });
+    // A Java card it may open but never entered, and a non-Java card it used.
+    const { competitionId: unusedCard } = await routeConfig(officialConfig('java'));
+    await bindClassDelete(unusedCard);
+    const { competitionId: netCard } = await routeConfig(officialConfig('net'));
+    await harness.run('INSERT INTO user_workflow_status (user_id, competition_id) VALUES (7, ?)', netCard);
+    // Its permission to the used card was taken away before the deletion.
+    await harness.run('DELETE FROM user_permissions WHERE user_id = 7');
+
+    harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 1 }] });
+    const response = await harness.api('/api/users/7', { method: 'DELETE' });
+    assert.equal(response.status, 200);
+    assert.deepEqual(Object.keys(response.data).sort(), ['giftsRevision', 'success'], 'the answer says nothing about classes');
+
+    await waitFor(async () => (await accountLogs()).length, 'the cleanup log');
+    assert.equal(classDeleteRequests().length, 1);
+    assert.match(JSON.stringify(classDeleteRequests()[0].body), /mce2e-teacher/);
+    assert.deepEqual(await queuedDeletions(), []);
+    const [log] = await accountLogs();
+    assert.equal(log.level, 'info');
+    assert.match(log.message, /已删除账号 e2e-teacher 的班级 mce2e-teacher/);
+    assert.equal(JSON.parse(log.details).competitionId, usedCard);
+});
+
+test('deleting a student keeps the shared class; deleting the teacher later deletes it', async () => {
+    const competitionId = await expiringJavaCard({ lockTime: FUTURE });
+    // Only the student entered the card.
+    await harness.run('DELETE FROM user_workflow_status WHERE user_id = 7');
+    await harness.run('DELETE FROM user_platform_account_status WHERE user_id = 7');
+    await harness.seedUser({ id: 9, username: 'e2e-student', role: 'student' });
+    await harness.run("INSERT INTO classes (id, name, teacher_user_id) VALUES (900, 'e2e class', 7)");
+    try {
+        await harness.run('UPDATE users SET class_id = 900 WHERE id IN (7, 9)');
+        await harness.run('INSERT INTO user_workflow_status (user_id, competition_id) VALUES (9, ?)', competitionId);
+        await studentThenTeacher();
+    } finally {
+        await harness.run('DELETE FROM users WHERE id = 9');
+        await harness.run('DELETE FROM classes WHERE id = 900');
+    }
+});
+
+async function studentThenTeacher() {
+    // The teacher deletes the student: classmates still use the class.
+    const teacherToken = await harness.issueToken({ id: 7, username: 'e2e-teacher', role: 'teacher' });
+    const asTeacher = await harness.api('/api/users/9', { method: 'DELETE', headers: { Authorization: `Bearer ${teacherToken}` } });
+    assert.equal(asTeacher.status, 200);
+    await delay(100);
+    assert.equal(classDeleteRequests().length, 0);
+    assert.deepEqual(await queuedDeletions(), []);
+    assert.equal((await harness.rows('SELECT * FROM platform_class_usage WHERE owner_user_id = 7')).length, 1,
+        'the card is remembered for the teacher');
+
+    // The super administrator deletes the teacher, who never entered the card.
+    harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 1 }] });
+    assert.equal((await harness.api('/api/users/batch', { method: 'DELETE', body: { userIds: [7] } })).status, 200);
+    await waitFor(async () => classDeleteRequests().length, 'the class delete');
+    assert.match(JSON.stringify(classDeleteRequests()[0].body), /mce2e-teacher/);
+    assert.deepEqual(await harness.rows('SELECT * FROM platform_class_usage'), []);
+    assert.deepEqual(await harness.rows('SELECT * FROM classes WHERE id = 900'), []);
+}
+
+test('a failed class delete after an account deletion goes only to the system log and is retried', async () => {
+    await expiringJavaCard({ lockTime: FUTURE });
+    harness.platform.queueJava('delete', { success: false, error: '数据库连接失败' });
+    const response = await harness.api('/api/users/7', { method: 'DELETE' });
+    assert.equal(response.status, 200, 'the account is deleted all the same');
+    assert.equal(response.data.success, true);
+
+    const [failure] = await waitFor(async () => {
+        const rows = await accountLogs();
+        return rows.length ? rows : null;
+    }, 'the failure log');
+    assert.equal(failure.level, 'error');
+    assert.match(failure.message, /删除已删除账号 e2e-teacher 的班级失败：.*数据库连接失败/);
+    assert.equal(JSON.parse(failure.details).nextStep, '10 分钟后自动重试');
+    const [queued] = await queuedDeletions();
+    assert.deepEqual({ status: queued.status, attempts: Number(queued.attempts), owner: queued.owner_username },
+        { status: 'failed', attempts: 1, owner: 'e2e-teacher' });
+
+    // A run right away does not retry it; the next cron run does.
+    await runExpiryCleanup();
+    assert.equal(classDeleteRequests().length, 1, 'retried at most once per cron run');
+    await harness.run("UPDATE platform_class_deletions SET updated_at = datetime('now', '-10 minutes')");
+    harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 1 }] });
+    await runExpiryCleanup();
+    assert.equal(classDeleteRequests().length, 2);
+    assert.deepEqual(await queuedDeletions(), []);
+    assert.equal((await accountLogs()).at(-1).level, 'info');
+});
+
+test('a used card with class deletion switched off is reported to the super administrator, not retried', async () => {
+    const competitionId = await expiringJavaCard({ lockTime: FUTURE });
+    await bindClassDelete(competitionId, { ...CLASS_DELETE_MAPPING, enabled: false });
+    assert.equal((await harness.api('/api/users/7', { method: 'DELETE' })).status, 200);
+    const [warning] = await waitFor(async () => {
+        const rows = await accountLogs();
+        return rows.length ? rows : null;
+    }, 'the warning log');
+    assert.equal(warning.level, 'warning');
+    assert.match(warning.message, /未开启班级删除映射/);
+    assert.equal(classDeleteRequests().length, 0);
+    assert.deepEqual(await queuedDeletions(), []);
+});
+
+/**
+ * Teacher 7's class (900) and teacher 8's class (901); student 9 entered the
+ * card in class 900, so their platform account is in class mce2e-teacher.
+ */
+const deletedClassNames = () => classDeleteRequests().map(request => {
+    const body = typeof request.body === 'string' ? JSON.parse(request.body) : request.body;
+    const payload = body && !body.operations ? JSON.parse(Object.keys(body)[0]) : body;
+    return payload.operations.at(-1).where[0].value;
+});
+
+async function withMovedStudent(run, { lockTime = FUTURE } = {}) {
+    const competitionId = await expiringJavaCard({ lockTime });
+    await harness.seedUser({ id: 8, username: 'e2e-teacher-two', role: 'teacher' });
+    await harness.seedUser({ id: 9, username: 'e2e-student', role: 'student' });
+    await harness.run("INSERT INTO classes (id, name, teacher_user_id) VALUES (900, 'class one', 7), (901, 'class two', 8)");
+    try {
+        await harness.run('UPDATE users SET class_id = 900 WHERE id IN (7, 9)');
+        await harness.run('UPDATE users SET class_id = 901 WHERE id = 8');
+        await harness.run('INSERT INTO user_workflow_status (user_id, competition_id) VALUES (9, ?)', competitionId);
+        // The student's platform account was made in the first teacher's class.
+        await harness.run(
+            `INSERT INTO user_platform_account_status (user_id, competition_id, login_role, student_index, class_owner_username)
+             VALUES (9, ?, 'student', 1, 'e2e-teacher')`,
+            competitionId
+        );
+        // Moving the student changes nothing on the platform.
+        assert.equal((await harness.api('/api/users/9/class', { method: 'PATCH', body: { classId: 901 } })).status, 200);
+        assert.equal(harness.platform.state.requests.length, 0);
+        assert.equal((await harness.rows('SELECT * FROM user_platform_account_status WHERE user_id = 9')).length, 1,
+            'the student keeps their platform account');
+        await run(competitionId);
+    } finally {
+        await harness.run('DELETE FROM users WHERE id IN (8, 9)');
+        await harness.run('DELETE FROM classes WHERE id IN (900, 901)');
+    }
+}
+
+test('the old class of a moved student is kept until the student is deleted by hand', async () => {
+    await withMovedStudent(async () => {
+        // The old teacher is deleted: the class still holds the moved student's account.
+        assert.equal((await harness.api('/api/users/7', { method: 'DELETE' })).status, 200);
+        const [held] = await waitFor(async () => {
+            const rows = await queuedDeletions();
+            return rows[0]?.status === 'held' ? rows : null;
+        }, 'the held class');
+        assert.equal(held.owner_username, 'e2e-teacher');
+        await runExpiryCleanup();
+        assert.equal(classDeleteRequests().length, 0, 'held across cron runs');
+        assert.match((await accountLogs()).at(-1).message, /暂不删除.*e2e-student/);
+        assert.equal((await harness.rows('SELECT * FROM user_platform_account_status WHERE user_id = 9')).length, 1);
+
+        // The new teacher deletes the student by hand: now the old class goes.
+        const teacherToken = await harness.issueToken({ id: 8, username: 'e2e-teacher-two', role: 'teacher' });
+        harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 1 }] });
+        const removed = await harness.api('/api/users/9', { method: 'DELETE', headers: { Authorization: `Bearer ${teacherToken}` } });
+        assert.equal(removed.status, 200);
+        await waitFor(async () => classDeleteRequests().length, 'the class delete');
+        const body = JSON.stringify(classDeleteRequests()[0].body);
+        assert.match(body, /mce2e-teacher/);
+        assert.doesNotMatch(body, /mce2e-teacher-two/);
+        await waitFor(async () => (await queuedDeletions()).length === 0, 'the finished queue');
+    });
+});
+
+test('an ended class that a moved student still has an account in waits for that student', async () => {
+    await withMovedStudent(async () => {
+        // The card has ended for everyone. The new teacher's class may go;
+        // the old one still holds the moved student's account.
+        harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 0 }] });
+        await runExpiryCleanup();
+        assert.deepEqual(deletedClassNames(), ['mce2e-teacher-two']);
+        const logs = await harness.rows("SELECT message FROM system_logs WHERE category = 'class_cleanup' ORDER BY id");
+        assert.ok(logs.some(log => /e2e-teacher 到期的班级暂不删除.*e2e-student/.test(log.message)));
+
+        await harness.run('DELETE FROM users WHERE id = 9');
+        harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 1 }] });
+        await runExpiryCleanup();
+        assert.deepEqual(deletedClassNames(), ['mce2e-teacher-two', 'mce2e-teacher']);
+    }, { lockTime: PAST });
+});
+
+test('a queued class is not deleted once a new account has taken the username', async () => {
+    await expiringJavaCard({ lockTime: FUTURE });
+    harness.platform.queueJava('delete', { success: false, error: '数据库连接失败' });
+    assert.equal((await harness.api('/api/users/7', { method: 'DELETE' })).status, 200);
+    await waitFor(async () => (await queuedDeletions())[0]?.status === 'failed', 'the failed attempt');
+    await harness.seedUser({ id: 17, username: 'e2e-teacher', role: 'teacher' });
+    try {
+        await harness.run("UPDATE platform_class_deletions SET updated_at = datetime('now', '-10 minutes')");
+        await runExpiryCleanup();
+        assert.equal(classDeleteRequests().length, 1, 'no second delete');
+        assert.deepEqual(await queuedDeletions(), []);
+        assert.match((await accountLogs()).at(-1).message, /用户名已被新账号使用/);
+    } finally {
+        await harness.run('DELETE FROM users WHERE id = 17');
+    }
+});
+
+test('the manual class delete is refused while a moved student still has an account in the class', async () => {
+    await withMovedStudent(async competitionId => {
+        await harness.run('INSERT INTO user_permissions (user_id, competition_id) VALUES (7, ?)', competitionId);
+        await harness.run('INSERT INTO user_access_policies (user_id, configured) VALUES (7, 1)');
+        try {
+            const teacherToken = await harness.issueToken({ id: 7, username: 'e2e-teacher', role: 'teacher' });
+            const response = await harness.api('/api/sso/class/remove', {
+                body: { competitionId }, headers: { Authorization: `Bearer ${teacherToken}` }
+            });
+            assert.equal(response.status, 409, JSON.stringify(response.data));
+            assert.match(response.data.error, /e2e-student/);
+            assert.equal(classDeleteRequests().length, 0);
+        } finally {
+            await harness.run('DELETE FROM user_permissions WHERE user_id = 7');
+            await harness.run('DELETE FROM user_access_policies WHERE user_id = 7');
+        }
+    });
+});
+
+test('a student who moved, but whose account was made in their new class, does not hold the old class', async () => {
+    await withMovedStudent(async () => {
+        await harness.run("UPDATE user_platform_account_status SET class_owner_username = 'e2e-teacher-two' WHERE user_id = 9");
+        harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 1 }] });
+        assert.equal((await harness.api('/api/users/7', { method: 'DELETE' })).status, 200);
+        await waitFor(async () => classDeleteRequests().length, 'the class delete');
+        assert.deepEqual(deletedClassNames(), ['mce2e-teacher']);
+    });
+});
