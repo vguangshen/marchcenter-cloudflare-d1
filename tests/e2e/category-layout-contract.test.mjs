@@ -130,6 +130,9 @@ test('manual teacher credential drawer has a framework-independent hover entranc
     assert.doesNotMatch(contestCard, /manualPanelReservesSpace|marginBottom:\s*manualPanelOpen/);
     assert.match(styles, /\.competition-flow-card > \.competition-card-category[\s\S]*transform:\s*translateY\(var\(--manual-column-offset,\s*0px\)\)/);
     assert.match(styles, /\.competition-flow-card > \.contest-card-shell \{[\s\S]*transform:\s*translateY\(var\(--manual-column-offset,\s*0px\)\)[\s\S]*transition:\s*transform/);
+    // A card lower in the column moves down; its own panel must move with it
+    // or it lands on top of the shifted card.
+    assert.match(styles, /\.competition-flow-card > \.mc-window-transition > \.manual-login-panel \{[^}]*translate:\s*0 var\(--manual-column-offset,\s*0px\)/);
     assert.match(styles, /\.manual-login-panel \{[\s\S]*backdrop-filter:\s*none\s*!important/);
     assert.doesNotMatch(styles, /\.manual-login-panel \{[\s\S]*min-height:\s*224px/);
     assert.match(styles, /\.contest-card-glass::before \{[\s\S]*background:\s*rgba\(255,\s*255,\s*255,\s*0\.78\)[\s\S]*backdrop-filter:\s*blur\(18px\) saturate\(92%\)[\s\S]*clip-path:\s*inset\(0 round 24px\)/);
