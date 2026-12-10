@@ -127,3 +127,36 @@ test('system tools keeps the navbar geometry stable on press and across page swi
         assert.deepEqual(await snapshot(), expected, `back in settings at ${width}px`);
     }
 });
+
+test('on a phone the home cards keep their computer size (280 x 230), centred', async t => {
+    const listener = createServer().listen(0, '127.0.0.1');
+    await once(listener, 'listening');
+    const { port } = listener.address();
+    await new Promise(resolve => listener.close(resolve));
+    const harness = await createProductionHarness({ port, bindings: { CORS_ORIGINS: `http://127.0.0.1:${port}` } });
+    t.after(() => harness.dispose());
+    await harness.run("INSERT INTO competitions (title, url, category) VALUES ('手机卡片一', 'https://example.invalid/a', 'A类竞赛'), ('手机卡片二', 'https://example.invalid/b', 'A类竞赛')");
+
+    const browser = await chromium.launch(testBrowserOptions());
+    t.after(() => browser.close());
+    const sizes = {};
+    for (const [name, viewport] of [['phone', { width: 390, height: 844 }], ['computer', { width: 1280, height: 800 }]]) {
+        const page = await browser.newPage({ viewport, reducedMotion: 'reduce' });
+        await page.addInitScript(value => localStorage.setItem('authToken', value), harness.token);
+        await page.goto((await harness.miniflare.ready).href);
+        const cards = page.locator('.competition-flow-card > .contest-card-shell');
+        await cards.nth(1).waitFor();
+        sizes[name] = await cards.evaluateAll(shells => shells.map(shell => {
+            const card = shell.getBoundingClientRect();
+            const row = shell.closest('.competition-flow-items').getBoundingClientRect();
+            return { width: shell.offsetWidth, height: shell.offsetHeight, left: card.left - row.left, right: row.right - card.right };
+        }));
+        if (name === 'phone' && process.env.MCGO_PHONE_SCREENSHOT) await page.screenshot({ path: process.env.MCGO_PHONE_SCREENSHOT });
+        await page.close();
+    }
+    for (const box of sizes.phone) {
+        assert.deepEqual([box.width, box.height], [sizes.computer[0].width, sizes.computer[0].height], JSON.stringify(sizes));
+        assert.ok(Math.abs(box.left - box.right) <= 1, `centred on the phone: ${JSON.stringify(box)}`);
+    }
+    assert.deepEqual([sizes.computer[0].width, sizes.computer[0].height], [280, 230]);
+});

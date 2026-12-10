@@ -6556,14 +6556,9 @@ html { scroll-padding-top: 6rem; }
 }
 
 @media (max-width: 639px) {
-  /* One card per row: use the whole row instead of a 280px column. */
-  .competition-flow-items { justify-items: stretch; }
-  .competition-flow-card,
-  .competition-flow-card > .contest-card-shell,
-  .competition-flow-card > :last-child,
-  .competition-flow-card > .mc-window-transition > .manual-login-panel {
-    width: 100%;
-  }
+  /* One card per row, centred, at the same 280 x 230 size as on a computer:
+     stretched to the full row the cards looked squat. */
+  .competition-flow-items { justify-items: center; }
 
   /* There is no room beside the card, so the launch progress covers it instead. */
   .contest-side-panel[data-visible="true"] {
