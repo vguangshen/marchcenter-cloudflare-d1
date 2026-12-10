@@ -133,6 +133,10 @@ test('manual teacher credential drawer has a framework-independent hover entranc
     // A card lower in the column moves down; its own panel must move with it
     // or it lands on top of the shifted card.
     assert.match(styles, /\.competition-flow-card > \.mc-window-transition > \.manual-login-panel \{[^}]*translate:\s*0 var\(--manual-column-offset,\s*0px\)/);
+    // The flow item's own box stays put while its children move down, so it
+    // must let clicks reach the shifted card in the row above.
+    assert.match(styles, /\.competition-flow-card \{[^}]*pointer-events:\s*none/);
+    assert.match(styles, /\.competition-flow-card > \* \{[^}]*pointer-events:\s*auto/);
     assert.match(styles, /\.manual-login-panel \{[\s\S]*backdrop-filter:\s*none\s*!important/);
     assert.doesNotMatch(styles, /\.manual-login-panel \{[\s\S]*min-height:\s*224px/);
     assert.match(styles, /\.contest-card-glass::before \{[\s\S]*background:\s*rgba\(255,\s*255,\s*255,\s*0\.78\)[\s\S]*backdrop-filter:\s*blur\(18px\) saturate\(92%\)[\s\S]*clip-path:\s*inset\(0 round 24px\)/);

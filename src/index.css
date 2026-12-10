@@ -1023,6 +1023,14 @@ body {
     flex-direction: column;
     transform: translateX(var(--side-panel-row-offset, 0px));
     transition: transform 500ms cubic-bezier(0.22, 1, 0.36, 1);
+    /* Only the children move down with an open panel above; the wrapper keeps
+       its layout box. Let that empty box pass clicks through, or it covers the
+       lower half of the shifted card in the row above. */
+    pointer-events: none;
+}
+
+.competition-flow-card > * {
+    pointer-events: auto;
 }
 
 /* The detached credential panel can overlap a later card after column-offset
