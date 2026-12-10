@@ -1,7 +1,10 @@
 import express from '../compat/express.js';
 import pool from '../config/db.js';
 import { authMiddleware } from '../middleware/auth.js';
-import { buildManualCredentialTarget } from '../utils/officialCompat/manualCredentialTarget.js';
+import {
+    buildManualCredentialTarget,
+    currentManualCredentialLoginUrl
+} from '../utils/officialCompat/manualCredentialTarget.js';
 import { PAAS_V2_ANSWER_TYPE } from '../utils/officialCompat/paasV2/paasV2Adapter.js';
 import { deletePlatformStudent } from '../utils/platformJumpDispatcher.js';
 import {
@@ -827,7 +830,7 @@ router.get('/manual-credential/:competitionId', authMiddleware, async (req, res)
             return res.status(403).json({ error: '学生账号不提供教师主账号登录信息' });
         }
         const [cards] = await pool.query(
-            `SELECT manual_credential_enabled AS manualCredentialEnabled
+            `SELECT url, sso_method AS ssoMethod, manual_credential_enabled AS manualCredentialEnabled
              FROM competitions WHERE id = ?`,
             [competitionId]
         );
@@ -846,7 +849,7 @@ router.get('/manual-credential/:competitionId', authMiddleware, async (req, res)
         return res.json({
             success: true,
             credential: {
-                loginUrl: rows[0].loginUrl,
+                loginUrl: currentManualCredentialLoginUrl(cards[0].ssoMethod, cards[0].url, rows[0].loginUrl),
                 username: rows[0].username,
                 password: decryptSecretValue(rows[0].encryptedPassword),
                 passwordPolicy: 'persistent_until_changed'

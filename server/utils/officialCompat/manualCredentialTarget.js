@@ -26,6 +26,24 @@ export function buildManualCredentialTarget(config = {}, context = {}) {
     return Object.freeze({
         system: method,
         username: parameters.loginName,
-        loginUrl: method === 'java' ? baseUrl : `${baseUrl}/Login.aspx`
+        loginUrl: manualCredentialLoginUrl(method, baseUrl)
     });
+}
+
+export function manualCredentialLoginUrl(method, baseUrl) {
+    return method === 'java' ? baseUrl : `${baseUrl}/Login.aspx`;
+}
+
+/**
+ * The login address shown with a saved password follows the card's current
+ * URL, so moving a card to a new domain does not leave the old address behind.
+ * Falls back to the saved address when the card's URL cannot be used.
+ */
+export function currentManualCredentialLoginUrl(method, cardUrl, savedLoginUrl) {
+    if (!ACCOUNT_METHODS.has(String(method || ''))) return savedLoginUrl;
+    try {
+        return manualCredentialLoginUrl(String(method), validateConfirmedOfficialBaseUrl(cardUrl));
+    } catch {
+        return savedLoginUrl;
+    }
 }
