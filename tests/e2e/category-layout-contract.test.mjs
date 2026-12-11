@@ -114,7 +114,7 @@ test('manual teacher credential drawer has a framework-independent hover entranc
     assert.match(contestCard, /MANUAL_PANEL_TOP_OFFSET = 36/);
     assert.match(contestCard, /MANUAL_PANEL_FALLBACK_HEIGHT = 112/);
     assert.match(contestCard, /Number\.isFinite\(measuredHeight\) && measuredHeight > 0[\s\S]*Math\.ceil\(measuredHeight\)/);
-    assert.match(contestCard, /getManualPanelOffset[\s\S]*getBoundingClientRect\(\)\.height/);
+    assert.match(contestCard, /getManualPanelOffset[\s\S]*panel\?\.offsetHeight/);
     assert.match(contestCard, /const nextOffsets = new Map/);
     assert.match(contestCard, /manualColumnSettleTimers/);
     assert.match(contestCard, /markManualColumnMoving\(card\)/);
@@ -133,6 +133,11 @@ test('manual teacher credential drawer has a framework-independent hover entranc
     // A card lower in the column moves down; its own panel must move with it
     // or it lands on top of the shifted card.
     assert.match(styles, /\.competition-flow-card > \.mc-window-transition > \.manual-login-panel \{[^}]*translate:\s*0 var\(--manual-column-offset,\s*0px\)/);
+    // Offsets are computed from layout positions, so a card still gliding
+    // after a category switch is not measured at its old drawn spot.
+    assert.match(contestCard, /const getLayoutPosition = \(element\) =>[\s\S]*offsetParent[\s\S]*offsetLeft[\s\S]*offsetTop/);
+    assert.match(contestCard, /position: getLayoutPosition\(card\)/);
+    assert.doesNotMatch(contestCard, /rect: card\.getBoundingClientRect\(\)/);
     // The flow item's own box stays put while its children move down, so it
     // must let clicks reach the shifted card in the row above.
     assert.match(styles, /\.competition-flow-card \{[^}]*pointer-events:\s*none/);

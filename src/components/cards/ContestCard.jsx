@@ -24,9 +24,26 @@ const MAINTENANCE_HOLD_MS = 650;
 const MAINTENANCE_MOVE_LIMIT = 10;
 const manualColumnSettleTimers = new WeakMap();
 
+/**
+ * Where the browser laid an element out, ignoring every transform and
+ * `translate` on it and its ancestors. Cards are measured while they glide
+ * (category FLIP, column and row offsets); their drawn rectangles are then
+ * mid-animation and would assign offsets to the wrong cards.
+ */
+const getLayoutPosition = (element) => {
+    let left = 0;
+    let top = 0;
+    for (let node = element; node; node = node.offsetParent) {
+        left += node.offsetLeft;
+        top += node.offsetTop;
+    }
+    return { left, top };
+};
+
 const getManualPanelOffset = (card) => {
     const panel = card.querySelector('.manual-login-panel');
-    const measuredHeight = panel?.getBoundingClientRect().height;
+    // offsetHeight ignores the entrance animation's scale.
+    const measuredHeight = panel?.offsetHeight;
     const panelHeight = Number.isFinite(measuredHeight) && measuredHeight > 0
         ? Math.ceil(measuredHeight)
         : MANUAL_PANEL_FALLBACK_HEIGHT;
@@ -61,8 +78,8 @@ const updateManualPanelColumnOffsets = () => {
     if (typeof document === 'undefined') return;
 
     const flowCards = Array.from(document.querySelectorAll('.competition-flow-card'));
-    // The flow-card wrapper itself is not transformed, so its rectangle remains
-    // the layout position even while its category/card children are moving.
+    // Measure layout positions, not drawn rectangles: the wrapper itself moves
+    // during the category glide and the side-panel row offset.
     // Calculate the complete next state first; resetting existing offsets to
     // zero before measuring created a visible 123px -> 0px -> 260px animation
     // when the credential content expanded.
@@ -83,14 +100,14 @@ const updateManualPanelColumnOffsets = () => {
             card,
             open: card.dataset.manualPanelOpen === 'true',
             offset: card.dataset.manualPanelOpen === 'true' ? getManualPanelOffset(card) : 0,
-            rect: card.getBoundingClientRect()
+            position: getLayoutPosition(card)
         }));
 
-        entries.forEach(({ card, rect }) => {
+        entries.forEach(({ card, position }) => {
             const openCardsAbove = entries.filter(candidate => (
                 candidate.open
-                && candidate.rect.top < rect.top - 2
-                && Math.abs(candidate.rect.left - rect.left) < 4
+                && candidate.position.top < position.top - 2
+                && Math.abs(candidate.position.left - position.left) < 4
             ));
 
             if (openCardsAbove.length > 0) {
@@ -111,13 +128,12 @@ const updateManualPanelColumnOffsets = () => {
 
     byRowContainer.forEach(cards => {
         const entries = cards.map(card => {
-            const rect = card.getBoundingClientRect();
-            const currentOffset = Number.parseFloat(card.style.getPropertyValue('--side-panel-row-offset')) || 0;
+            const position = getLayoutPosition(card);
             return {
                 card,
                 open: card.dataset.sidePanelOpen === 'true',
-                layoutLeft: rect.left - currentOffset,
-                layoutTop: rect.top
+                layoutLeft: position.left,
+                layoutTop: position.top
             };
         });
 
