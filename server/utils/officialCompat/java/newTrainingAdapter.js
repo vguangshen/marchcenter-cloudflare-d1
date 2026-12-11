@@ -80,15 +80,16 @@ export function createNewTrainingAdapter(options = {}) {
             return { ...student, operationName: 'getUserName' };
         },
         async commonReturnStudentBaseInfo(parameters) {
-            if (parameters.accountWasReady !== true) {
-                const userResult = await invoke('getUserName', getUserValues(parameters, true));
-                if (parameters.strictAccountSync === true
-                    && (userResult.code !== OFFICIAL_SUCCESS || userResult.succ !== true)) return userResult;
-                if (userResult.code === OFFICIAL_FAILURE) {
-                    throw new OfficialJavaResponseError(javaUrlDecode(userResult.message), {
-                        operationName: 'getUserName', raw: userResult.raw, code: 'OFFICIAL_JAVA_USER_SYNC_FAILURE'
-                    });
-                }
+            // Like the teacher's getLoginTeacherName, sync the student on every
+            // entry, ready or not: getUserName recreates an account that was
+            // deleted on the platform after MarchCenter marked it ready.
+            const userResult = await invoke('getUserName', getUserValues(parameters, true));
+            if (parameters.strictAccountSync === true
+                && (userResult.code !== OFFICIAL_SUCCESS || userResult.succ !== true)) return userResult;
+            if (userResult.code === OFFICIAL_FAILURE) {
+                throw new OfficialJavaResponseError(javaUrlDecode(userResult.message), {
+                    operationName: 'getUserName', raw: userResult.raw, code: 'OFFICIAL_JAVA_USER_SYNC_FAILURE'
+                });
             }
 
             const operationName = javaNonEmpty(parameters.trainOrExam) && parameters.trainOrExam === 'exam'

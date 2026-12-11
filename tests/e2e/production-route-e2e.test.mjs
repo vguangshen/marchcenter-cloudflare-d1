@@ -542,13 +542,15 @@ test('official JAVA student train route performs token, sync and ticket in exact
     assert.equal((await statusRows()).length, 1);
 });
 
-test('official JAVA second entry skips duplicate account sync but refreshes its ticket', async () => {
+test('official JAVA second student entry resyncs the account and refreshes its ticket', async () => {
+    // Like the teacher, the student account is synced on every entry, so one
+    // deleted on the platform after it was marked ready is recreated.
     const { competitionId } = await routeConfig(officialConfig('java'));
     await execute(competitionId);
     harness.platform.state.requests.length = 0;
     const second = await execute(competitionId);
     assert.equal(second.data.accountWasReady, true);
-    assert.deepEqual(operationNames(), ['tokenInfo', 'trainingExamPaper']);
+    assert.deepEqual(operationNames(), ['tokenInfo', 'getUserName', 'trainingExamPaper']);
     assert.equal((await statusRows()).length, 1);
 });
 
@@ -563,7 +565,9 @@ test('concurrent login attempts recheck readiness after acquiring the account lo
         const results = await Promise.all([execute(competitionId), execute(competitionId)]);
         assert.deepEqual(results.map(result => result.status), [200, 200]);
         assert.deepEqual(results.map(result => result.data.accountWasReady).sort(), [false, true]);
-        assert.equal(operationNames().filter(name => name === 'getUserName').length, 1);
+        // Each student entry syncs its account; the readiness recheck still
+        // decides which request reports the first creation.
+        assert.equal(operationNames().filter(name => name === 'getUserName').length, 2);
     } finally { harness.platform.fetch = originalFetch; }
 });
 
@@ -625,7 +629,7 @@ test('JAVA login repair immediately resyncs teacher, primary student and additio
     const student = await execute(competitionId, { loginRole: 'student' });
     assert.equal(student.status, 200, JSON.stringify(student.data));
     assert.equal(student.data.accountWasReady, true);
-    assert.deepEqual(operationNames(), ['tokenInfo', 'trainingExamPaper']);
+    assert.deepEqual(operationNames(), ['tokenInfo', 'getUserName', 'trainingExamPaper']);
 });
 
 test('a failed student repair keeps readiness and the next repair can target only that student', async () => {
@@ -676,7 +680,7 @@ test('official JAVA token is reused across production requests in one Worker iso
         assert.equal(second.status, 200, JSON.stringify(second.data));
         assert.deepEqual(
             cacheHarness.platform.state.requests.map(request => request.operationName),
-            ['trainingExamPaper']
+            ['getUserName', 'trainingExamPaper']
         );
     } finally {
         await cacheHarness.dispose();

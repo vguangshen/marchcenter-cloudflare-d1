@@ -40,12 +40,13 @@ test('missing code/succ and malformed JSON never become success or empty collect
     }
 });
 
-test('ready JAVA student skips account sync and only requests a fresh entry ticket', async () => {
+test('ready JAVA student still syncs its account before requesting a fresh entry ticket', async () => {
+    // The platform may have deleted the account after MarchCenter marked it ready.
     const parameters = { ...studentParameters(), accountWasReady: true };
     const subject = adapterWithPlan({
-        '/open/tokenInfo': [tokenSuccess('T')], '/open/trainingExamPaper': [ok('ticket')]
+        '/open/tokenInfo': [tokenSuccess('T')], '/open/getUserName': [ok('user')], '/open/trainingExamPaper': [ok('ticket')]
     });
     await subject.adapter.commonReturnStudentBaseInfo(parameters);
-    assert.deepEqual(subject.calls.map(call => call.path), ['/open/tokenInfo', '/open/trainingExamPaper']);
+    assert.deepEqual(subject.calls.map(call => call.path), ['/open/tokenInfo', '/open/getUserName', '/open/trainingExamPaper']);
     assert.ok(subject.calls.every(call => call.url.startsWith('https://local.invalid/open/')));
 });
