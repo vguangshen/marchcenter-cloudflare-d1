@@ -95,26 +95,38 @@ const updateManualPanelColumnOffsets = () => {
         byContainer.set(container, cards);
     });
 
-    byContainer.forEach(cards => {
+    byContainer.forEach((cards, container) => {
         const entries = cards.map(card => ({
             card,
             open: card.dataset.manualPanelOpen === 'true',
             offset: card.dataset.manualPanelOpen === 'true' ? getManualPanelOffset(card) : 0,
-            position: getLayoutPosition(card)
+            position: getLayoutPosition(card),
+            height: card.offsetHeight
         }));
 
-        entries.forEach(({ card, position }) => {
+        let layoutBottom = 0;
+        let drawnBottom = 0;
+        entries.forEach(({ card, position, height, offset: ownPanelOffset }) => {
             const openCardsAbove = entries.filter(candidate => (
                 candidate.open
                 && candidate.position.top < position.top - 2
                 && Math.abs(candidate.position.left - position.left) < 4
             ));
+            const columnOffset = Math.round(openCardsAbove.reduce((total, candidate) => total + candidate.offset, 0));
+            if (columnOffset > 0) nextOffsets.set(card, `${columnOffset}px`);
 
-            if (openCardsAbove.length > 0) {
-                const nextOffset = `${Math.round(openCardsAbove.reduce((total, candidate) => total + candidate.offset, 0))}px`;
-                nextOffsets.set(card, nextOffset);
-            }
+            const bottom = position.top + height;
+            layoutBottom = Math.max(layoutBottom, bottom);
+            drawnBottom = Math.max(drawnBottom, bottom + columnOffset + ownPanelOffset);
         });
+
+        // Offsets and panels are drawn outside the grid's layout height, so
+        // reserve that overflow below the grid; otherwise the agent task
+        // modules after it sit on top of the lowest cards and panels.
+        const overflow = `${Math.max(0, Math.ceil(drawnBottom - layoutBottom))}px`;
+        if (container.style.getPropertyValue('--manual-panel-overflow').trim() !== overflow) {
+            container.style.setProperty('--manual-panel-overflow', overflow);
+        }
     });
 
     const byRowContainer = new Map();

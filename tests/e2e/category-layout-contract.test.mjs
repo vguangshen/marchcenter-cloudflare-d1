@@ -138,6 +138,10 @@ test('manual teacher credential drawer has a framework-independent hover entranc
     assert.match(contestCard, /const getLayoutPosition = \(element\) =>[\s\S]*offsetParent[\s\S]*offsetLeft[\s\S]*offsetTop/);
     assert.match(contestCard, /position: getLayoutPosition\(card\)/);
     assert.doesNotMatch(contestCard, /rect: card\.getBoundingClientRect\(\)/);
+    // Shifted cards and panels hang below the grid's layout height; the grid
+    // reserves that overflow so the agent task modules move down instead.
+    assert.match(contestCard, /container\.style\.setProperty\('--manual-panel-overflow', overflow\)/);
+    assert.match(styles, /\.competition-flow-grid \{[^}]*padding-bottom:\s*var\(--manual-panel-overflow,\s*0px\)/);
     // The flow item's own box stays put while its children move down, so it
     // must let clicks reach the shifted card in the row above.
     assert.match(styles, /\.competition-flow-card \{[^}]*pointer-events:\s*none/);

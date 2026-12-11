@@ -999,6 +999,10 @@ body {
 }
 .competition-flow-grid {
     align-items: start;
+    /* Set by the manual credential panel offsets: room for cards and panels
+       drawn below the grid's own height. */
+    padding-bottom: var(--manual-panel-overflow, 0px);
+    transition: padding-bottom 500ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Flat and categorized layouts share one grid of keyed cards; categorized
