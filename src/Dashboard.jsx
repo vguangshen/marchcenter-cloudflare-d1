@@ -738,6 +738,9 @@ export default function Dashboard({ auth, site, appearance }) {
                 groups[normalizedKey] = {
                     key, platform,
                     label: platformLabel(platform, link.category || key),
+                    // The header shows the name; the code is a watermark.
+                    title: platform?.name || platformLabel(platform, link.category || key),
+                    code: platform?.code || '',
                     theme: normalizeAgentPlatformTheme(platform?.theme),
                     sortOrder: platform?.sortOrder ?? 1000,
                     items: [], allItems: allItems.get(normalizedKey) || []
@@ -1253,10 +1256,11 @@ export default function Dashboard({ auth, site, appearance }) {
                                         </div>
                                         {agentPlatformGroups.map(([key, group]) => (
                                             <section key={key} style={agentPlatformThemeStyle(group.theme)} className="agent-task-module overflow-hidden rounded-[28px] border border-white/70 bg-white/55 p-4 shadow-[0_18px_50px_rgba(80,70,229,0.10)] backdrop-blur-xl sm:p-5 dark:border-violet-900/50 dark:bg-slate-900/55">
+                                                {group.code && <span className="agent-task-module-code" aria-hidden="true">{group.code}</span>}
                                                 <div className="mb-4 flex items-center justify-between gap-3">
                                                     <div className="flex items-center gap-2">
                                                         <span className="agent-task-module-icon grid h-9 w-9 shrink-0 place-items-center rounded-2xl text-white shadow-sm"><Sparkles className="h-4 w-4" /></span>
-                                                        <div><h3 className="agent-task-module-title text-sm font-black">{group.label}</h3><p className="text-[10px] font-bold text-slate-500 dark:text-slate-400">共 {group.items.length} 个任务</p></div>
+                                                        <div><h3 className="agent-task-module-title text-sm font-black" title={group.label}>{group.title}</h3><p className="text-[10px] font-bold text-slate-500 dark:text-slate-400">共 {group.items.length} 个任务</p></div>
                                                     </div>
                                                     {isAdmin && isCardEditMode && (
                                                         <div className="flex shrink-0 items-center gap-1.5">

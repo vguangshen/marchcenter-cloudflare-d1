@@ -466,6 +466,32 @@
 .agent-task-module-title {
   color:var(--agent-theme-solid,var(--color-indigo-600, #4f46e5))!important
 }
+/* The platform code (PT0401…) as a faint watermark in the module's top-right
+   corner, behind the header. */
+.agent-task-module {
+  position:relative
+}
+.agent-task-module-code {
+  position:absolute;
+  top:.35rem;
+  right:1.5rem;
+  /* The module isolates its stacking context, so -1 sits above the module's
+     background and below every header, chip and card. */
+  z-index:-1;
+  font-size:clamp(2.75rem, 6vw, 4.5rem);
+  font-weight:900;
+  font-style:italic;
+  line-height:1;
+  letter-spacing:.04em;
+  color:var(--agent-theme-solid,#4f46e5);
+  opacity:.07;
+  pointer-events:none;
+  user-select:none;
+  white-space:nowrap
+}
+.dark .agent-task-module-code {
+  opacity:.12
+}
 .agent-task-category[aria-pressed="true"],.agent-task-category-heading {
   background:var(--agent-theme-badge-bg,#ede9fe);
   color:var(--agent-theme-badge-text,#6d28d9)
