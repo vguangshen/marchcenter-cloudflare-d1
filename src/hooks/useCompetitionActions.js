@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { isItmcOfficial } from '../utils/cardPreparation';
 import { api } from '../utils/api';
 import { confirmAction, notify } from '../utils/uiFeedback';
 import { renderLaunchWindow } from '../utils/launchWindow';
@@ -7,6 +8,8 @@ import { SSO_LAUNCH_TIMEOUT_MS, SSO_REPAIR_TIMEOUT_MS, SSO_RESPONSE_GRACE_MS } f
 const EMPTY_PANEL = Object.freeze({
     visible: false, step: 0, title: '', message: '', error: null, linkId: null, launchUrl: null
 });
+
+const LAUNCH_STEPS = { check_connection: 1, check_class: 2, create_account: 3, prepare_entry: 4 };
 
 const ADMIN_ENTRY_LOAD_FALLBACK_MS = 4000;
 
@@ -48,6 +51,11 @@ export function useCompetitionActions({
     const repairFailuresByCard = repairFailures?.token === token ? repairFailures?.cards : null;
     const [openingCompetitionKeys, setOpeningCompetitionKeys] = useState(() => new Set());
     const openingCompetitionRef = useRef(new Set());
+    const panelRequest = useRef(null);
+    useEffect(() => {
+        setCreatePanel(EMPTY_PANEL);
+        return () => panelRequest.current?.abort();
+    }, [token]);
 
     const handleCreateStudent = async (link) => {
         if (!token || creatingStudentCardId) return;
@@ -254,6 +262,8 @@ export function useCompetitionActions({
         let windowMonitor;
         const eventEntryLabel = loginRole === 'teacher' ? '教师端' : '学生端';
         const ordinary = !competitionEventId && !scoreDetails && loginRole !== 'expert' && link.ssoMethod !== 'paasV2';
+        const clickOnly = ordinary && isItmcOfficial(link) && link.ssoMethod !== 'direct'
+            && Boolean(link.ssoMethod || link.ssoConfigId);
         const openLaunchWindow = () => {
             const opened = window.open('about:blank', '_blank');
             if (!opened) throw new Error('浏览器阻止了新窗口，请允许本站打开弹窗后重试');
@@ -292,11 +302,13 @@ export function useCompetitionActions({
             form.submit();
         };
         const clearCreatePanel = () => setCreatePanel(previous => previous?.linkId === link.id
+            && (!clickOnly || previous.requestKey === requestKey)
             ? EMPTY_PANEL
             : previous);
 
         try {
             if (loginRole === 'expert') {
+                panelRequest.current?.abort();
                 if (!['java', 'net'].includes(link.ssoMethod)) throw new Error('当前竞赛平台暂不支持评委端');
                     launchWindow = openLaunchWindow();
                     setCreatePanel({
@@ -322,7 +334,17 @@ export function useCompetitionActions({
             }
             if (competitionEventId || link.ssoMethod || link.ssoConfigId) {
                 const isAdditionalStudent = Number.isInteger(Number(studentIndex)) && Number(studentIndex) > 1;
-                launchWindow = openLaunchWindow();
+                launchController = new AbortController();
+                if (clickOnly) {
+                    panelRequest.current?.abort();
+                    panelRequest.current = launchController;
+                    setCreatePanel({
+                        visible: true, step: 1, title: link.title, message: '正在检查平台连接…',
+                        linkId: link.id, requestKey, cancel: () => launchController.abort()
+                    });
+                } else {
+                    launchWindow = openLaunchWindow();
+                }
                 if (scoreDetails) {
                     const result = await refreshAgentTaskScore(link);
                     if (!result) throw new Error('暂时无法确认任务状态，请重试');
@@ -333,15 +355,15 @@ export function useCompetitionActions({
                     }
                     if (launchWindow.closed) throw new Error('详情窗口已被关闭，请重试');
                 }
-                launchController = new AbortController();
                 windowMonitor = window.setInterval(() => {
-                    if (launchWindow.closed || localStorage.getItem('authToken') !== token) launchController.abort();
+                    if (launchWindow?.closed || localStorage.getItem('authToken') !== token) launchController.abort();
                 }, 500);
                 const readiness = ordinary && preparation
                     ? await preparation.beforeLaunch(link, loginRole, studentIndex, launchController.signal) : null;
-                if (launchWindow.closed) return;
+                if (launchWindow?.closed || launchController.signal.aborted) return;
                 if (localStorage.getItem('authToken') !== token) {
-                    launchWindow.close();
+                    launchWindow?.close();
+                    if (clickOnly) clearCreatePanel();
                     return;
                 }
                 const data = await api.stream('/sso/execute/stream', {
@@ -357,10 +379,15 @@ export function useCompetitionActions({
                     timeoutMs: SSO_LAUNCH_TIMEOUT_MS + SSO_RESPONSE_GRACE_MS,
                     fallback: 'SSO 执行失败',
                     retry: 0
-                });
+                }, clickOnly ? ({ event, data: stage }) => {
+                    const step = event === 'stage' && LAUNCH_STEPS[stage?.stage];
+                    if (!step || launchController.signal.aborted) return;
+                    setCreatePanel(previous => previous.requestKey === requestKey && step >= previous.step
+                        ? { ...previous, step, message: stage.message } : previous);
+                } : undefined);
                 window.clearInterval(windowMonitor);
-                if (localStorage.getItem('authToken') !== token) {
-                    launchWindow.close();
+                if (launchController.signal.aborted || localStorage.getItem('authToken') !== token) {
+                    launchWindow?.close();
                     if (!competitionEventId) clearCreatePanel();
                     return;
                 }
@@ -370,7 +397,23 @@ export function useCompetitionActions({
                     else navigateLaunchWindow(launchWindow, data.redirectUrl);
                     return true;
                 }
-                if (ordinary) preparation?.record(link, loginRole, studentIndex, true);
+                if (clickOnly) {
+                    // Keep the workbench in view while the remote checks run.
+                    // Browsers may block a new tab after a long async request.
+                    if (!data.redirectUrl) throw new Error('平台未返回登录地址');
+                    launchWindow = window.open('about:blank', '_blank');
+                    if (launchWindow) {
+                        try { launchWindow.opener = null; } catch { /* best effort */ }
+                    } else {
+                        await markAsExecuted(link.id);
+                        if (!launchController.signal.aborted && localStorage.getItem('authToken') === token) {
+                            window.location.assign(data.redirectUrl);
+                        }
+                        clearCreatePanel();
+                        return;
+                    }
+                }
+                if (ordinary && !clickOnly) preparation?.record(link, loginRole, studentIndex, true);
                 if (!isAdditionalStudent) {
                     const readyField = loginRole === 'teacher' ? 'teacherReady' : 'studentReady';
                     setLinks(previous => previous.map(item => item.id === link.id
@@ -415,6 +458,13 @@ export function useCompetitionActions({
                 if (localStorage.getItem('authToken') === token) notify(error.message || `进入${eventEntryLabel}失败，请重试`, 'error');
                 return false;
             }
+            if (clickOnly) {
+                if (localStorage.getItem('authToken') === token) {
+                    setCreatePanel(previous => previous.requestKey === requestKey
+                        ? { ...previous, error: error.message || '进入平台失败，请重试' } : previous);
+                }
+                return;
+            }
             if (ordinary) {
                 if (localStorage.getItem('authToken') === token) {
                     if (launchWindow) preparation?.record(link, loginRole, studentIndex, false);
@@ -433,6 +483,7 @@ export function useCompetitionActions({
             }));
         } finally {
             window.clearInterval(windowMonitor);
+            if (panelRequest.current === launchController) panelRequest.current = null;
             openingCompetitionRef.current.delete(requestKey);
             setOpeningCompetitionKeys(previous => {
                 const next = new Set(previous);

@@ -126,6 +126,10 @@ window.__testApi = async (method, url, body, requestToken) => {
         if (window.__failAgentReset) throw new Error('Fixture reset failed');
         return { success: true };
     }
+    if (scenario.has('official') && url === '/sso/execute/stream') return new Promise((resolve, reject) => {
+        window.__finishOfficial = failed => failed ? reject(new Error('平台连接失败'))
+            : resolve({ success: true, redirectUrl: location.origin + '/provider' });
+    });
     if (method === 'POST' && url === '/sso/execute/stream') {
         if (window.__failAgentLaunch) throw new Error('Fixture launch failed');
         return { success: true, redirectUrl: `${location.origin}/provider` };
@@ -159,6 +163,10 @@ window.__testApi = async (method, url, body, requestToken) => {
         configuredJavaCard = { ...configuredJavaCard, ...body };
         return { success: true };
     }
+    if (scenario.has('official') && url === '/competitions') return [
+        { id: 42, title: '校内实训', category: 'ITMC校赛', ssoMethod: 'net', has_executed: 1 },
+        { id: 41, title: '官方实训', category: 'ITMC官方', ssoMethod: 'net', has_executed: 1, studentReady: 1 }
+    ];
     if (scenario.has('queue') && url === '/competitions') {
         return Array.from({ length: 16 }, (_, i) => ({
             id: i + 1, title: 'Queue ' + (i + 1), ssoMethod: 'net', has_executed: 1,
@@ -253,7 +261,7 @@ function AuthFixture() {
 }
 
 window.__agentPopups = [];
-if (scenario.get('mode') === 'agent-score' || scenario.has('preparation')) {
+if (scenario.get('mode') === 'agent-score' || scenario.has('preparation') || scenario.has('official')) {
     window.open = () => {
         const popup = {
             document: document.implementation.createHTMLDocument('Fixture popup'),

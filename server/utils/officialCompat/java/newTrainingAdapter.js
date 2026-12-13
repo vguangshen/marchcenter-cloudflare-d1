@@ -80,6 +80,7 @@ export function createNewTrainingAdapter(options = {}) {
             return { ...student, operationName: 'getUserName' };
         },
         async commonReturnStudentBaseInfo(parameters) {
+            await options.onAccountCheck?.();
             // A normal ready row may be stale. Only skip the sync directly
             // after a successful check in the current dashboard session.
             if (!parameters.justPrepared) {
@@ -113,6 +114,7 @@ export function createNewTrainingAdapter(options = {}) {
             return resultWithData(ticketResult, `u=${javaUrlEncode(ticket)}`);
         },
         async commonReturnTeacherBaseInfo(parameters) {
+            await options.onAccountCheck?.();
             const teacherResult = await invoke('getLoginTeacherName', { u: parameters.loginName });
             if (parameters.prepareOnly) return teacherResult;
             const students = parameters.studentList;

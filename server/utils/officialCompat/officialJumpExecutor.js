@@ -173,6 +173,7 @@ export async function executeOfficialJump(config, context = {}, dependencies, { 
         }
         const credentials = await dependencies.credentialsProvider.getCredentials({ method, config });
         const entrance = dependencies.trainingEntrance || createTrainingEntrance();
+        if (context.showLaunchProgress) await reportStage('check_class', '正在核对平台班级…');
         const result = await entrance.executeNew({
             serviceName,
             methodName: commonMethod,
@@ -182,6 +183,9 @@ export async function executeOfficialJump(config, context = {}, dependencies, { 
             ...(context.prepareOnly ? { prepareOnly: true } : {}),
             ...(context.justPrepared && parameters.accountWasReady ? { justPrepared: true } : {}),
             adapterOptions: {
+                ...(context.showLaunchProgress ? {
+                    onAccountCheck: () => reportStage('create_account', '正在检查账号，缺失时自动创建…')
+                } : {}),
                 fetchImplementation: dependencies.fetchImplementation,
                 tokenStore: dependencies.tokenStore,
                 credentials,

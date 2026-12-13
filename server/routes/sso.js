@@ -22,6 +22,7 @@ import { withD1Lock } from '../utils/d1Lock.js';
 import { getEnv, getRuntime, waitUntil } from '../config/runtime.js';
 import { allowedOrigins } from '../config/allowedOrigins.js';
 import { createRequestDeadline } from '../utils/requestDeadline.js';
+import { isItmcOfficial } from '../../src/utils/cardPreparation.js';
 import { BRAND_NAME } from '../../src/constants/brand.js';
 import { SSO_LAUNCH_TIMEOUT_MS, SSO_REPAIR_TIMEOUT_MS } from '../../src/constants/ssoTiming.js';
 import {
@@ -166,7 +167,7 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
     if (competitionId) {
         await assertCompetitionAccess(req.user, competitionId);
         const [cards] = await pool.query(
-            `SELECT id, url, unlock_time AS unlockTime, lock_time AS lockTime,
+            `SELECT id, url, category, unlock_time AS unlockTime, lock_time AS lockTime,
                     sso_method AS ssoMethod, sso_config_id AS ssoConfigId, class_type AS classType,
                     account_api_id AS accountApiId, account_db_name AS accountDbName,
                     account_table_name AS accountTableName,
@@ -187,6 +188,11 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
             throw error;
         }
         const card = cards[0];
+        if (isItmcOfficial(card) && ACCOUNT_CAPABLE_METHODS.has(card.ssoMethod)) {
+            if (prepareOnly) throw Object.assign(new Error('ITMC官方卡片仅在点击时检查'), { status: 409 });
+            forceAccountSync = true;
+            trustedContext.showLaunchProgress = true;
+        }
         if (prepareOnly) {
             if (!ACCOUNT_CAPABLE_METHODS.has(card.ssoMethod) || !isTimeRuleActive(card)) {
                 throw Object.assign(new Error('当前卡片不支持预检查'), { status: 409 });

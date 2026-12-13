@@ -17,7 +17,10 @@ before(async () => {
         export const api = { get: url => request('GET',url), post: (url,body) => request('POST',url,body),
             patch: (url,body) => request('PATCH',url,body), put: (url,body) => request('PUT',url,body),
             delete: url => request('DELETE',url), blob: url => request('GET',url),
-            stream: (url, options) => request('POST', url, options?.body ? JSON.parse(options.body) : undefined) };
+            stream: (url, options, onEvent) => {
+                window.__streamEvent = onEvent;
+                return request('POST', url, options?.body ? JSON.parse(options.body) : undefined);
+            } };
         export const onUnauthorized = listener => { window.addEventListener('fixture-unauthorized', listener); return () => window.removeEventListener('fixture-unauthorized', listener); };
         export const apiFetch = async () => new Response('{}', { headers: { 'Content-Type': 'application/json' } });
         export const changePassword = async body => {
@@ -647,6 +650,73 @@ test('preparation limits concurrency per hostname and dashboard, visible then cl
         await card(5).getByLabel('班级和账号已就绪').waitFor({ state: 'attached' });
         assert.equal((await calls()).filter(c => c.competitionId === 5).length, 1);
         assert.equal(await page.evaluate(() => window.__calls.find(c => c.url === '/sso/execute/stream').body.prepared), true);
+    } finally { await page.close(); }
+});
+
+test('ITMC官方 only opens on click, shows progress until success and supports cancel and retry', async () => {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    page.setDefaultTimeout(6000);
+    try {
+        await page.setViewportSize({ width: 820, height: 760 });
+        await page.goto(`${origin}/?mode=maintenance&official=1`);
+        const card = page.locator('[data-flip-id="41"]');
+        if (process.env.MARCHCENTER_TEST_BUILD_READY === '1') {
+            const html = await readFile('dist/index.html', 'utf8');
+            const stylesheet = html.match(/href="(\/assets\/index-[^"]+\.css)"/)[1];
+            await page.addStyleTag({ path: path.resolve('dist' + stylesheet) });
+        }
+        const panel = card.locator('.contest-side-panel[data-visible="true"]');
+        const teacher = card.locator('.contest-card-action--teacher');
+        const student = card.locator('.contest-card-student-action');
+        await student.waitFor();
+        assert.deepEqual(await page.evaluate(() => window.__calls.filter(c => c.url === '/sso/prepare')
+            .map(c => c.body.competitionId)), [42]);
+        assert.equal(await card.locator('[aria-label*="班级和账号"]').count(), 0);
+        await student.click();
+        await panel.waitFor();
+        assert.equal(await page.evaluate(() => window.__agentPopups.length), 0);
+        await page.evaluate(() => window.__streamEvent({ event: 'stage', data: { stage: 'check_class', message: '正在核对平台班级…' } }));
+        await panel.getByText('正在核对平台班级…').waitFor();
+        if (process.env.MARCHCENTER_TEST_BUILD_READY === '1') {
+            await page.waitForFunction(() => {
+                const panel = document.querySelector('.contest-side-panel[data-visible="true"]');
+                const bounds = panel.getBoundingClientRect();
+                const card = panel.closest('.competition-flow-card').getBoundingClientRect();
+                return bounds.left >= card.right - 11 && bounds.right <= window.innerWidth;
+            });
+            await panel.getByLabel('关闭执行流程').click();
+        } else {
+            await panel.getByLabel('关闭执行流程').press('Enter');
+        }
+        await page.evaluate(() => window.__finishOfficial(false));
+        await panel.waitFor({ state: 'detached' });
+        assert.equal(await page.evaluate(() => window.__agentPopups.length), 0);
+        await teacher.hover();
+        await teacher.click();
+        await panel.waitFor();
+        await page.evaluate(() => window.__finishOfficial(true));
+        await panel.getByText('平台连接失败').waitFor();
+        await page.mouse.move(10, 10);
+        await student.click();
+        await page.evaluate(() => window.__finishOfficial(false));
+        await page.waitForFunction(() => window.__agentPopups[0]?.url === location.origin + '/provider');
+        await panel.waitFor({ state: 'detached' });
+        assert.equal(await page.evaluate(() => window.__calls.filter(c => c.url === '/sso/execute/stream').length), 3);
+    } finally { await page.close(); }
+});
+
+test('ITMC官方 continues in the current tab if the browser blocks the new one', async () => {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    page.setDefaultTimeout(8000);
+    try {
+        await page.goto(`${origin}/?mode=app&official=1`);
+        const card = page.locator('[data-flip-id="41"]');
+        await card.locator('.contest-card-student-action').waitFor();
+        await page.evaluate(() => { window.open = () => null; });
+        await card.locator('.contest-card-student-action').click();
+        await page.waitForFunction(() => typeof window.__finishOfficial === 'function');
+        await page.evaluate(() => window.__finishOfficial(false));
+        await page.waitForURL(`${origin}/provider`);
     } finally { await page.close(); }
 });
 

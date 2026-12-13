@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { isItmcOfficial } from '../utils/cardPreparation';
 import { api } from '../utils/api';
 import { SSO_LAUNCH_TIMEOUT_MS, SSO_RESPONSE_GRACE_MS } from '../constants/ssoTiming.js';
 
@@ -128,7 +129,7 @@ function createQueue(token, publish, setLinks, setAccounts, gridRef) {
             const wanted = new Map();
             for (const card of links) {
                 const id = card.id;
-                if (Number(card.classRemoved) || !methods.has(card.ssoMethod)
+                if (isItmcOfficial(card) || Number(card.classRemoved) || !methods.has(card.ssoMethod)
                     || !active(card, now) || !active(card._overrideTime, now)) continue;
                 const binding = bindingOf(card);
                 const host = serverOf(card);
@@ -170,6 +171,7 @@ function createQueue(token, publish, setLinks, setAccounts, gridRef) {
         },
         async beforeLaunch(card, role, index, signal) {
             if (!methods.has(card.ssoMethod)) return {};
+            if (isItmcOfficial(card)) return { recheckAccount: true };
             const job = jobs.get(key(card.id, role, index));
             if (!job) return { recheckAccount: true };
             const owner = job.parent || job;
@@ -193,7 +195,7 @@ function createQueue(token, publish, setLinks, setAccounts, gridRef) {
             return Date.now() - job.checkedAt < RECENT_CHECK_MS ? { prepared: true } : {};
         },
         record(card, role, index, success) {
-            if (!methods.has(card.ssoMethod) || !valid()) return;
+            if (isItmcOfficial(card) || !methods.has(card.ssoMethod) || !valid()) return;
             const k = key(card.id, role, index);
             const job = jobs.get(k) || {
                 binding: bindingOf(card), controller: new AbortController(), waiters: new Set(),

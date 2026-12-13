@@ -196,6 +196,7 @@ export function createBaseSoapAdapter(options) {
         const group = await ensureGroup(values, values.prepareOnly);
         if (group.status === 'failure') return group.result;
 
+        await options.onAccountCheck?.();
         const existenceResponse = await call('IsStuExisted', { accountList: [values.loginName] });
         const existence = parseAccountExistence('IsStuExisted', existenceResponse);
         if (existence.status === 'failure') return existence.result;
@@ -240,6 +241,7 @@ export function createBaseSoapAdapter(options) {
         const group = await ensureGroup(values, strict);
         if (group.status === 'failure') return group.result;
 
+        await options.onAccountCheck?.();
         const teacherResponse = await call('IsTeacherExisted', { accountList: [values.loginName] });
         const teacher = parseAccountExistence('IsTeacherExisted', teacherResponse);
         if (teacher.status === 'failure') {

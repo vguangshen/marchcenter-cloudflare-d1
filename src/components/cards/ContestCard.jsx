@@ -5,6 +5,7 @@ import {
     Trophy, Target, Zap, BookOpen, Cloud, GraduationCap, Gavel, UserRound, ExternalLink,
     KeyRound, Copy, ChevronDown, Loader2
 } from 'lucide-react';
+import { isItmcOfficial } from '../../utils/cardPreparation';
 import { THEMES } from '../../constants/themes';
 import { normalizeCardStyle } from '../../constants/cardStyles';
 import { SYSTEM_ICONS } from '../../constants/icons';
@@ -149,15 +150,26 @@ const updateManualPanelColumnOffsets = () => {
             };
         });
 
+        // Keep the panel on the right even in the last column. Use untransformed
+        // positions so resizing or opening a credential panel cannot add drift.
+        const rowShifts = new Map();
+        if (window.innerWidth >= 640) {
+            for (const entry of entries) {
+                if (!entry.open) continue;
+                const right = entry.layoutLeft + entry.card.offsetWidth + SIDE_PANEL_ROW_OFFSET;
+                const overflow = Math.max(0, right - window.scrollX - document.documentElement.clientWidth + 12);
+                if (overflow) rowShifts.set(entry.layoutTop, Math.min(SIDE_PANEL_ROW_OFFSET, overflow));
+            }
+        }
         entries.forEach(({ card, layoutLeft, layoutTop }) => {
             const openCardsToLeft = entries.filter(candidate => (
                 candidate.open
                 && candidate.layoutLeft < layoutLeft - 2
                 && Math.abs(candidate.layoutTop - layoutTop) < 4
             ));
-            if (openCardsToLeft.length > 0) {
-                nextRowOffsets.set(card, `${openCardsToLeft.length * SIDE_PANEL_ROW_OFFSET}px`);
-            }
+            const shift = rowShifts.get(layoutTop) || 0;
+            const offset = openCardsToLeft.length * SIDE_PANEL_ROW_OFFSET - shift;
+            if (offset) nextRowOffsets.set(card, `${offset}px`);
         });
     });
 
@@ -1060,7 +1072,7 @@ const ContestCard = ({
                             {renderIcon()}
                         </div>
                         <div className="flex items-center gap-1.5">
-                            {supportsStudentAccounts && !isLocked && !isClassRemoved && preparationLabel && (
+                            {supportsStudentAccounts && !isItmcOfficial(link) && !isLocked && !isClassRemoved && preparationLabel && (
                                 <span role="img" title={preparationLabel} aria-label={preparationLabel}
                                     className="inline-flex h-4 w-4 items-center justify-center">
                                     {preparationStatus === 'loading'
@@ -1341,7 +1353,11 @@ const ContestCard = ({
             <div data-visible={isPanelVisible} className={`contest-side-panel absolute left-0 top-4 bottom-4 w-[280px] bg-white/95 backdrop-blur-xl border border-slate-200/50 shadow-2xl rounded-r-2xl glass-motion-surface z-0 flex flex-col transition-all duration-500 overflow-hidden ${isPanelVisible ? 'translate-x-[calc(100%-10px)] opacity-100 visible' : 'translate-x-0 opacity-0 invisible'}`}>
                 <div className={`px-4 py-3 border-b flex justify-between items-center ${isError ? 'bg-red-50' : 'bg-slate-50'}`}>
                     <span className={`text-xs font-bold ${isError ? 'text-red-500' : isReady ? 'text-emerald-600' : 'text-slate-700'}`}>{isError ? '出错了' : isReady ? '准备完成' : '正在准备环境...'}</span>
-                    <button onClick={(e) => { e.stopPropagation(); setCreatePanel({ visible: false, step: 0 }); }} className="text-slate-400 hover:text-slate-600"><X className="w-4 h-4" /></button>
+                    <button type="button" aria-label="关闭执行流程" onClick={(e) => {
+                        e.stopPropagation();
+                        createPanel?.cancel?.();
+                        setCreatePanel({ visible: false, step: 0 });
+                    }} className="text-slate-400 hover:text-slate-600"><X className="w-4 h-4" /></button>
                 </div>
                 <div className="flex-1 relative overflow-hidden w-full bg-slate-50/50">
                     <div className="absolute left-0 top-1/2 w-full px-4 transition-transform duration-700 ease-out" style={{ transform: `translateY(${translateY})` }}>
@@ -1349,7 +1365,7 @@ const ContestCard = ({
                         <ConnectorLine isActive={currentStep >= 1} isDone={currentStep > 1} />
                         <StepItem stepNumber={2} currentStep={currentStep} label="检查班级" subLabel={currentStep === 2 ? (createPanel.message || '正在检查班级与账号状态…') : '等待连接检查'} icon={GraduationCap} isErrorState={isError} />
                         <ConnectorLine isActive={currentStep >= 2} isDone={currentStep > 2} isErrorLine={isError && currentStep === 2} />
-                        <StepItem stepNumber={3} currentStep={currentStep} label="创建账号" subLabel={currentStep === 3 ? (createPanel.message || '正在创建或关联平台账号…') : '等待班级检查'} icon={UserPlus} isErrorState={isError} />
+                        <StepItem stepNumber={3} currentStep={currentStep} label="检查或创建账号" subLabel={currentStep === 3 ? (createPanel.message || '正在创建或关联平台账号…') : '等待班级检查'} icon={UserPlus} isErrorState={isError} />
                         <ConnectorLine isActive={currentStep >= 3} isDone={currentStep > 3} isErrorLine={isError && currentStep === 3} />
                         <StepItem stepNumber={4} currentStep={currentStep} label="准备入口" subLabel={currentStep >= 4 ? (createPanel.message || '可以进入系统') : '等待账号创建'} icon={ExternalLink} isErrorState={isError} />
                     </div>

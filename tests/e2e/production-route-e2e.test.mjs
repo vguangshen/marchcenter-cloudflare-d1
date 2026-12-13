@@ -788,6 +788,27 @@ test('silent batch does not publish ready markers for an incomplete student crea
     assert.deepEqual(await statusRows(), []);
 });
 
+for (const method of ['net', 'java']) {
+    test(`ITMC官方 ${method} refuses background requests and verifies on every click`, async () => {
+        const { competitionId } = await routeConfig(officialConfig(method));
+        await harness.run("UPDATE competitions SET category = 'ITMC官方' WHERE id = ?", competitionId);
+        await harness.api(`/api/competitions/${competitionId}/complete`, { body: {} });
+        for (const loginRole of ['teacher', 'student']) {
+            const body = { competitionId, context: { loginRole }, prepared: true };
+            assert.equal((await harness.api('/api/sso/execute', { body })).status, 200);
+            harness.platform.state.requests.length = 0;
+            const denied = await harness.api('/api/sso/prepare', { body: { competitionId, loginRole, includeStudents: true } });
+            assert.equal(denied.status, 409);
+            assert.deepEqual(operationNames(), []);
+            const response = await harness.api('/api/sso/execute/stream', { body });
+            assert.deepEqual([...response.text.matchAll(/event: stage\ndata: (.+)/g)].map(match => JSON.parse(match[1]).stage),
+                ['check_connection', 'check_class', 'create_account', 'prepare_entry']);
+            assert.match(response.text, /event: result/);
+            assert.ok(operationNames().includes(method === 'java' ? 'getUserName' : 'IsGroupExisted'));
+        }
+    });
+}
+
 test('silent Java student sync leaves ticket issuance to the click', async () => {
     const { competitionId } = await routeConfig(officialConfig('java'));
     await harness.api(`/api/competitions/${competitionId}/complete`, { body: {} });
