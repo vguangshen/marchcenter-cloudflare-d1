@@ -207,9 +207,10 @@ export default function Dashboard({ auth, site, appearance }) {
         void spotlightAgentTask(task.id, { center: true });
     }, [authStatus, links, linksLoadedForSession, linksPhase, refreshReturnedAgentTask, spotlightAgentTask]);
     const [dashboardNow, setDashboardNow] = useState(() => Date.now());
+    const categoryGridRef = useRef(null);
     const { queue: preparation, states: preparationStates } = useAccountPreparation({
         token: authStatus === 'authenticated' && linksLoadedForSession ? token : null,
-        role: currentUserRole, opened: openedAtLogin, links, accounts: studentAccountsByCard,
+        gridRef: categoryGridRef, role: currentUserRole, opened: openedAtLogin, links, accounts: studentAccountsByCard,
         now: dashboardNow, setLinks, setAccounts: setStudentAccountsByCard
     });
     const {
@@ -233,7 +234,7 @@ export default function Dashboard({ auth, site, appearance }) {
     const [searchTerm, setSearchTerm] = useState('');
     // 每次进入默认采用连续排列；用户主动点击后，本次页面会话才按分类分行。
     const [categoryArrangeEnabled, setCategoryArrangeEnabled] = useState(false);
-    const categoryGridRef = useRef(null);
+
     const [settingsTab, setSettingsTab] = useState(() => currentUser?.role === 'super_admin' ? 'api' : 'users');
     const settingsNavRef = useRef(null);
     // On phones the tab strip scrolls sideways: keep the current tab in view

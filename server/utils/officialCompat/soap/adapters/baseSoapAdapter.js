@@ -269,11 +269,16 @@ export function createBaseSoapAdapter(options) {
         const missingStudents = requestedStudents.filter(loginName => !existing.has(loginName));
         if (missingStudents.length === 0) return successResult();
 
-        const studentBeans = missingStudents.map(loginName => ({
+        const studentBeans = missingStudents.map(loginName => values.prepareOnly ? {
+            // Preserve the same defaults used by an individual student sync.
+            studentID: loginName,
+            password: `train_123${userIdText(values.userId)}`,
+            nickName: values.userName
+        } : {
             studentID: loginName,
             password: strict ? `Q7${crypto.randomUUID().replaceAll('-', '').slice(0, 14)}` : 'train_123',
             nickName: loginName
-        }));
+        });
         const addStudentResponse = await call('AddStudent', addStudentParameters(
             profileName,
             values,
@@ -291,8 +296,7 @@ export function createBaseSoapAdapter(options) {
     }
 
     async function ticketAfterCheck(check, values) {
-        // The student has a separate preparation job and readiness record.
-        if (values.prepareOnly) return check({ ...values, studentList: [] }, true);
+        if (values.prepareOnly) return check(values, true);
         const result = await check(values);
         if (result.code !== OFFICIAL_SUCCESS) return result;
         return ticketBuilder({

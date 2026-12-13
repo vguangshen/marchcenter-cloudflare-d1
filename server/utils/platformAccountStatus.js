@@ -19,15 +19,38 @@ export function classOwnerOf(user) {
  * the owner of the platform class it was made in; it is kept from the first
  * time, because a student moved to another class keeps the same account.
  */
-export async function markPlatformAccountReady(userId, competitionId, loginRole, studentIndex = 1, binding, classOwner = null) {
-    const values = [userId, competitionId, loginRole === 'teacher' ? 'teacher' : 'student', Number(studentIndex) || 1, classOwner];
+export async function markPlatformAccountReady(userId, competitionId, loginRole, studentIndex = 1, binding, classOwner = null, batchStudents = null) {
+    const values = [userId, competitionId];
     const agentBound = binding?.ssoMethod === 'paasV2';
-    const source = binding ? `SELECT ?, ?, ?, ?, ? WHERE EXISTS (
+    // One statement publishes the entire verified batch. Abort if an account
+    // was removed/replaced during the remote check, or the card was rebound.
+    let selection = 'SELECT ?, ?, ?, ?, ?';
+    let batchJson;
+    if (batchStudents) {
+        if (!binding || agentBound || loginRole !== 'teacher') throw new TypeError('批量检查需要教师卡片绑定');
+        const rows = [{ loginRole: 'teacher', studentIndex: 1 },
+            ...batchStudents.map(student => ({ ...student, loginRole: 'student' }))];
+        batchJson = JSON.stringify(rows);
+        values.push(classOwner, batchJson);
+        selection = `SELECT ?, ?, json_extract(value, '$.loginRole'), json_extract(value, '$.studentIndex'), ?
+                     FROM json_each(?)`;
+    } else {
+        values.push(loginRole === 'teacher' ? 'teacher' : 'student', Number(studentIndex) || 1, classOwner);
+    }
+    const source = binding ? `${selection} WHERE EXISTS (
         SELECT 1 FROM competitions WHERE id = ? AND url IS ? AND sso_config_id IS ? AND sso_method IS ? AND class_type IS ?
         ${agentBound ? "AND NULLIF(paas_v2_plug_flag, '') IS ? AND NULLIF(paas_v2_software_unique, '') IS ?" : ''}
-    )` : 'VALUES (?, ?, ?, ?, ?)';
+    )${batchStudents ? ` AND NOT EXISTS (
+        SELECT 1 FROM json_each(?) j
+        WHERE json_extract(j.value, '$.studentIndex') > 1 AND NOT EXISTS (
+            SELECT 1 FROM user_competition_student_accounts a WHERE a.user_id = ? AND a.competition_id = ?
+            AND a.status = 'ready' AND a.student_index = json_extract(j.value, '$.studentIndex')
+            AND a.account_name = json_extract(j.value, '$.accountName')
+        )
+    )` : ''}` : 'VALUES (?, ?, ?, ?, ?)';
     if (binding) {
         values.push(competitionId, binding.url, binding.ssoConfigId, binding.ssoMethod, binding.classType);
+        if (batchStudents) values.push(batchJson, userId, competitionId);
         if (agentBound) values.push(binding.paasV2PlugFlag || null, binding.paasV2SoftwareUnique || null);
     }
     const [result] = await pool.query(

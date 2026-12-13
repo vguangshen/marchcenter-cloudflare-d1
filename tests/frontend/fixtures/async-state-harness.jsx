@@ -159,6 +159,17 @@ window.__testApi = async (method, url, body, requestToken) => {
         configuredJavaCard = { ...configuredJavaCard, ...body };
         return { success: true };
     }
+    if (scenario.has('queue') && url === '/competitions') {
+        return Array.from({ length: 16 }, (_, i) => ({
+            id: i + 1, title: 'Queue ' + (i + 1), ssoMethod: 'net', has_executed: 1,
+            url: 'https://server' + (i < 6 ? 0 : i) + '.example:' + (9000 + i) + '/platform'
+        }));
+    }
+    if (scenario.has('queue') && url === '/sso/student-accounts') return [{ competitionId: 5, studentIndex: 2 }];
+    if (scenario.has('queue') && url === '/sso/prepare') return new Promise(resolve => {
+        window.__checks ||= {};
+        window.__checks[body.competitionId] = () => resolve({ success: true, studentIndexes: [1, 2] });
+    });
     if (scenario.has('preparation') && url === '/competitions') return [
         { id: 31, title: '常用平台', ssoMethod: 'java', has_executed: 1 },
         { id: 32, title: '新平台', ssoMethod: 'net', has_executed: 0, studentReady: 1 },

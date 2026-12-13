@@ -55,6 +55,8 @@ export function useCompetitionActions({
         try {
             const data = await api.post(`/sso/student-accounts/${link.id}`, {}, { fallback: '新增学生账号失败' });
             if (!data.success || !data.account) throw new Error('新增学生账号失败');
+            if (localStorage.getItem('authToken') !== token) return;
+            preparation?.record(link, 'student', data.account.studentIndex, true);
             const key = String(link.id);
             setStudentAccountsByCard(previous => ({
                 ...previous,
@@ -336,7 +338,7 @@ export function useCompetitionActions({
                     if (launchWindow.closed || localStorage.getItem('authToken') !== token) launchController.abort();
                 }, 500);
                 const readiness = ordinary && preparation
-                    ? await preparation.beforeLaunch(link, loginRole, studentIndex) : null;
+                    ? await preparation.beforeLaunch(link, loginRole, studentIndex, launchController.signal) : null;
                 if (launchWindow.closed) return;
                 if (localStorage.getItem('authToken') !== token) {
                     launchWindow.close();

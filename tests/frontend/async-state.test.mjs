@@ -617,6 +617,39 @@ test('login prepares visited cards only, joins a pending check and leaves first 
     } finally { await page.close(); }
 });
 
+test('preparation limits concurrency per hostname and dashboard, visible then clicked cards take priority', async () => {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    page.setDefaultTimeout(6000);
+    try {
+        await page.addInitScript(() => {
+            const original = HTMLElement.prototype.getBoundingClientRect;
+            HTMLElement.prototype.getBoundingClientRect = function () {
+                if (!this.dataset.flipId) return original.call(this);
+                return new DOMRect(0, ['6', '16'].includes(this.dataset.flipId) ? 5 : 9000, 240, 180);
+            };
+        });
+        await page.goto(`${origin}/?mode=maintenance&preparation=1&queue=1`);
+        const calls = () => page.evaluate(() => window.__calls.filter(c => c.url === '/sso/prepare').map(c => c.body));
+        const card = id => page.locator(`[data-flip-id="${id}"]`);
+        await card(5).getByLabel('等待检查，点击入口优先准备').waitFor({ state: 'attached' });
+        const first = await calls();
+        assert.equal(first.length, 10);
+        assert.deepEqual(first.slice(0, 2).map(c => c.competitionId), [6, 16]);
+        assert.equal(first.filter(c => c.competitionId <= 6).length, 3);
+        assert.ok(first.every(c => c.loginRole === 'teacher' && c.includeStudents === true));
+        await card(5).locator('.contest-card-student-action').evaluate(button => button.click());
+        await page.waitForFunction(() => window.__agentPopups.length === 1);
+        assert.equal((await calls()).length, 10);
+        await page.evaluate(() => window.__checks[1]());
+        await page.waitForFunction(() => window.__checks[5]);
+        assert.equal((await calls())[10].competitionId, 5);
+        await page.evaluate(() => window.__checks[5]());
+        await card(5).getByLabel('班级和账号已就绪').waitFor({ state: 'attached' });
+        assert.equal((await calls()).filter(c => c.competitionId === 5).length, 1);
+        assert.equal(await page.evaluate(() => window.__calls.find(c => c.url === '/sso/execute/stream').body.prepared), true);
+    } finally { await page.close(); }
+});
+
 test('a teacher card turns green only after both role checks finish', async () => {
     const page = await browser.newPage({ reducedMotion: 'reduce' });
     page.setDefaultTimeout(6000);

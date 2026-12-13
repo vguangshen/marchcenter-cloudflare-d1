@@ -133,7 +133,7 @@ function buildAgentTaskReturnUrl(req, cardId, configuredReturnUrl) {
     return dashboard.href;
 }
 
-async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccountSync = false, prepareOnly = false } = {}) {
+async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccountSync = false, prepareOnly = false, includeStudents = false } = {}) {
     const { configId, method, competitionId, competitionEventId, context = {}, dryRun = false } = body || {};
     if (competitionEventId !== undefined) {
         if (dryRun) throw Object.assign(new Error('竞赛入口参数无效'), { status: 400 });
@@ -153,6 +153,7 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
     const requestedContext = isSuperAdmin(req.user) ? context : { studentIndex: context?.studentIndex };
     let trustedContext = { ...requestedContext, user: req.user, onStage: reportStage };
     let accountWasReady = false;
+    let batchStudents;
     let restoreCard = null;
     let manualCredentialActive = false;
     const accountRole = normalizeRole(req.user.role);
@@ -226,12 +227,12 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
                 throw error;
             }
             trustedContext.accountName = accounts[0].accountName;
-            accountWasReady = await isPlatformAccountReady(
+            accountWasReady = !prepareOnly && await isPlatformAccountReady(
                 req.user.id, competitionId, 'student', requestedStudentIndex
             );
         } else {
             trustedContext.studentIndex = null;
-            accountWasReady = await isPlatformAccountReady(
+            accountWasReady = !prepareOnly && await isPlatformAccountReady(
                 req.user.id, competitionId, trustedContext.loginRole, 1
             );
         }
@@ -270,6 +271,23 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
         const error = new Error('该配置未绑定新版免密登录接口');
         error.status = 400;
         throw error;
+    }
+    if (prepareOnly && trustedContext.loginRole === 'teacher' && config.method !== 'java') {
+        // The caller selects a card only. Derive all identities from this user
+        // before checking for reserved competition accounts.
+        trustedContext.studentList = [];
+        if (includeStudents) {
+            const primary = mapMarchCenterToOfficialParameters(effectiveConfig,
+                { ...trustedContext, loginRole: 'student' }, trustedContext.cardUrl);
+            const [others] = await pool.query(
+                `SELECT student_index AS studentIndex, account_name AS accountName
+                 FROM user_competition_student_accounts WHERE user_id = ? AND competition_id = ?
+                 AND status = 'ready' AND student_index >= 2 ORDER BY student_index`,
+                [req.user.id, competitionId]
+            );
+            batchStudents = [{ studentIndex: 1, accountName: primary.loginName }, ...others];
+            trustedContext.studentList = batchStudents.map(student => student.accountName);
+        }
     }
     if (ACCOUNT_CAPABLE_METHODS.has(config.method)) {
         const identity = mapMarchCenterToOfficialParameters(effectiveConfig, trustedContext, selectOfficialBaseUrl(effectiveConfig, trustedContext));
@@ -355,7 +373,7 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
         if (competitionId) {
             const saved = await markPlatformAccountReady(
                 req.user.id, competitionId, trustedContext.loginRole, trustedContext.studentIndex || 1, restoreCard,
-                classOwnerOf(trustedContext.user)
+                classOwnerOf(trustedContext.user), batchStudents
             );
             if (!saved) throw Object.assign(new Error('竞赛入口已更新，请重新进入'), { status: 409 });
         }
@@ -370,6 +388,9 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
             signal
         )
         : await executeJump();
+    if (prepareOnly) return batchStudents
+        ? { success: true, studentIndexes: batchStudents.map(student => student.studentIndex) }
+        : { success: true };
     const redirectUrl = typeof executed === 'string' ? executed : null;
     const postForm = executed && typeof executed === 'object' && executed.postForm ? executed.postForm : null;
     await reportStage('prepare_entry', '入口已准备完成');
@@ -392,9 +413,10 @@ router.post('/prepare', authMiddleware, async (req, res) => {
     }
     const deadline = launchDeadline(req);
     try {
-        await executeSsoRequest(req, { competitionId, context: { loginRole, studentIndex } },
-            { signal: deadline.signal, forceAccountSync: true, prepareOnly: true });
-        return res.json({ success: true });
+        const prepared = await executeSsoRequest(req, { competitionId, context: { loginRole, studentIndex } },
+            { signal: deadline.signal, forceAccountSync: true, prepareOnly: true,
+                includeStudents: req.body.includeStudents === true });
+        return res.json(prepared);
     } catch (error) {
         const failure = deadline.signal.aborted ? deadline.signal.reason : error;
         return res.status(failure?.status || 502).json({ error: '平台账号检查未完成' });

@@ -748,6 +748,46 @@ test('silent preparation uses each class member’s own current permissions even
     }
 });
 
+for (const method of ['net', 'commerce', 'marketing', 'managementAccounting', 'enterpriseManagement', 'crossBorderCommerce']) {
+    test(`silent batch for ${method} checks one class, queries students together and creates only missing accounts`, async () => {
+        const { competitionId } = await routeConfig(officialConfig(method));
+        await harness.api(`/api/competitions/${competitionId}/complete`, { body: {} });
+        await harness.run(
+            `INSERT INTO user_competition_student_accounts (user_id, competition_id, student_index, account_name, status)
+             VALUES (1, ?, 2, 'existing2', 'ready'), (1, ?, 4, 'missing4', 'ready')`, competitionId, competitionId);
+        harness.platform.state.students.add('existing2');
+        const prepare = () => harness.api('/api/sso/prepare', {
+            body: { competitionId, loginRole: 'teacher', includeStudents: true, studentList: ['untrusted'] }
+        });
+        assert.deepEqual((await prepare()).data, { success: true, studentIndexes: [1, 2, 4] });
+        assert.deepEqual(operationNames(), ['IsGroupExisted', method === 'crossBorderCommerce' ? 'AddGroup' : 'AddTrainGroup',
+            'IsTeacherExisted', 'AddTeacher', 'IsStuExisted', 'AddStudent']);
+        const add = harness.platform.state.requests.at(-1);
+        assert.match(add.body, /missing4/);
+        assert.doesNotMatch(add.body, /existing2|untrusted/);
+        assert.equal(harness.platform.state.students.size, 3);
+        assert.deepEqual((await statusRows()).map(row => row.login_role + row.student_index).sort(),
+            ['student1', 'student2', 'student4', 'teacher1']);
+        harness.platform.state.requests.length = 0;
+        assert.equal((await prepare()).status, 200);
+        assert.deepEqual(operationNames(), ['IsGroupExisted', 'IsTeacherExisted', 'IsStuExisted']);
+        harness.platform.state.requests.length = 0;
+        assert.equal((await execute(competitionId, { loginRole: 'student', studentIndex: 4 })).status, 200);
+        assert.deepEqual(operationNames(), []);
+    });
+}
+
+test('silent batch does not publish ready markers for an incomplete student creation', async () => {
+    const { competitionId } = await routeConfig(officialConfig('net'));
+    await harness.api(`/api/competitions/${competitionId}/complete`, { body: {} });
+    harness.platform.queueSoap('AddStudent', success([]));
+    const response = await harness.api('/api/sso/prepare', {
+        body: { competitionId, loginRole: 'teacher', includeStudents: true }
+    });
+    assert.ok(response.status >= 400);
+    assert.deepEqual(await statusRows(), []);
+});
+
 test('silent Java student sync leaves ticket issuance to the click', async () => {
     const { competitionId } = await routeConfig(officialConfig('java'));
     await harness.api(`/api/competitions/${competitionId}/complete`, { body: {} });
