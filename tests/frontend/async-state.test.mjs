@@ -720,6 +720,21 @@ test('ITMC官方 continues in the current tab if the browser blocks the new one'
     } finally { await page.close(); }
 });
 
+test('other categories keep the workbench when a popup is blocked', async () => {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    try {
+        const url = `${origin}/?mode=app&official=1`;
+        await page.goto(url);
+        const student = page.locator('[data-flip-id="42"] .contest-card-student-action');
+        await student.waitFor();
+        await page.evaluate(() => { window.open = () => null; });
+        await student.click();
+        await page.waitForFunction(() => window.__notifications.some(item => item.message.includes('浏览器阻止')));
+        assert.equal(page.url(), url);
+        assert.equal(await page.evaluate(() => window.__calls.some(call => call.url === '/sso/execute/stream')), false);
+    } finally { await page.close(); }
+});
+
 test('a teacher card turns green only after both role checks finish', async () => {
     const page = await browser.newPage({ reducedMotion: 'reduce' });
     page.setDefaultTimeout(6000);

@@ -173,7 +173,12 @@ test('UI has one visible address input and navigates only with backend redirectU
     assert.doesNotMatch(manager, /md:grid-cols-2 xl:grid-cols-4/);
     assert.match(actions, /window\.open\('about:blank', '_blank'\)/);
     assert.match(actions, /opened\.location\.replace\(url\)/);
-    assert.doesNotMatch(actions, /window\.location\.assign\(data\.redirectUrl\)/);
+    // Only ITMC official cards wait for the result before opening a tab.
+    // If the browser blocks that late popup, finish in place with the server URL.
+    const result = actions.indexOf('if (!data?.success || (!data.redirectUrl && !data.postForm))');
+    const fallback = actions.slice(actions.indexOf('if (clickOnly)', result), actions.indexOf('if (ordinary && !clickOnly)', result));
+    assert.match(fallback, /if \(launchWindow\)[\s\S]*?else \{[\s\S]*?window\.location\.assign\(data\.redirectUrl\)/);
+    assert.doesNotMatch(actions.replace(fallback, ''), /window\.location\.assign\(/);
 });
 
 test('competition save auto-binds the sole method config and validates the card address', async () => {
