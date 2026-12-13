@@ -592,6 +592,63 @@ async function holdCardForMaintenance(page, title) {
     await page.getByRole('dialog', { name: '系统维护' }).waitFor({ timeout: 5000 });
 }
 
+test('login prepares visited cards only, joins a pending check and leaves first entry to the click', async () => {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    page.setDefaultTimeout(6000);
+    try {
+        await page.goto(`${origin}/?mode=app&preparation=1`);
+        const card = id => page.locator(`[data-flip-id="${id}"]`);
+        const calls = url => page.evaluate(path => window.__calls.filter(c => c.url === path).map(c => c.body), url);
+        await card(31).getByLabel('正在准备班级和账号').waitFor();
+        await card(32).getByLabel('首次进入时检查班级和账号').waitFor({ state: 'attached' });
+        assert.deepEqual(await calls('/sso/prepare'), [{ competitionId: 31, loginRole: 'student', studentIndex: 1 }]);
+        await card(31).locator('.contest-card-student-action').click();
+        assert.deepEqual(await calls('/sso/execute/stream'), []);
+        await page.evaluate(() => window.__finishPreparation());
+        await card(31).getByLabel('班级和账号已就绪').waitFor({ state: 'attached' });
+        assert.equal((await calls('/sso/execute/stream'))[0].prepared, true);
+        await card(32).locator('.contest-card-student-action').click();
+        await card(32).getByLabel('班级和账号已就绪').waitFor({ state: 'attached' });
+        assert.equal((await calls('/sso/prepare')).length, 1);
+        assert.equal((await calls('/sso/execute/stream')).length, 2);
+        assert.equal((await calls('/sso/execute/stream'))[1].recheckAccount, true);
+        assert.equal(await page.evaluate(() => window.__agentPopups.every(popup =>
+            popup.url && !popup.document.body.textContent)), true);
+    } finally { await page.close(); }
+});
+
+test('a teacher card turns green only after both role checks finish', async () => {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    page.setDefaultTimeout(6000);
+    try {
+        await page.goto(`${origin}/?mode=maintenance&preparation=1`);
+        const card = page.locator('[data-flip-id="31"]');
+        await card.getByLabel('正在准备班级和账号').waitFor();
+        const roles = () => page.evaluate(() => window.__calls.filter(c => c.url === '/sso/prepare').map(c => c.body.loginRole));
+        assert.deepEqual(await roles(), ['teacher']);
+        await page.evaluate(() => window.__finishPreparation());
+        await page.waitForFunction(() => window.__calls.filter(c => c.url === '/sso/prepare').length === 2);
+        await card.getByLabel('正在准备班级和账号').waitFor();
+        assert.deepEqual(await roles(), ['teacher', 'student']);
+        await page.evaluate(() => window.__finishPreparation());
+        await card.getByLabel('班级和账号已就绪').waitFor({ state: 'attached' });
+    } finally { await page.close(); }
+});
+
+test('a failed background check is silent and the next click forces account verification', async () => {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    page.setDefaultTimeout(6000);
+    try {
+        await page.goto(`${origin}/?mode=app&preparation=1&failPreparation=1`);
+        const card = page.locator('[data-flip-id="31"]');
+        await card.getByLabel('检查未完成，点击对应入口重试').waitFor({ state: 'attached' });
+        assert.deepEqual(await page.evaluate(() => window.__notifications), []);
+        await card.locator('.contest-card-student-action').click();
+        await card.getByLabel('班级和账号已就绪').waitFor({ state: 'attached' });
+        assert.equal(await page.evaluate(() => window.__calls.find(c => c.url === '/sso/execute/stream').body.recheckAccount), true);
+    } finally { await page.close(); }
+});
+
 test('maintenance requires a hold and shows disabled action help on touch', async () => {
     const page = await browser.newPage({ hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
     try {

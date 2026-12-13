@@ -185,7 +185,7 @@ const updateManualPanelColumnOffsets = () => {
 
 // 🚀 ContestCard 主组件
 const ContestCard = ({
-    link, isAdmin, userRole, onEdit, onDelete, onAiGuide, overrideTime, onOpen, createPanel, setCreatePanel, immersiveMode,
+    link, isAdmin, userRole, preparationState, onEdit, onDelete, onAiGuide, overrideTime, onOpen, createPanel, setCreatePanel, immersiveMode,
     isCardEditMode, categoryArrangeEnabled = false, studentAccounts = [], expertTargets = [], onCreateStudent, isCreatingStudent, onDeleteStudent, deletingStudentKey,
     openingCompetitionKeys = new Set(), onLaunchPrepared, onRequestManualCredential, onOpenAdminEntry, aiGuideAvailable = false,
     onDeleteClass, onInitializeClass, onRepairAccountReadiness, onRestoreClass, classActionKey = null,
@@ -529,6 +529,13 @@ const ContestCard = ({
         'java', 'net', 'marketing', 'commerce',
         'managementAccounting', 'crossBorderCommerce', 'enterpriseManagement'
     ].includes(link.ssoMethod);
+    const preparationStatus = isTeacherOpening || isStudentOpening ? 'loading' : preparationState;
+    const preparationLabel = {
+        idle: '首次进入时检查班级和账号',
+        loading: '正在准备班级和账号',
+        ready: '班级和账号已就绪',
+        failed: '检查未完成，点击对应入口重试'
+    }[preparationStatus];
     const supportsExpertLogin = ['java', 'net'].includes(link.ssoMethod);
     const canOpenMaintenance = !isStudentUser && !isClassRemoved && !isLocked
         && (supportsStudentAccounts || link.ssoMethod === 'direct');
@@ -1052,6 +1059,16 @@ const ContestCard = ({
                             {renderIcon()}
                         </div>
                         <div className="flex items-center gap-1.5">
+                            {supportsStudentAccounts && !isLocked && !isClassRemoved && preparationLabel && (
+                                <span role="img" title={preparationLabel} aria-label={preparationLabel}
+                                    className="inline-flex h-4 w-4 items-center justify-center">
+                                    {preparationStatus === 'loading'
+                                        ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin text-indigo-500 dark:text-indigo-300" />
+                                        : <span className={`h-2 w-2 rounded-full ring-[3px] ${preparationStatus === 'ready'
+                                            ? 'bg-emerald-500 ring-emerald-500/15' : preparationStatus === 'failed'
+                                                ? 'bg-amber-500 ring-amber-500/15' : 'bg-slate-400 ring-slate-400/15'}`} />}
+                                </span>
+                            )}
                             <span className={`contest-card-status px-2.5 py-1 rounded-lg text-[10px] font-bold border ${theme.soft}
                                 ${isLunar ? '!bg-red-50 !text-red-700 !border-red-200' : ''}
                                 ${isHalloween ? '!bg-slate-800 !text-orange-400 !border-purple-800' : ''}

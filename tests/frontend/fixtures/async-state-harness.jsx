@@ -159,6 +159,17 @@ window.__testApi = async (method, url, body, requestToken) => {
         configuredJavaCard = { ...configuredJavaCard, ...body };
         return { success: true };
     }
+    if (scenario.has('preparation') && url === '/competitions') return [
+        { id: 31, title: '常用平台', ssoMethod: 'java', has_executed: 1 },
+        { id: 32, title: '新平台', ssoMethod: 'net', has_executed: 0, studentReady: 1 },
+        { id: 33, title: '已移除平台', ssoMethod: 'net', has_executed: 1, classRemoved: 1 },
+        { id: 34, title: '未开放平台', ssoMethod: 'net', has_executed: 1, unlockTime: '2099-01-01' }
+    ];
+    if (url === '/sso/prepare' && scenario.has('failPreparation')) throw new Error('offline');
+    if (url === '/sso/prepare') return new Promise(resolve => {
+        window.__finishPreparation = () => resolve({ success: true });
+    });
+    if (url === '/competitions/32/complete') return { success: true };
     if (url === '/competitions' && scenario.has('timedCards')) {
         const opensAt = new Date(Date.now() + 20_000).toISOString();
         return Array.from({ length: 80 }, (_, index) => ({
@@ -231,7 +242,7 @@ function AuthFixture() {
 }
 
 window.__agentPopups = [];
-if (scenario.get('mode') === 'agent-score') {
+if (scenario.get('mode') === 'agent-score' || scenario.has('preparation')) {
     window.open = () => {
         const popup = {
             document: document.implementation.createHTMLDocument('Fixture popup'),

@@ -41,7 +41,11 @@ export function useCompetitionCatalog({ token, currentUser, revealEnabled = true
             });
             if (linksRequestRef.current.id !== requestId) return;
             setLinks(Array.isArray(data) ? data : []);
-            setLoadedSession({ token, sessionIdentity });
+            // Freeze the login history. A first click already syncs the account and
+            // must not trigger a second background pass when has_executed changes.
+            setLoadedSession(previous => previous?.token === token && previous.sessionIdentity === sessionIdentity
+                ? previous : { token, sessionIdentity, opened: new Set((Array.isArray(data) ? data : [])
+                    .filter(card => Number(card.has_executed) === 1).map(card => card.id)) });
             setLinksPhase(shouldAnimate ? 'revealing' : 'ready');
         } catch (error) {
             if (error?.name === 'AbortError' || linksRequestRef.current.id !== requestId) return;
@@ -105,6 +109,7 @@ export function useCompetitionCatalog({ token, currentUser, revealEnabled = true
         links,
         setLinks,
         linksPhase,
+        openedAtLogin: loadedSession?.opened,
         linksLoadedForSession: Boolean(token && loadedSession?.token === token && loadedSession.sessionIdentity === sessionIdentity),
         linksLoadError,
         studentAccountsByCard,

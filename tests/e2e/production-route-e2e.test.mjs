@@ -652,6 +652,114 @@ test('a failed student repair keeps readiness and the next repair can target onl
     assert.deepEqual(operationNames(), ['tokenInfo', 'getUserName', 'trainingExamPaper']);
 });
 
+test('silent preparation requires personal entry history, repairs missing accounts and never returns a ticket', async () => {
+    const { competitionId } = await routeConfig(officialConfig('net'));
+    const prepare = loginRole => harness.api('/api/sso/prepare', { body: { competitionId, loginRole } });
+    assert.equal((await prepare('teacher')).status, 409);
+    assert.deepEqual(operationNames(), []);
+    assert.equal((await execute(competitionId)).status, 200);
+    assert.equal((await prepare('student')).status, 409, 'a readiness marker alone is not entry history');
+    assert.equal((await harness.api(`/api/competitions/${competitionId}/complete`, { body: {} })).status, 200);
+    harness.platform.state.groups.clear();
+    harness.platform.state.students.clear();
+    harness.platform.state.requests.length = 0;
+    assert.deepEqual((await prepare('teacher')).data, { success: true });
+    assert.deepEqual((await prepare('student')).data, { success: true });
+    assert.deepEqual(operationNames(), ['IsGroupExisted', 'AddTrainGroup', 'IsTeacherExisted', 'AddTeacher',
+        'IsGroupExisted', 'IsStuExisted', 'AddStudent']);
+    harness.platform.state.requests.length = 0;
+    assert.equal((await execute(competitionId)).status, 200);
+    assert.equal((await execute(competitionId, { loginRole: 'teacher' })).status, 200);
+    assert.deepEqual(operationNames(), []);
+    await harness.run('INSERT INTO user_class_removals (user_id, competition_id) VALUES (1, ?)', competitionId);
+    assert.equal((await prepare('student')).status, 409);
+    assert.deepEqual(operationNames(), []);
+});
+
+test('silent checks respect student permissions and their teacher’s class removal', async () => {
+    const { competitionId } = await routeConfig(officialConfig('net'));
+    const student = { id: 22, username: 'prepare-student', role: 'student' };
+    await harness.seedUser(student);
+    const token = await harness.issueToken(student);
+    const prepare = loginRole => harness.api('/api/sso/prepare', {
+        body: { competitionId, loginRole }, headers: { Authorization: `Bearer ${token}` }
+    });
+    await harness.run("INSERT INTO classes (id, name, teacher_user_id) VALUES (22, 'prepare fixture', 1)");
+    try {
+        await harness.run('UPDATE users SET class_id = 22 WHERE id = 22');
+        await harness.run('INSERT INTO user_access_policies (user_id, configured) VALUES (22, 1)');
+        await harness.run('INSERT INTO user_permissions (user_id, competition_id) VALUES (22, ?)', competitionId);
+        await harness.run('INSERT INTO user_workflow_status (user_id, competition_id) VALUES (22, ?)', competitionId);
+        await harness.run('INSERT INTO user_class_removals (user_id, competition_id) VALUES (1, ?)', competitionId);
+        assert.equal((await prepare('teacher')).status, 403);
+        assert.equal((await prepare('student')).status, 409);
+        assert.deepEqual(operationNames(), []);
+        await harness.run('DELETE FROM user_class_removals WHERE user_id = 1');
+        assert.equal((await prepare('student')).status, 200);
+        assert.deepEqual(operationNames(), ['IsGroupExisted', 'AddTrainGroup', 'IsStuExisted', 'AddStudent']);
+    } finally {
+        await harness.run('DELETE FROM user_permissions WHERE user_id = 22');
+        await harness.run('DELETE FROM user_access_policies WHERE user_id = 22');
+        await harness.run('DELETE FROM users WHERE id = 22');
+        await harness.run('DELETE FROM classes WHERE id = 22');
+    }
+});
+
+test('silent preparation uses each class member’s own current permissions even with history on both cards', async () => {
+    const { competitionId: teacherCard } = await routeConfig(officialConfig('net'));
+    const { competitionId: studentCard } = await routeConfig(officialConfig('java'));
+    const members = [
+        { id: 23, username: 'scope-teacher', role: 'teacher', allowed: teacherCard, denied: studentCard },
+        { id: 24, username: 'scope-student', role: 'student', allowed: studentCard, denied: teacherCard }
+    ];
+    try {
+        for (const user of members) {
+            await harness.seedUser(user);
+            await harness.run('INSERT INTO user_access_policies (user_id, configured) VALUES (?, 1)', user.id);
+            await harness.run('INSERT INTO user_permissions (user_id, competition_id) VALUES (?, ?)', user.id, user.allowed);
+            await harness.run('INSERT INTO user_workflow_status (user_id, competition_id) VALUES (?, ?), (?, ?)',
+                user.id, teacherCard, user.id, studentCard);
+        }
+        await harness.run("INSERT INTO classes (id, name, teacher_user_id) VALUES (23, 'permission fixture', 23)");
+        await harness.run('UPDATE users SET class_id = 23 WHERE id = 24');
+        for (const user of members) {
+            const headers = { Authorization: `Bearer ${await harness.issueToken(user)}` };
+            const catalog = await harness.api('/api/competitions', { method: 'GET', headers });
+            assert.deepEqual(catalog.data.map(card => card.id), [user.allowed]);
+            const prepare = competitionId => harness.api('/api/sso/prepare', {
+                headers, body: { competitionId, loginRole: user.role }
+            });
+            harness.platform.state.requests.length = 0;
+            assert.equal((await prepare(user.denied)).status, 403);
+            assert.deepEqual(operationNames(), []);
+            assert.equal((await prepare(user.allowed)).status, 200);
+            assert.ok(operationNames().length > 0);
+            // A queued request may arrive after the card was revoked.
+            await harness.run('DELETE FROM user_permissions WHERE user_id = ?', user.id);
+            harness.platform.state.requests.length = 0;
+            assert.equal((await prepare(user.allowed)).status, 403);
+            assert.deepEqual(operationNames(), []);
+        }
+    } finally {
+        await harness.run('DELETE FROM user_permissions WHERE user_id IN (23, 24)');
+        await harness.run('DELETE FROM user_access_policies WHERE user_id IN (23, 24)');
+        await harness.run('DELETE FROM users WHERE id IN (23, 24)');
+        await harness.run('DELETE FROM classes WHERE id = 23');
+    }
+});
+
+test('silent Java student sync leaves ticket issuance to the click', async () => {
+    const { competitionId } = await routeConfig(officialConfig('java'));
+    await harness.api(`/api/competitions/${competitionId}/complete`, { body: {} });
+    const prepared = await harness.api('/api/sso/prepare', { body: { competitionId, loginRole: 'student' } });
+    assert.deepEqual(prepared.data, { success: true });
+    assert.deepEqual(operationNames(), ['tokenInfo', 'getUserName']);
+    harness.platform.state.requests.length = 0;
+    const launch = await harness.api('/api/sso/execute', { body: { competitionId, prepared: true } });
+    assert.equal(launch.status, 200, launch.text);
+    assert.deepEqual(operationNames(), ['tokenInfo', 'trainingExamPaper']);
+});
+
 test('official JAVA token is reused across production requests in one Worker isolate', async () => {
     // The regular route harness keeps requests isolated so its historical
     // operation-order tests remain deterministic.  This dedicated harness

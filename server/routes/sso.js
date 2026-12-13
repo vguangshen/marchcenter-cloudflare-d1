@@ -15,7 +15,7 @@ import {
     mapMarchCenterToOfficialParameters,
     selectOfficialBaseUrl
 } from '../utils/officialCompat/officialJumpConfig.js';
-import { assertCompetitionAccess } from '../utils/accessControl.js';
+import { assertCompetitionAccess, isTimeRuleActive } from '../utils/accessControl.js';
 import { isSuperAdmin, normalizeRole, ROLES } from '../utils/roleAccess.js';
 import { decryptSecretValue, encryptSecretValue } from '../utils/configSecrets.js';
 import { withD1Lock } from '../utils/d1Lock.js';
@@ -133,12 +133,13 @@ function buildAgentTaskReturnUrl(req, cardId, configuredReturnUrl) {
     return dashboard.href;
 }
 
-async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccountSync = false } = {}) {
+async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccountSync = false, prepareOnly = false } = {}) {
     const { configId, method, competitionId, competitionEventId, context = {}, dryRun = false } = body || {};
     if (competitionEventId !== undefined) {
         if (dryRun) throw Object.assign(new Error('竞赛入口参数无效'), { status: 400 });
         return launchCompetitionEvent(req.user, competitionEventId, competitionId, { onStage, signal });
     }
+    if (competitionId && body.recheckAccount === true) forceAccountSync = true;
     const emittedStages = new Set();
     let dedupeStageCallbacks = false;
     const reportStage = async (stage, message = '') => {
@@ -185,6 +186,20 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
             throw error;
         }
         const card = cards[0];
+        if (prepareOnly) {
+            if (!ACCOUNT_CAPABLE_METHODS.has(card.ssoMethod) || !isTimeRuleActive(card)) {
+                throw Object.assign(new Error('当前卡片不支持预检查'), { status: 409 });
+            }
+            const [opened] = await pool.query(
+                `SELECT 1 FROM user_workflow_status w
+                 WHERE w.user_id = ? AND w.competition_id = ?
+                 AND NOT EXISTS (SELECT 1 FROM user_class_removals r
+                     WHERE r.competition_id = w.competition_id AND (r.user_id = w.user_id
+                        OR r.user_id = (SELECT id FROM users WHERE username = ?))) LIMIT 1`,
+                [req.user.id, competitionId, req.user.classTeacherUsername || null]
+            );
+            if (!opened.length) throw Object.assign(new Error('卡片未打开或已移除'), { status: 409 });
+        }
         if (card.ssoMethod === 'paasV2') trustedContext.loginRole = 'student';
         restoreCard = card;
         trustedConfig = {
@@ -286,7 +301,7 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
             trustedContext.accountWasReady = accountWasReady;
         }
         if (
-            competitionId
+            !prepareOnly && competitionId
             && manualCredentialActive
             && Number(restoreCard?.manualCredentialEnabled) === 1
             && restoreCard?.restoreOriginalPasswordBeforeSso
@@ -332,6 +347,8 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
             }
         }
         signal?.throwIfAborted();
+        trustedContext.prepareOnly = prepareOnly;
+        trustedContext.justPrepared = body.prepared === true && trustedContext.accountWasReady && !forceAccountSync;
         const result = await executePlatformJump(effectiveConfig, trustedContext, {
             ...officialDependencyOverrides(), official: { signal }
         });
@@ -358,6 +375,33 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
     await reportStage('prepare_entry', '入口已准备完成');
     return { success: true, redirectUrl, postForm, adapter: effectiveConfig.serviceName, accountWasReady, passwordRestored };
 }
+
+// Reuse the ordinary account identity and access checks. Never accept a client
+// supplied platform address, account name, event or credential in this route.
+router.post('/prepare', authMiddleware, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const { competitionId, loginRole, studentIndex = 1 } = req.body || {};
+    if (!Number.isSafeInteger(competitionId) || competitionId < 1
+        || !['student', 'teacher'].includes(loginRole)
+        || !Number.isSafeInteger(studentIndex) || studentIndex < 1
+        || (loginRole === 'teacher' && studentIndex !== 1)) {
+        return res.status(400).json({ error: '无效的卡片或账号' });
+    }
+    if (normalizeRole(req.user.role) === ROLES.STUDENT && (loginRole !== 'student' || studentIndex !== 1)) {
+        return res.status(403).json({ error: '只能检查本人的学生账号' });
+    }
+    const deadline = launchDeadline(req);
+    try {
+        await executeSsoRequest(req, { competitionId, context: { loginRole, studentIndex } },
+            { signal: deadline.signal, forceAccountSync: true, prepareOnly: true });
+        return res.json({ success: true });
+    } catch (error) {
+        const failure = deadline.signal.aborted ? deadline.signal.reason : error;
+        return res.status(failure?.status || 502).json({ error: '平台账号检查未完成' });
+    } finally {
+        deadline.dispose();
+    }
+});
 
 router.post('/execute/stream', authMiddleware, async (req, res) => {
     const encoder = new TextEncoder();

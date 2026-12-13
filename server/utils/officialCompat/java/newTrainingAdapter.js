@@ -80,16 +80,18 @@ export function createNewTrainingAdapter(options = {}) {
             return { ...student, operationName: 'getUserName' };
         },
         async commonReturnStudentBaseInfo(parameters) {
-            // Like the teacher's getLoginTeacherName, sync the student on every
-            // entry, ready or not: getUserName recreates an account that was
-            // deleted on the platform after MarchCenter marked it ready.
-            const userResult = await invoke('getUserName', getUserValues(parameters, true));
-            if (parameters.strictAccountSync === true
-                && (userResult.code !== OFFICIAL_SUCCESS || userResult.succ !== true)) return userResult;
-            if (userResult.code === OFFICIAL_FAILURE) {
-                throw new OfficialJavaResponseError(javaUrlDecode(userResult.message), {
-                    operationName: 'getUserName', raw: userResult.raw, code: 'OFFICIAL_JAVA_USER_SYNC_FAILURE'
-                });
+            // A normal ready row may be stale. Only skip the sync directly
+            // after a successful check in the current dashboard session.
+            if (!parameters.justPrepared) {
+                const userResult = await invoke('getUserName', getUserValues(parameters, true));
+                if (parameters.prepareOnly) return userResult;
+                if (parameters.strictAccountSync === true
+                    && (userResult.code !== OFFICIAL_SUCCESS || userResult.succ !== true)) return userResult;
+                if (userResult.code === OFFICIAL_FAILURE) {
+                    throw new OfficialJavaResponseError(javaUrlDecode(userResult.message), {
+                        operationName: 'getUserName', raw: userResult.raw, code: 'OFFICIAL_JAVA_USER_SYNC_FAILURE'
+                    });
+                }
             }
 
             const operationName = javaNonEmpty(parameters.trainOrExam) && parameters.trainOrExam === 'exam'
@@ -112,6 +114,7 @@ export function createNewTrainingAdapter(options = {}) {
         },
         async commonReturnTeacherBaseInfo(parameters) {
             const teacherResult = await invoke('getLoginTeacherName', { u: parameters.loginName });
+            if (parameters.prepareOnly) return teacherResult;
             const students = parameters.studentList;
             if (parameters.accountWasReady !== true
                 && students !== null && students !== undefined && students.length !== 0) {

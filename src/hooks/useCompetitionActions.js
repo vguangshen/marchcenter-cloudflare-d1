@@ -34,7 +34,7 @@ export function useCompetitionActions({
     token,
     currentUser,
     setLinks,
-    studentAccountsByCard,
+    preparation,
     setStudentAccountsByCard,
     trackAgentTaskReturn,
     refreshAgentTaskScore,
@@ -154,7 +154,7 @@ export function useCompetitionActions({
                 fallback: '恢复班级失败', retry: 0, timeoutMs: 60_000
             });
             updateClassRemoval(link.id, 0);
-            notify('已恢复，下次进入会自动重新建班', 'success');
+            notify('已恢复，可重新进入平台', 'success');
         } catch (error) {
             notify(error.message || '恢复班级失败', 'error');
         } finally {
@@ -182,6 +182,10 @@ export function useCompetitionActions({
             if (localStorage.getItem('authToken') !== token) return;
             const repaired = Array.isArray(result?.repaired) ? result.repaired : [];
             const failed = Array.isArray(result?.failed) ? result.failed : [];
+            if (Number(link.has_executed)) {
+                for (const target of repaired) preparation?.record(link, target.loginRole, target.studentIndex, true);
+                for (const target of failed) preparation?.record(link, target.loginRole, target.studentIndex, false);
+            }
             const teacherReady = repaired.some(target => target.loginRole === 'teacher');
             const studentIndexes = new Set(repaired.filter(target => target.loginRole === 'student').map(target => target.studentIndex));
             setLinks(previous => previous.map(item => item.id === link.id
@@ -247,12 +251,13 @@ export function useCompetitionActions({
         let launchController;
         let windowMonitor;
         const eventEntryLabel = loginRole === 'teacher' ? '教师端' : '学生端';
+        const ordinary = !competitionEventId && !scoreDetails && loginRole !== 'expert' && link.ssoMethod !== 'paasV2';
         const openLaunchWindow = () => {
             const opened = window.open('about:blank', '_blank');
             if (!opened) throw new Error('浏览器阻止了新窗口，请允许本站打开弹窗后重试');
             try { opened.opener = null; } catch { /* best effort */ }
             try {
-                renderLaunchWindow(opened, {
+                if (!ordinary) renderLaunchWindow(opened, {
                     title: competitionEventId ? `正在打开${eventEntryLabel}` : scoreDetails ? '正在打开得分详情' : loginRole === 'expert' ? '正在进入评委端' : '正在进入竞赛平台',
                     message: competitionEventId ? '正在校验本次竞赛的班级和账号…' : scoreDetails ? '正在确认大渔工坊的任务状态…' : loginRole === 'expert'
                         ? '正在绑定所选学生并获取评委票据…'
@@ -315,17 +320,6 @@ export function useCompetitionActions({
             }
             if (competitionEventId || link.ssoMethod || link.ssoConfigId) {
                 const isAdditionalStudent = Number.isInteger(Number(studentIndex)) && Number(studentIndex) > 1;
-                const accountAlreadyReady = isAdditionalStudent
-                    ? (studentAccountsByCard[String(link.id)] || []).some(account => (
-                        Number(account.studentIndex) === Number(studentIndex)
-                        && Boolean(Number(account.platformReady))
-                    ))
-                    : loginRole === 'teacher' ? Boolean(link.teacherReady) : Boolean(link.studentReady);
-                const manualCredentialEnabled = link.manualCredentialEnabled === true
-                    || Number(link.manualCredentialEnabled) === 1;
-                const needsPasswordRestore = Boolean(
-                    manualCredentialEnabled && link.restoreOriginalPasswordBeforeSso && link.manualCredentialActive
-                );
                 launchWindow = openLaunchWindow();
                 if (scoreDetails) {
                     const result = await refreshAgentTaskScore(link);
@@ -337,20 +331,22 @@ export function useCompetitionActions({
                     }
                     if (launchWindow.closed) throw new Error('详情窗口已被关闭，请重试');
                 }
-                if (!competitionEventId && (!accountAlreadyReady || needsPasswordRestore)) {
-                    setCreatePanel({
-                        visible: true, step: 1, title: link.title,
-                        message: '正在检查平台连接…', error: null, linkId: link.id
-                    });
-                }
                 launchController = new AbortController();
                 windowMonitor = window.setInterval(() => {
                     if (launchWindow.closed || localStorage.getItem('authToken') !== token) launchController.abort();
                 }, 500);
+                const readiness = ordinary && preparation
+                    ? await preparation.beforeLaunch(link, loginRole, studentIndex) : null;
+                if (launchWindow.closed) return;
+                if (localStorage.getItem('authToken') !== token) {
+                    launchWindow.close();
+                    return;
+                }
                 const data = await api.stream('/sso/execute/stream', {
                     method: 'POST',
                     body: JSON.stringify(competitionEventId ? { competitionId: link.id, competitionEventId } : {
                         competitionId: link.id,
+                        ...readiness,
                         method: link.ssoMethod || null,
                         configId: link.ssoConfigId || null,
                         context: { loginRole, studentIndex }
@@ -359,13 +355,6 @@ export function useCompetitionActions({
                     timeoutMs: SSO_LAUNCH_TIMEOUT_MS + SSO_RESPONSE_GRACE_MS,
                     fallback: 'SSO 执行失败',
                     retry: 0
-                }, ({ event, data: eventData }) => {
-                    if (competitionEventId || event !== 'stage' || !eventData?.stage) return;
-                    const step = { check_connection: 1, check_class: 2, create_account: 3, prepare_entry: 4 }[eventData.stage];
-                    if (!step) return;
-                    setCreatePanel(previous => ({
-                        ...previous, step, message: eventData.message || previous.message
-                    }));
                 });
                 window.clearInterval(windowMonitor);
                 if (localStorage.getItem('authToken') !== token) {
@@ -379,6 +368,7 @@ export function useCompetitionActions({
                     else navigateLaunchWindow(launchWindow, data.redirectUrl);
                     return true;
                 }
+                if (ordinary) preparation?.record(link, loginRole, studentIndex, true);
                 if (!isAdditionalStudent) {
                     const readyField = loginRole === 'teacher' ? 'teacherReady' : 'studentReady';
                     setLinks(previous => previous.map(item => item.id === link.id
@@ -422,6 +412,13 @@ export function useCompetitionActions({
             if (competitionEventId) {
                 if (localStorage.getItem('authToken') === token) notify(error.message || `进入${eventEntryLabel}失败，请重试`, 'error');
                 return false;
+            }
+            if (ordinary) {
+                if (localStorage.getItem('authToken') === token) {
+                    if (launchWindow) preparation?.record(link, loginRole, studentIndex, false);
+                    notify(error.message || '进入平台失败，请重试', 'error');
+                }
+                return;
             }
             setCreatePanel(previous => ({
                 ...previous,

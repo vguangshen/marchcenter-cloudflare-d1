@@ -193,7 +193,7 @@ export function createBaseSoapAdapter(options) {
             && values.maxRunYear !== undefined && values.maxRunYear !== null) {
             normalizeInt(values.maxRunYear, 'maxRunYear');
         }
-        const group = await ensureGroup(values);
+        const group = await ensureGroup(values, values.prepareOnly);
         if (group.status === 'failure') return group.result;
 
         const existenceResponse = await call('IsStuExisted', { accountList: [values.loginName] });
@@ -216,7 +216,9 @@ export function createBaseSoapAdapter(options) {
         ));
         const mutation = parseAccountMutation('AddStudent', mutationResponse);
         if (mutation.status === 'failure') return mutation.result;
-        if (!mutation.accounts.includes(values.loginName)) return mutation.result;
+        if (!mutation.accounts.includes(values.loginName)) {
+            return values.prepareOnly ? failedContestOperation('AddStudent', mutation.result) : mutation.result;
+        }
         return successResult();
     }
 
@@ -289,6 +291,8 @@ export function createBaseSoapAdapter(options) {
     }
 
     async function ticketAfterCheck(check, values) {
+        // The student has a separate preparation job and readiness record.
+        if (values.prepareOnly) return check({ ...values, studentList: [] }, true);
         const result = await check(values);
         if (result.code !== OFFICIAL_SUCCESS) return result;
         return ticketBuilder({

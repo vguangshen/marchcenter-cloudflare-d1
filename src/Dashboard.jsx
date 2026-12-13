@@ -27,6 +27,7 @@ import { THEMES } from './constants/themes';
 import { IMMERSIVE_WALLPAPERS } from './constants/immersiveWallpapers';
 import { prefersReducedMotion } from './utils/motionPreferences';
 import { isCardExpired } from './utils/permissionTime';
+import { useAccountPreparation } from './hooks/useAccountPreparation';
 import { useCompetitionActions } from './hooks/useCompetitionActions';
 import { useCompetitionCatalog } from './hooks/useCompetitionCatalog';
 import { useAgentTaskResults } from './hooks/useAgentTaskResults';
@@ -167,7 +168,7 @@ export default function Dashboard({ auth, site, appearance }) {
     const [aiConfig, setAiConfig] = useState(DEFAULT_AI_CONFIG);
 
     const {
-        links, setLinks, linksPhase, linksLoadedForSession, linksLoadError,
+        links, setLinks, linksPhase, linksLoadedForSession, openedAtLogin, linksLoadError,
         studentAccountsByCard, setStudentAccountsByCard, studentAccountsLoadError,
         fetchLinks, fetchStudentAccounts, completeLinksReveal, resetCompetitionCatalog
     } = useCompetitionCatalog({
@@ -205,6 +206,12 @@ export default function Dashboard({ auth, site, appearance }) {
         // task they just worked on and make it glow.
         void spotlightAgentTask(task.id, { center: true });
     }, [authStatus, links, linksLoadedForSession, linksPhase, refreshReturnedAgentTask, spotlightAgentTask]);
+    const [dashboardNow, setDashboardNow] = useState(() => Date.now());
+    const { queue: preparation, states: preparationStates } = useAccountPreparation({
+        token: authStatus === 'authenticated' && linksLoadedForSession ? token : null,
+        role: currentUserRole, opened: openedAtLogin, links, accounts: studentAccountsByCard,
+        now: dashboardNow, setLinks, setAccounts: setStudentAccountsByCard
+    });
     const {
         createPanel, setCreatePanel, creatingStudentCardId, deletingStudentKey,
         classActionKey, openingCompetitionKeys, repairFailuresByCard,
@@ -215,7 +222,7 @@ export default function Dashboard({ auth, site, appearance }) {
         token,
         currentUser,
         setLinks,
-        studentAccountsByCard,
+        preparation,
         setStudentAccountsByCard,
         trackAgentTaskReturn,
         refreshAgentTaskScore,
@@ -295,7 +302,7 @@ export default function Dashboard({ auth, site, appearance }) {
     // 📢 公告状态管理
     const [isAnnouncementVisible, setIsAnnouncementVisible] = useState(true);
     const [isAnnouncementClosing, setIsAnnouncementClosing] = useState(false);
-    const [dashboardNow, setDashboardNow] = useState(() => Date.now());
+
     const serverTimeOffsetRef = useRef(0);
     const announcementCloseAnimationTimerRef = useRef(null);
 
@@ -1213,6 +1220,7 @@ export default function Dashboard({ auth, site, appearance }) {
                                                             <Suspense fallback={<CardLoadingNotice />}>
                                                                 <ContestCard
                                                                     now={dashboardNow}
+                                                                    preparationState={preparationStates[link.id] || 'idle'}
                                                                     link={link} isAdmin={isAdmin} userRole={currentUser?.role} overrideTime={link._overrideTime}
                                                                     onEdit={(l)=>{setEditingLink(l); setIsModalOpen(true);}}
                                                                     onDelete={handleDelete}

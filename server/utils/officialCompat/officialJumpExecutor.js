@@ -91,7 +91,7 @@ function safeMetadata({ method, serviceName, baseUrl, commonMethod, error }) {
     };
 }
 
-function assertSuccessfulResult(result, metadata) {
+function assertSuccessfulResult(result, metadata, prepareOnly) {
     if (!result || typeof result !== 'object' || Number(result.code) !== 10000 || result.succ !== true) {
         throw new OfficialJumpExecutionError('official-compat 返回非成功 Result', {
             code: 'OFFICIAL_JUMP_RESULT_FAILURE',
@@ -104,6 +104,7 @@ function assertSuccessfulResult(result, metadata) {
             }
         });
     }
+    if (prepareOnly) return null;
     if (typeof result.data !== 'string' || result.data.length === 0) {
         throw new OfficialJumpExecutionError('official-compat 成功 Result 缺少登录 data', {
             code: 'OFFICIAL_JUMP_DATA_MISSING',
@@ -178,6 +179,8 @@ export async function executeOfficialJump(config, context = {}, dependencies, { 
             parameters,
             url: baseUrl,
             ...(strictAccountSync && method === 'java' ? { strictAccountSync } : {}),
+            ...(context.prepareOnly ? { prepareOnly: true } : {}),
+            ...(context.justPrepared && parameters.accountWasReady ? { justPrepared: true } : {}),
             adapterOptions: {
                 fetchImplementation: dependencies.fetchImplementation,
                 tokenStore: dependencies.tokenStore,
@@ -186,7 +189,8 @@ export async function executeOfficialJump(config, context = {}, dependencies, { 
                 maxResponseBytes: dependencies.maxResponseBytes
             }
         });
-        const resultData = assertSuccessfulResult(result, metadata);
+        const resultData = assertSuccessfulResult(result, metadata, context.prepareOnly);
+        if (context.prepareOnly) return { success: true };
         await reportStage('check_class', '远端班级检查已成功完成');
         await reportStage('create_account', '远端账号检查与必要创建已成功完成');
         const redirectUrl = method === 'java'
