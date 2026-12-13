@@ -9,7 +9,8 @@ import { THEMES } from '../../constants/themes';
 import { SYSTEM_ICONS } from '../../constants/icons';
 import { GLASS_INPUT, DEFAULT_PROMPT_TEMPLATE } from '../../constants/config';
 import { api } from '../../utils/api';
-import { notify } from '../../utils/uiFeedback';
+import { isItmcOfficial } from '../../utils/cardPreparation';
+import { notify, confirmAction } from '../../utils/uiFeedback';
 import { getNowString, incrementPermissionTime, inputTimeFromStored, storedTimeFromInput } from '../../utils/permissionTime';
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
@@ -49,7 +50,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
         accountPasswordColumn: '',
         accountPasswordAlgorithm: '',
         manualCredentialEnabled: false,
-        restoreOriginalPasswordBeforeSso: false,
+        restoreOriginalPasswordBeforeSso: true,
         restoreOriginalPasswordCiphertext: '',
         hasRestoreOriginalPasswordCiphertext: false,
         adminEntryEnabled: false,
@@ -131,6 +132,35 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
         formData.adminEntryUsername && (formData.adminEntryPassword || formData.hasAdminEntryPassword)
     )));
 
+    const [check, setCheck] = useState(null);
+    const testing = ['new', 'queued', 'checking', 'testing', 'recovering'].includes(check?.ssoCheckState);
+    const canCheck = supportsManualCredentials && !isItmcOfficial(formData);
+    const checkLabel = {
+        required: '需要恢复原密码', compatible: '修改密码后仍可免密登录',
+        uncertain: '未能确认，保留原设置', cleanup: '测试班级待清理', partial: '仅检测入口'
+    }[check?.ssoCheckState];
+    useEffect(() => { setCheck(initialData || null); }, [initialData, isOpen]);
+    useEffect(() => {
+        if (!testing || !isOpen || !initialData?.id) return;
+        let active = true;
+        const timer = setInterval(async () => {
+            try {
+                const status = await api.get('/competitions/' + initialData.id + '/check-sso', { retry: 0 });
+                if (!active) return;
+                setCheck(status);
+                setFormData(prev => ({ ...prev, restoreOriginalPasswordBeforeSso: Boolean(status.restoreOriginalPasswordBeforeSso) }));
+            } catch { clearInterval(timer); }
+        }, 3500);
+        return () => { active = false; clearInterval(timer); };
+    }, [testing, initialData, isOpen]);
+    const retest = async () => {
+        if (!await confirmAction({ title: '重新检测免密登录', message: '使用已保存的配置创建临时班级和账号，验证跳转、改密、恢复与删班。检测结论明确时将自动更新恢复选项。', confirmText: '开始检测' })) return;
+        try {
+            await api.post('/competitions/' + initialData.id + '/check-sso', {}, { retry: 0 });
+            setCheck({ ssoCheckState: 'queued' });
+        } catch (error) { notify(error.message, 'error'); }
+    };
+
     const fileInputRef = useRef(null);
 
     useEffect(() => {
@@ -164,7 +194,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                 accountPasswordColumn: data.accountPasswordColumn || '',
                 accountPasswordAlgorithm: data.accountPasswordAlgorithm || '',
                 manualCredentialEnabled: data.manualCredentialEnabled === true || Number(data.manualCredentialEnabled) === 1,
-                restoreOriginalPasswordBeforeSso: Boolean(data.restoreOriginalPasswordBeforeSso),
+                restoreOriginalPasswordBeforeSso: !data.id || Boolean(Number(data.restoreOriginalPasswordBeforeSso)),
                 restoreOriginalPasswordCiphertext: data.restoreOriginalPasswordCiphertext || '',
                 hasRestoreOriginalPasswordCiphertext: Boolean(data.hasRestoreOriginalPasswordCiphertext),
                 adminEntryEnabled: data.adminEntryEnabled === true || Number(data.adminEntryEnabled) === 1,
@@ -967,6 +997,24 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                             </div>
                         )}
 
+                        {canCheck && (
+                            <section aria-live="polite" className="rounded-xl border border-indigo-100 bg-indigo-50/60 px-4 py-3">
+                                <div className="flex items-center justify-between gap-3">
+                                    <h4 className="flex items-center gap-2 text-xs font-black text-indigo-900">
+                                        {testing && <Loader2 className="h-4 w-4 animate-spin" />}
+                                        {testing ? '正在检测免密登录' : checkLabel || '免密登录检测'}
+                                    </h4>
+                                    {initialData?.id && !testing && check?.ssoCheckState !== 'cleanup' && (
+                                        <button type="button" onClick={retest} className="rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-indigo-700 shadow-sm">重新检测</button>
+                                    )}
+                                </div>
+                                <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                                    {testing ? '正在使用独立测试账号，完成后自动更新结果。' : check?.ssoCheckNote ||
+                                        '新卡片保存后自动检测。配置好提密和删班后，系统会用临时账号验证跳转、改密和恢复，再清理测试班级。'}
+                                </p>
+                            </section>
+                        )}
+
                         {supportsManualCredentials && (
                             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
                                 <label className="flex cursor-pointer items-center justify-between gap-4">
@@ -1093,7 +1141,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                         <label className="flex cursor-pointer items-center justify-between gap-3">
                                             <span className="min-w-0">
                                                 <span className="block text-[10px] font-bold text-slate-700">提取密码后自动恢复免密登录</span>
-                                                <span className="block truncate text-[10px] text-slate-400">未手动填写时，首次提取会自动备份并回填原始密文</span>
+                                                <span className="block truncate text-[10px] text-slate-400">优先恢复该教师首次提取前的备份，检测不确定时保留当前设置</span>
                                             </span>
                                             <input
                                                 type="checkbox"
@@ -1297,7 +1345,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                             };
                             onSave(payload);
                         }}
-                        disabled={!canSave}
+                        disabled={!canSave || testing}
                         className="edit-competition-save mc-button mc-button--primary"
                     >
                         <Save className="mr-2 h-4 w-4" /> 保存

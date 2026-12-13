@@ -56,7 +56,7 @@ export function isTimeRuleActive(rule, now = new Date()) {
 
 export async function assertCompetitionAccess(user, competitionId, { assignedStudentEntry = false } = {}) {
     const [[competition]] = await pool.query(
-        'SELECT id, unlock_time AS unlockTime, lock_time AS lockTime FROM competitions WHERE id = ? LIMIT 1',
+        'SELECT id, unlock_time AS unlockTime, lock_time AS lockTime, sso_check_state AS checkState FROM competitions WHERE id = ? LIMIT 1',
         [competitionId]
     );
     if (!competition) {
@@ -65,6 +65,9 @@ export async function assertCompetitionAccess(user, competitionId, { assignedStu
         throw error;
     }
     const role = normalizeRole(user?.role);
+    if (role !== ROLES.SUPER_ADMIN && ['new', 'testing'].includes(competition.checkState)) {
+        throw Object.assign(new Error('卡片检测中'), { status: 409 });
+    }
     if (role !== ROLES.SUPER_ADMIN && !isTimeRuleActive(competition)) {
         const error = new Error('该竞赛当前不在允许访问时间内');
         error.status = 403;

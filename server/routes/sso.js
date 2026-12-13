@@ -331,7 +331,7 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
             && restoreCard?.restoreOriginalPasswordBeforeSso
         ) {
             const [pendingRows] = await pool.query(
-                `SELECT 1 FROM user_manual_teacher_credentials
+                `SELECT username, saved_original FROM user_manual_teacher_credentials
                  WHERE user_id = ? AND competition_id = ? LIMIT 1`,
                 [req.user.id, competitionId]
             );
@@ -343,6 +343,9 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
                     studentIndex: null
                 };
                 const target = buildManualCredentialTarget(effectiveConfig, restoreContext);
+                if (target.username !== pendingRows[0].username) {
+                    throw Object.assign(new Error('教师账号已变化，无法恢复旧账号密码'), { status: 409 });
+                }
                 const accountApiConfig = await readAccountManagementConfig(restoreCard.accountApiId || '');
                 if (!accountApiConfig) {
                     const error = new Error('无法恢复免密登录：竞赛卡片绑定的账号管理 API 不可用');
@@ -359,7 +362,7 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
                     restoreCard.accountUsernameColumn,
                     restoreCard.accountPasswordColumn,
                     restoreCard.accountPasswordAlgorithm,
-                    restoreCard.restoreOriginalPasswordCiphertext || '',
+                    pendingRows[0].saved_original ? decryptSecretValue(pendingRows[0].saved_original) : restoreCard.restoreOriginalPasswordCiphertext || '',
                     { signal }
                 );
                 await pool.query(
@@ -1024,14 +1027,16 @@ router.post('/manual-credential', authMiddleware, async (req, res) => {
         }
         await pool.query(
             `INSERT INTO user_manual_teacher_credentials
-                (user_id, competition_id, username, login_url, encrypted_password, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                (user_id, competition_id, username, login_url, encrypted_password, saved_original, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
              ON CONFLICT(user_id, competition_id) DO UPDATE SET
                 username = excluded.username,
                 login_url = excluded.login_url,
                 encrypted_password = excluded.encrypted_password,
+                saved_original = CASE WHEN username = excluded.username THEN COALESCE(saved_original, excluded.saved_original) ELSE excluded.saved_original END,
                 updated_at = CURRENT_TIMESTAMP`,
-            [req.user.id, competitionId, credential.username, target.loginUrl, encryptSecretValue(credential.password)]
+            [req.user.id, competitionId, credential.username, target.loginUrl, encryptSecretValue(credential.password),
+                credential.originalPasswordCiphertext ? encryptSecretValue(credential.originalPasswordCiphertext) : null]
         );
         return res.json({
             success: true,

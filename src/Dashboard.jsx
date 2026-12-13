@@ -179,6 +179,12 @@ export default function Dashboard({ auth, site, appearance }) {
     const refreshCompetitionBindings = useCallback(() => {
         if (token && localStorage.getItem('authToken') === token) return fetchLinks({ animate: false });
     }, [fetchLinks, token]);
+    const checksPending = links.some(link => ['new', 'queued', 'testing', 'checking', 'recovering'].includes(link.ssoCheckState));
+    useEffect(() => {
+        if (!checksPending || !token) return;
+        const timer = setInterval(() => { if (!document.hidden) void refreshCompetitionBindings(); }, 10000);
+        return () => clearInterval(timer);
+    }, [checksPending, refreshCompetitionBindings, token]);
     const { spotlightId: spotlightAgentTaskId, spotlightAgentTask } = useAgentTaskSpotlight();
     const {
         agentScoreStates, refreshAgentTaskScore, refreshReturnedAgentTask, trackAgentTaskReturn, handleResetAgentTask
@@ -770,7 +776,10 @@ export default function Dashboard({ auth, site, appearance }) {
         if (!token) return notify('请先登录', 'warning');
         try {
             if (editingLink) await api.put(`/competitions/${editingLink.id}`, data, { fallback: '保存失败' });
-            else await api.post('/competitions', data, { fallback: '保存失败' });
+            else {
+                const saved = await api.post('/competitions', data, { fallback: '保存失败' });
+                if (saved?.ssoCheckState === 'new') notify('卡片已进入检测阶段，可在编辑卡片中查看结果', 'success');
+            }
             setIsModalOpen(false); setEditingLink(null); await fetchLinks();
         } catch (e) { notify(e.message, 'error'); }
     };

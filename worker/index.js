@@ -25,6 +25,7 @@ import ticketRoutes from '../server/routes/tickets.js';
 import supportChatRoutes from '../server/routes/supportChat.js';
 import { cleanDeletedUserAttachments, isAttachmentForm, MAX_ATTACHMENT_REQUEST_BYTES } from '../server/utils/privateAttachments.js';
 import { syncLatestBingWallpaper } from '../server/services/wallpaperService.js';
+import { drainCardChecks } from '../server/services/cardChecks.js';
 import { EXPIRY_CLEANUP_CRON, runCompetitionExpiryCleanup } from '../server/services/competitionExpiryCleanup.js';
 import { pruneAccountClassDeletions, runAccountClassDeletions } from '../server/services/accountClassCleanup.js';
 import systemLogRoutes from '../server/routes/systemLogs.js';
@@ -64,7 +65,8 @@ app.get('/api/ready', async (_req, res) => {
     res.setHeader('CDN-Cache-Control', 'no-store');
     try {
         await pool.query(`SELECT EXISTS (SELECT 1 FROM users),
-            EXISTS (SELECT 1 FROM competitions), EXISTS (SELECT 1 FROM user_agent_task_results),
+            EXISTS (SELECT sso_check_state FROM competitions), EXISTS (SELECT saved_original FROM user_manual_teacher_credentials),
+            EXISTS (SELECT 1 FROM user_agent_task_results),
             EXISTS (SELECT catalog_generation FROM paas_v2_platforms),
             EXISTS (SELECT 1 FROM revoked_sessions), EXISTS (SELECT 1 FROM support_tickets),
             EXISTS (SELECT 1 FROM support_ticket_messages), EXISTS (SELECT 1 FROM support_ticket_attachments),
@@ -349,7 +351,8 @@ export default {
                 // Classes of deleted accounts, then classes whose access ended.
                 const jobs = [
                     ['删除账号后清理班级', () => runAccountClassDeletions()],
-                    ['到期清理班级', () => runCompetitionExpiryCleanup({ now: controller.scheduledTime || Date.now() })]
+                    ['到期清理班级', () => runCompetitionExpiryCleanup({ now: controller.scheduledTime || Date.now() })],
+                    ['卡片免密检测', drainCardChecks]
                 ];
                 let failure = null;
                 for (const [name, job] of jobs) {

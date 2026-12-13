@@ -350,6 +350,29 @@ function buildClassDeletePayload(config, { databaseName, className, system, plat
     };
 }
 
+// A test class may use a separate membership table. Always remove the exact
+// synthetic student too, and preview the same filters before each mutation.
+export async function testClassRows(rawConfig, options, dryRun = true) {
+    const { className, teacher, student } = options;
+    if (!/^mct[a-f0-9]{16}$/.test(className) || teacher.username !== className || student !== 'mcs' + className.slice(3)) {
+        throw new Error('无效的临时账号');
+    }
+    const config = normalizeAccountManagementConfig(rawConfig, { requireEndpoint: true });
+    const payload = buildClassDeletePayload(config, options);
+    payload.operations.splice(2, 0, { table: teacher.table, where: [{ column: teacher.column, value: student }] });
+    const { data } = await requestAccountManagementApi(config, '/api/v1/db/delete', {
+        method: 'POST', payload: { ...payload, dryRun }
+    });
+    if (data.success !== true || data.dryRun !== dryRun || !Array.isArray(data.results)
+        || data.results.length !== payload.operations.length) throw new Error('未确认检测班级操作');
+    return data.results.map((row, i) => {
+        const count = row.DeletedRows ?? row.deletedRows;
+        if ((row.Table ?? row.table) !== payload.operations[i].table || !Number.isSafeInteger(count)
+            || count < 0 || count > (i === 0 ? 2 : 1)) throw new Error('检测班级范围异常');
+        return count;
+    });
+}
+
 /**
  * 事务删除平台数据库中的班级及其关联行。执行端按 MarchCenter 编排的通用
  * db/delete 操作执行（子表按 class_id 匹配班级名子查询，班级行按名字精确删）。

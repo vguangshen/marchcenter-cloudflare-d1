@@ -11,7 +11,35 @@ import { isClassDeleteMappingReady, normalizeClassDeleteMapping } from '../utils
 import { attachAgentTaskModules, competitionDependentTables } from '../utils/paasV2Platforms.js';
 import { attachCompetitionMaintenance } from '../utils/competitionMaintenance.js';
 
+import { checkable, startCardCheck } from '../services/cardChecks.js';
+
 const router = express.Router();
+const busy = "sso_check_state IN ('new','testing','queued','checking','recovering')";
+async function assertEditable(ids) {
+    const [[row]] = await pool.query(`SELECT id FROM competitions WHERE id IN (SELECT value FROM json_each(?))
+        AND ${busy} LIMIT 1`, [JSON.stringify(ids.map(Number))]);
+    if (row) throw Object.assign(new Error('卡片正在检测，请完成后再操作'), { status: 409 });
+}
+
+router.get('/:id/check-sso', authMiddleware, adminOnly, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const [[row]] = await pool.query(`SELECT sso_check_state AS ssoCheckState, sso_check_note AS ssoCheckNote,
+        sso_check_at AS ssoCheckAt, restore_original_password_before_sso AS restoreOriginalPasswordBeforeSso
+        FROM competitions WHERE id=?`, [req.params.id]);
+    if (!row) return res.status(404).json({ error: '卡片不存在' });
+    return res.json(row);
+});
+
+router.post('/:id/check-sso', authMiddleware, adminOnly, async (req, res) => {
+    const id = Number(req.params.id);
+    const [[card]] = await pool.query('SELECT sso_method AS ssoMethod, category FROM competitions WHERE id=?', [id]);
+    if (!card || !checkable(card)) return res.status(409).json({ error: '该卡片不在检测范围' });
+    const [result] = await pool.query(`UPDATE competitions SET sso_check_state='queued', sso_check_note=NULL,
+        sso_check_at=CURRENT_TIMESTAMP WHERE id=? AND NOT COALESCE(${busy},0) AND COALESCE(sso_check_state,'')!='cleanup'`, [id]);
+    if (!result.affectedRows) return res.status(409).json({ error: '正在检测或上次测试班级未清理' });
+    startCardCheck(id);
+    return res.json({ success: true });
+});
 
 // Card-editing configuration that only the super administrator's editor uses.
 // Other roles open cards through server-side lookups and never need it.
@@ -208,6 +236,7 @@ router.get("/", authMiddleware, async (req, res) => {
         const restricted = normalizeRole(req.user.role) !== ROLES.SUPER_ADMIN;
         const query = `
                 SELECT
+                    ${restricted ? '' : 'c.sso_check_state AS ssoCheckState, c.sso_check_note AS ssoCheckNote, c.sso_check_at AS ssoCheckAt,'}
                     c.id, c.title, c.subtitle, c.url, c.category, c.status_text AS statusText,
                     c.description, c.color, c.custom_icon AS customIcon, c.logo_background AS logoBackground, c.card_style AS cardStyle,
                     c.unlock_time AS unlockTime, c.lock_time AS lockTime, c.custom_prompt AS customPrompt,
@@ -271,6 +300,7 @@ router.get("/", authMiddleware, async (req, res) => {
                       AND NULLIF(result.task_id, '') IS NULLIF(c.paas_v2_plug_flag, '')
                       AND result.answer_type = ?
                       AND NULLIF(result.software_unique, '') IS NULLIF(c.paas_v2_software_unique, '')
+                ${restricted ? "WHERE COALESCE(c.sso_check_state,'') NOT IN ('new','testing')" : ''}
                 ORDER BY c.id DESC
             `;
         const [rows] = await pool.query(query, [
@@ -384,7 +414,8 @@ router.post('/batch-paas-v2', authMiddleware, adminOnly, async (req, res) => {
 });
 
 router.post("/", authMiddleware, adminOnly, async (req, res) => {
-    const d = req.body;
+    const d = { restoreOriginalPasswordBeforeSso: true, ...req.body };
+    const stage = checkable(d) ? 'new' : null;
     try {
         const times = parseAccessWindow(d);
         const accountDb = accountDatabaseSelection(d);
@@ -397,17 +428,19 @@ router.post("/", authMiddleware, adminOnly, async (req, res) => {
             'crossBorderCommerce', 'enterpriseManagement'].includes(d.ssoMethod)
             && [1, 2, 3].includes(Number(d.classType)) ? Number(d.classType) : null;
         const [result] = await pool.query(
-            `INSERT INTO competitions (title, subtitle, url, category, status_text, description, color, custom_icon, logo_background, card_style, unlock_time, lock_time, custom_prompt, sso_config_id, sso_method, class_type, account_api_id, account_db_provider, account_db_name, account_table_name, account_username_column, account_password_column, account_password_algorithm, manual_credential_enabled, restore_original_password_before_sso, restore_original_password_ciphertext, admin_entry_enabled, admin_entry_credentials, class_delete_mapping, paas_v2_plug_flag, paas_v2_answer_type, paas_v2_software_unique, paas_v2_cover, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+            `INSERT INTO competitions (title, subtitle, url, category, status_text, description, color, custom_icon, logo_background, card_style, unlock_time, lock_time, custom_prompt, sso_config_id, sso_method, class_type, account_api_id, account_db_provider, account_db_name, account_table_name, account_username_column, account_password_column, account_password_algorithm, manual_credential_enabled, restore_original_password_before_sso, restore_original_password_ciphertext, admin_entry_enabled, admin_entry_credentials, class_delete_mapping, paas_v2_plug_flag, paas_v2_answer_type, paas_v2_software_unique, paas_v2_cover, sso_check_state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
             [
                 d.title, d.subtitle, d.url, d.category, d.statusText, d.description, d.color, d.customIcon,
                 d.logoBackground || 'transparent',
                 cardStyleOf(d.cardStyle),
                 times.unlockTime,
                 times.lockTime,
-                d.customPrompt, effectiveSsoConfigId, d.ssoMethod || null, classType, accountDb.apiId, accountDb.provider, accountDb.name, accountDb.table, accountDb.usernameColumn, accountDb.passwordColumn, accountDb.passwordAlgorithm, accountDb.manualCredentialEnabled, accountDb.restoreOriginalPasswordBeforeSso, storedRestoreCiphertext, adminEntry.enabled, adminEntry.encrypted, classDeleteSelection(d), d.paasV2PlugFlag || null, d.ssoMethod === 'paasV2' ? PAAS_V2_ANSWER_TYPE : d.paasV2AnswerType || null, d.paasV2SoftwareUnique || null, d.paasV2Cover || null
+                d.customPrompt, effectiveSsoConfigId, d.ssoMethod || null, classType, accountDb.apiId, accountDb.provider, accountDb.name, accountDb.table, accountDb.usernameColumn, accountDb.passwordColumn, accountDb.passwordAlgorithm, accountDb.manualCredentialEnabled, accountDb.restoreOriginalPasswordBeforeSso, storedRestoreCiphertext, adminEntry.enabled, adminEntry.encrypted, classDeleteSelection(d), d.paasV2PlugFlag || null, d.ssoMethod === 'paasV2' ? PAAS_V2_ANSWER_TYPE : d.paasV2AnswerType || null, d.paasV2SoftwareUnique || null, d.paasV2Cover || null, stage
             ]
         );
+        if (stage) startCardCheck(result.insertId);
         res.json(publicCompetitionMutation(d, {
+            ssoCheckState: stage, restoreOriginalPasswordBeforeSso: accountDb.restoreOriginalPasswordBeforeSso,
             id: result.insertId,
             hasRestoreOriginalPasswordCiphertext: Boolean(storedRestoreCiphertext),
             hasAdminEntryPassword: adminEntry.hasPassword
@@ -424,6 +457,7 @@ router.post("/", authMiddleware, adminOnly, async (req, res) => {
 router.put("/:id", authMiddleware, adminOnly, async (req, res) => {
     const d = req.body;
     try {
+        await assertEditable([req.params.id]);
         const times = parseAccessWindow(d);
         const accountDb = accountDatabaseSelection(d);
         const restoreCiphertextInput = restorePasswordCiphertextInput(d);
@@ -488,6 +522,7 @@ router.put("/:id", authMiddleware, adminOnly, async (req, res) => {
 // ==========================================
 router.delete("/:id", authMiddleware, adminOnly, async (req, res) => {
     try {
+        await assertEditable([req.params.id]);
         const [[competition]] = await pool.query('SELECT id FROM competitions WHERE id = ? LIMIT 1', [req.params.id]);
         if (!competition) return res.status(404).json({ error: '竞赛不存在' });
         const statements = [
@@ -517,6 +552,7 @@ router.post("/batch-delete", authMiddleware, adminOnly, async (req, res) => {
             ? [...new Set(req.body.ids.map(Number).filter(value => Number.isSafeInteger(value) && value > 0))]
             : [];
         if (!ids.length) return res.status(400).json({ error: '请提供需要删除的卡片编号' });
+        await assertEditable(ids);
         const params = [JSON.stringify(ids)];
         const selected = 'IN (SELECT value FROM json_each(?))';
         const results = await pool.batch([

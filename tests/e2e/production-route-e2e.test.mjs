@@ -43,14 +43,14 @@ async function execute(competitionId, context = {}, dryRun = false) {
     });
 }
 
-async function seedAccountService() {
+async function seedAccountService(options = {}) {
     const service = normalizeAccountManagementConfig({
         id: 'e2e-account-service',
         name: 'E2E 账号服务',
         enabled: true,
         endpointUrl: 'http://localhost:9001',
         authMode: 'hmac',
-        signingSecret: 'e2e-hmac-signing-secret'
+        signingSecret: 'e2e-hmac-signing-secret', ...options
     });
     await harness.run(
         `INSERT INTO system_configs (config_key, config_value, updated_at)
@@ -1300,6 +1300,37 @@ test('JAVA class remove deletes via the account-management API and marks the car
     assert.equal(Number(rows[0].competition_id), competitionId);
     const cards = await harness.api('/api/competitions');
     assert.equal(Number(cards.data.find(card => card.id === competitionId).classRemoved), 1);
+});
+
+test('card diagnosis uses an isolated teacher, checks the landing pages and never stores the test credential', async () => {
+    const { competitionId } = await routeConfig(officialConfig('java'));
+    const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 3072 });
+    await seedAccountService({ deviceId: 'fixture', databaseConnections: {}, publicKey: publicKey.export({ format: 'jwk' }) });
+    await bindClassDelete(competitionId);
+    await harness.run("UPDATE competitions SET manual_credential_enabled=1, account_password_column='pwd', account_password_algorithm='plain' WHERE id=?", competitionId);
+    const post = () => harness.api('/api/competitions/' + competitionId + '/check-sso', { body: { username: 'not-used' } });
+    await harness.run("UPDATE competitions SET category=' ITMC 官方 ' WHERE id=?", competitionId);
+    assert.equal((await post()).status, 409);
+    assert.equal(harness.platform.state.requests.length, 0);
+    await harness.run("UPDATE competitions SET category='E2E' WHERE id=?", competitionId);
+    const mock = harness.platform;
+    mock.queueJava('teacherIndex', [new Response('安全退出'), new Response('<input type=password>'), new Response('安全退出')]);
+    mock.queueJava('apply', [{ success: true }, { success: true }]);
+    mock.queueJava('issue-credential', { success: true, temporaryPassword: '512345', originalPasswordCiphertext: 'fixture-original' });
+    mock.queueJava('reset-password', { success: true, updated: true });
+    const preview = (dryRun, n) => ({ success: true, dryRun, results: [
+        { Table: 'user_info', DeletedRows: n }, { Table: 'user_info', DeletedRows: n },
+        { Table: 'user_info', DeletedRows: n }, { Table: 'user_class', DeletedRows: n }
+    ] });
+    mock.queueJava('delete', [preview(true, 0), preview(true, 1), preview(false, 1), preview(true, 0)]);
+    assert.equal((await post()).status, 200);
+    const row = await waitFor(async () => (await harness.rows("SELECT * FROM competitions WHERE id=? AND sso_check_note IS NOT NULL", competitionId))[0], 'card result');
+    assert.equal(row.sso_check_state, 'required', row.sso_check_note + operationNames().join(','));
+    assert.equal(row.restore_original_password_before_sso, 1);
+    assert.equal(row.restore_original_password_ciphertext, null);
+    assert.equal((await harness.rows('SELECT * FROM user_manual_teacher_credentials')).length, 0);
+    assert.ok(JSON.stringify(classDeleteRequests()[0].body).includes('mct' + row.sso_check_key));
+    assert.ok(!JSON.stringify(mock.state.requests).includes('not-used'));
 });
 
 test('JAVA class remove cleans up only the server-selected teacher when the class is already gone', async () => {

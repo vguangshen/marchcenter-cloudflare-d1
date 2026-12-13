@@ -110,6 +110,7 @@ export function createMockPlatform() {
             if (!soapAction) {
                 const override = nextOverride(state.javaResponses, operationName);
                 if (override instanceof Error) throw override;
+                if (override instanceof Response) return override;
                 if (override !== undefined) return Response.json(override);
                 if (operationName.toLowerCase() === 'login.aspx'
                     && url.searchParams.get('op') === 'loaduserscore') {
