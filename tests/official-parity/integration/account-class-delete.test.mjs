@@ -96,6 +96,32 @@ test('deletePlatformClass posts the generic db/delete batch and maps success', a
     } finally { restore(); }
 });
 
+test('MCPanel PascalCase rows distinguish class and linked records and supply the batch total', async () => {
+    for (const count of [0, 1]) {
+        const { restore } = stubFetch({ success: true, dryRun: false, results: [
+            { Table: 'user_info', DeletedRows: 3 }, { Table: 'user_class', DeletedRows: count }
+        ] });
+        try {
+            const result = await deletePlatformClass(executorConfig(), { className: 'fixture', mapping: MAPPING });
+            assert.deepEqual(result, { deleted: count > 0, notFound: count === 0, deletedRows: 3 + count });
+        } finally { restore(); }
+    }
+});
+
+test('a missing or invalid class count and a preview never confirm deletion', async () => {
+    for (const response of [
+        {}, { results: [{ Table: 'user_info', DeletedRows: 1 }] },
+        { dryRun: true, results: [{ Table: 'user_class', DeletedRows: 1 }] },
+        ...[null, '', false, -1, 1.5].map(DeletedRows => ({ results: [{ Table: 'user_class', DeletedRows }] }))
+    ]) {
+        const { restore } = stubFetch({ success: true, ...response });
+        try {
+            await assert.rejects(deletePlatformClass(executorConfig(), { className: 'fixture', mapping: MAPPING }),
+                { statusCode: 502, code: 'account_api_invalid_response' });
+        } finally { restore(); }
+    }
+});
+
 test('deletePlatformClass treats a zero-row class match as notFound (idempotent)', async () => {
     const { restore } = stubFetch({ success: true, results: [{ table: 'user_class', deletedRows: 0 }] });
     try {

@@ -357,13 +357,26 @@ export async function deletePlatformClass(rawConfig, options) {
     if (data.success !== true) {
         throw Object.assign(new Error(data.error || '执行端未确认班级删除成功'), { statusCode: 502 });
     }
-    const classTable = options.mapping?.classTable || '';
-    const classDeleted = Number((data.results || [])
-        .find(result => result.table === classTable)?.deletedRows || 0);
+    // MCPanel serializes its .NET result fields as Table / DeletedRows.
+    // Older executors use camelCase. Only an explicit class count can
+    // distinguish a missing class from an unrecognized reply.
+    const results = Array.isArray(data.results) ? data.results : [];
+    const counts = results.map(row => {
+        const count = row?.deletedRows ?? row?.DeletedRows;
+        return typeof count === 'string' && /^\d+$/.test(count) ? Number(count) : count;
+    });
+    const classIndex = results.findLastIndex(row => (row?.table ?? row?.Table) === options.mapping.classTable);
+    const classDeleted = counts[classIndex];
+    if (data.dryRun === true || !Number.isSafeInteger(classDeleted) || classDeleted < 0) {
+        throw accountApiError('执行端未返回有效的班级删除行数，无法确认删除结果，请先核对平台记录',
+            502, 'account_api_invalid_response');
+    }
+    const total = data.deletedRows ?? data.totalDeletedRows;
     return {
         deleted: classDeleted > 0,
         notFound: classDeleted === 0,
-        deletedRows: Number(data.deletedRows || data.totalDeletedRows || 0)
+        deletedRows: Number.isSafeInteger(total) && total >= 0 ? total
+            : counts.reduce((sum, count) => Number.isSafeInteger(count) && count >= 0 ? sum + count : sum, 0)
     };
 }
 

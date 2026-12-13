@@ -119,7 +119,7 @@ export function useCompetitionActions({
             updateClassRemoval(link.id, 1);
             notify(data.deleted
                 ? `班级 ${data.className || ''} 已从平台删除`
-                : '平台班级不存在，卡片已标记为删除', 'success');
+                : '平台未匹配到该班级，卡片已标记为删除', data.deleted ? 'success' : 'warning');
         } catch (error) {
             notify(error.message || '删除班级失败', 'error');
         } finally {

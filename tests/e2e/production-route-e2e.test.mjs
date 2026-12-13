@@ -1301,6 +1301,24 @@ test('JAVA class remove deletes via the account-management API and marks the car
     assert.equal(Number(cards.data.find(card => card.id === competitionId).classRemoved), 1);
 });
 
+test('JAVA class remove leaves local state intact for an unknown result and accepts MCPanel field names', async () => {
+    const { competitionId } = await routeConfig(officialConfig('java'));
+    await seedAccountService();
+    await bindClassDelete(competitionId);
+    await execute(competitionId, { loginRole: 'teacher' });
+    const remove = () => harness.api('/api/sso/class/remove', { body: { competitionId } });
+    harness.platform.queueJava('delete', { success: true, results: [{ Table: 'user_info', DeletedRows: 3 }] });
+    assert.equal((await remove()).status, 502);
+    assert.equal((await statusRows()).length, 1);
+    assert.equal((await harness.rows('SELECT * FROM user_class_removals')).length, 0);
+    harness.platform.queueJava('delete', { success: true, results: [
+        { Table: 'user_info', DeletedRows: 3 }, { Table: 'user_class', DeletedRows: 1 }
+    ] });
+    assert.equal((await remove()).data.deleted, true);
+    assert.equal((await statusRows()).length, 0);
+    assert.equal((await harness.rows('SELECT * FROM user_class_removals')).length, 1);
+});
+
 test('JAVA class remove treats a missing class from the account-management API as idempotent', async () => {
     const { competitionId } = await routeConfig(officialConfig('java'));
     await bindClassDelete(competitionId);
