@@ -362,7 +362,8 @@ export async function testClassRows(rawConfig, options, dryRun = true) {
     payload.operations.splice(2, 0, { table: teacher.table, where: [{ column: teacher.column, value: student }] });
     // If the membership join is unavailable we can still target only the
     // two exact synthetic login names and the exact synthetic class name.
-    if (options.exactOnly) payload.operations.shift();
+    if (options.accountsOnly || options.exactOnly) payload.operations.shift();
+    if (options.accountsOnly) payload.operations.pop();
     const { data } = await requestAccountManagementApi(config, '/api/v1/db/delete', {
         method: 'POST', payload: { ...payload, dryRun }
     });
@@ -371,10 +372,14 @@ export async function testClassRows(rawConfig, options, dryRun = true) {
     const counts = data.results.map((row, i) => {
         const count = row.DeletedRows ?? row.deletedRows;
         if ((row.Table ?? row.table) !== payload.operations[i].table || !Number.isSafeInteger(count)
-            || count < 0 || count > (!options.exactOnly && i === 0 ? 2 : 1)) throw new Error('检测班级范围异常');
+            || count < 0) throw new Error('检测班级回执无效');
         return count;
     });
-    return options.exactOnly ? [0, ...counts] : counts;
+    const normalized = options.accountsOnly ? [0, ...counts, 0] : options.exactOnly ? [0, ...counts] : counts;
+    if (normalized.some((count, i) => count > (i === 0 ? 2 : 1))) {
+        throw Object.assign(new Error('检测班级范围异常'), { previewCounts: dryRun ? normalized : null });
+    }
+    return normalized;
 }
 
 /**

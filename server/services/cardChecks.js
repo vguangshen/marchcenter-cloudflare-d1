@@ -16,6 +16,11 @@ export function checkable(card) {
 
 const labels = { blocked: '入口拒绝', empty: '空白响应', app: '页面需脚本验证', in: '已登录', login: '登录页', unknown: '未能确认', error: '请求异常' };
 function failureReason(error) {
+    if (error?.previewCounts) {
+        const [members, teachers, students, classes] = error.previewCounts;
+        return '已停止批量删除，匹配关联记录 ' + members + '、教师 ' + teachers + '、学生 ' + students + '、班级 ' + classes;
+    }
+    if (['无法确认测试班级与账号', '仍有测试记录', '检测班级回执无效', '未确认检测班级操作'].includes(error?.message)) return error.message;
     const status = Number(error?.upstreamStatus || error?.statusCode || error?.status);
     const reason = {
         account_api_timeout: '账号服务超时', account_api_unreachable: '账号服务连接失败',
@@ -119,11 +124,31 @@ async function inspect(card, recovery) {
             // timeout may mean it has already deleted this temporary group.
             try { return await remove(); } catch { return remove(); }
         }
-        const counts = await preview();
+        let counts;
+        try {
+            counts = await preview();
+        } catch (error) {
+            // An unexpected class size must never trigger a membership-wide
+            // delete. Recover only the two random login names; retain the
+            // class and a review marker if other members or classes exist.
+            const observed = error.previewCounts;
+            if (!observed || observed[1] > 1 || observed[2] > 1) throw error;
+            const accounts = { ...target, accountsOnly: true };
+            const matches = await testClassRows(api, accounts);
+            if (matches.some(Boolean)) {
+                await testClassRows(api, accounts, false);
+                if ((await testClassRows(api, accounts)).some(Boolean)) throw new Error('仍有测试记录');
+            }
+            // After the two exact matches have gone, remove a uniquely
+            // identified class only when the membership check is now empty.
+            if (observed[3] !== 1 || target.exactOnly) throw error;
+            counts = await testClassRows(api, target);
+            if (counts[0] || counts[1] || counts[2]) throw Object.assign(new Error('仍有测试记录'), { previewCounts: counts });
+        }
         if (!counts.some(Boolean)) return { deleted: false };
         if (counts[3] !== 1 || counts[1] !== 1) {
             // No broad join when a class or teacher is already absent.
-            if (counts[0] > 0 && !counts[1] && !counts[2]) throw new Error('无法确认测试班级与账号');
+            if (counts[0] > 0 && !counts[1] && !counts[2]) throw Object.assign(new Error('无法确认测试班级与账号'), { previewCounts: counts });
             target.exactOnly = true;
             await testClassRows(api, target);
         }
@@ -133,7 +158,7 @@ async function inspect(card, recovery) {
     };
     if (recovery) {
         const result = await clear();
-        const previous = (card.previousNote || '').split(' · 删班失败')[0];
+        const previous = (card.previousNote || '').split(' · 删班失败')[0].split(' · 清理待核对')[0];
         const outcome = result.deleted ? '已补删测试班级' : '复核未匹配到测试班级';
         return ['uncertain', [previous, outcome].filter(Boolean).join(' · ')];
     }
@@ -204,7 +229,7 @@ export async function runCardCheck(id, recovery = false) {
     const [[card]] = await pool.query(select + ' WHERE id=?', [id]);
     if (!card) return;
     const [state, note] = await inspect(card, recovery).catch(error => recovery
-        ? ['cleanup', [card.previousNote, '清理待核对 ' + failureReason(error)].filter(Boolean).join(' · ').slice(-350)] : ['uncertain', '入口或清理配置预检失败，未创建账号 ' + failureReason(error)]);
+        ? ['cleanup', [card.previousNote?.split(' · 清理待核对')[0], '清理待核对 ' + failureReason(error)].filter(Boolean).join(' · ').slice(-350)] : ['uncertain', '入口或清理配置预检失败，未创建账号 ' + failureReason(error)]);
     // Never copy the test teacher's password into the real card. Existing
     // issued credentials keep their restore policy until they are consumed.
     const [saved] = await pool.query(`UPDATE competitions SET sso_check_state=?, sso_check_note=?, sso_check_at=CURRENT_TIMESTAMP,

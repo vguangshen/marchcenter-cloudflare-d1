@@ -1346,6 +1346,30 @@ test('card diagnosis uses an isolated teacher, checks the landing pages and neve
     assert.ok(!JSON.stringify(classDeleteRequests().at(-2).body).includes('inSelect'));
 });
 
+test('card diagnosis recovery never deletes additional class members', async () => {
+    const { competitionId } = await routeConfig(officialConfig('java'));
+    await seedAccountService({ deviceId: 'fixture', databaseConnections: {}, publicKey: { kty: 'RSA' } });
+    await bindClassDelete(competitionId);
+    await harness.run("UPDATE competitions SET manual_credential_enabled=1, account_password_column='pwd', account_password_algorithm='plain', sso_check_key='0123456789abcdef', sso_check_state='cleanup_only' WHERE id=?", competitionId);
+    const preview = (dryRun, ...values) => ({ success: true, dryRun, results: values.map((DeletedRows, i) => ({
+        Table: i === 3 ? 'user_class' : 'user_info', DeletedRows
+    })) });
+    harness.platform.queueJava('delete', [
+        preview(true, 5, 1, 1, 1), preview(true, 1, 1), preview(false, 1, 1),
+        preview(true, 0, 0), preview(true, 3, 0, 0, 1)
+    ]);
+    await runExpiryCleanup();
+    const [row] = await harness.rows('SELECT sso_check_state AS state, sso_check_note AS note FROM competitions WHERE id=?', competitionId);
+    assert.equal(row.state, 'cleanup');
+    assert.match(row.note, /关联记录 3/);
+    const requests = classDeleteRequests();
+    assert.equal(requests.length, 5);
+    const mutation = JSON.stringify(requests[2].body);
+    assert.doesNotMatch(mutation, /inSelect|user_class/);
+    assert.match(mutation, /mct0123456789abcdef/);
+    assert.match(mutation, /mcs0123456789abcdef/);
+});
+
 test('JAVA class remove cleans up only the server-selected teacher when the class is already gone', async () => {
     const { competitionId } = await routeConfig({ ...officialConfig('java'), teacherPrefix: 'teacher_' });
     await seedAccountService();
