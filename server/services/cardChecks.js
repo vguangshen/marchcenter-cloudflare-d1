@@ -15,11 +15,23 @@ export function checkable(card) {
 }
 
 const labels = { blocked: '入口拒绝', empty: '空白响应', app: '页面需脚本验证', in: '已登录', login: '登录页', unknown: '未能确认', error: '请求异常' };
+function failureReason(error) {
+    const status = Number(error?.upstreamStatus || error?.statusCode || error?.status);
+    const reason = {
+        account_api_timeout: '账号服务超时', account_api_unreachable: '账号服务连接失败',
+        account_api_invalid_response: '账号服务回执无效', account_not_found: '未匹配账号',
+        OFFICIAL_CLASS_DELETE_FAILED: '平台拒绝删班', OFFICIAL_JUMP_RESULT_FAILURE: '平台拒绝跳转',
+        OFFICIAL_TRANSPORT_REDIRECT_REJECTED: '平台重定向异常'
+    }[error?.code] || '';
+    const numeric = Number(error?.details?.resultCode);
+    return [reason, status >= 400 && status <= 599 ? 'HTTP ' + status : '', numeric ? '平台代码 ' + numeric : '']
+        .filter(Boolean).join(' ');
+}
 const select = `SELECT id, category, url, sso_method AS ssoMethod, sso_config_id AS configId, class_type AS classType,
     account_api_id AS accountApiId, account_db_name AS accountDbName, account_table_name AS accountTableName,
     account_username_column AS accountUsernameColumn, account_password_column AS passwordColumn,
     account_password_algorithm AS algorithm, manual_credential_enabled AS enabled, class_delete_mapping AS mapping,
-    sso_check_key AS checkKey, sso_check_state AS state FROM competitions`;
+    sso_check_key AS checkKey, sso_check_state AS state, sso_check_note AS previousNote FROM competitions`;
 
 // Keys are generated at claim time only. Never accept an identity, URL,
 // password or deletion filter from an administrator's test request.
@@ -68,6 +80,14 @@ async function inspect(card, recovery) {
     }
     let alternate = false;
     let target;
+    const preview = async () => {
+        try { return await testClassRows(api, target); }
+        catch (error) {
+            if (error.statusCode !== 502 || target.exactOnly) throw error;
+            target.exactOnly = true;
+            return testClassRows(api, target);
+        }
+    };
     if (java) {
         let mapping = binding.mapping;
         // Some live-training cards point to an import table or compare a
@@ -86,24 +106,36 @@ async function inspect(card, recovery) {
             teacher: { table: card.accountTableName, column: card.accountUsernameColumn, username: name }
         };
         if (!recovery) {
-            const counts = await testClassRows(api, target);
+            const counts = await preview();
             if (counts.some(Boolean)) return ['uncertain', '检测名称存在冲突，未创建账号'];
         }
     }
     const clear = async () => {
-        if (!java) return deletePlatformClass(config, context, {
-            className: name, teacherUserName: name, studentAccountList: [student]
-        }, deps);
-        const counts = await testClassRows(api, target);
+        if (!java) {
+            const remove = () => deletePlatformClass(config, context, {
+                className: name, teacherUserName: name, studentAccountList: [student]
+            }, deps);
+            // The vendor checks the exact group before each deletion. A
+            // timeout may mean it has already deleted this temporary group.
+            try { return await remove(); } catch { return remove(); }
+        }
+        const counts = await preview();
         if (!counts.some(Boolean)) return { deleted: false };
-        if (counts[3] !== 1 || counts[1] !== 1) throw new Error('无法确认测试班级与账号');
+        if (counts[3] !== 1 || counts[1] !== 1) {
+            // No broad join when a class or teacher is already absent.
+            if (counts[0] > 0 && !counts[1] && !counts[2]) throw new Error('无法确认测试班级与账号');
+            target.exactOnly = true;
+            await testClassRows(api, target);
+        }
         await testClassRows(api, target, false);
         if ((await testClassRows(api, target)).some(Boolean)) throw new Error('仍有测试记录');
-        return { deleted: true };
+        return { deleted: counts[3] === 1, exact: target.exactOnly };
     };
     if (recovery) {
         const result = await clear();
-        return ['uncertain', result.deleted ? '检测中断，已补删测试班级' : '检测中断，未匹配到测试班级，请核对'];
+        const previous = (card.previousNote || '').split(' · 删班失败')[0];
+        const outcome = result.deleted ? '已补删测试班级' : '复核未匹配到测试班级';
+        return ['uncertain', [previous, outcome].filter(Boolean).join(' · ')];
     }
     const args = [api, card.ssoMethod, name, card.url, card.accountDbName, card.accountTableName,
         card.accountUsernameColumn, card.passwordColumn, card.algorithm];
@@ -127,7 +159,11 @@ async function inspect(card, recovery) {
         if (issued.username !== name) throw new Error('identity mismatch');
         notes.push('已提密');
         stage = '改密跳转';
-        const changed = await enter(true).catch(() => 'error');
+        let changed = await enter(true).catch(() => 'error');
+        if (before === 'in' && !['in', 'login'].includes(changed)) {
+            const retry = await enter(true).catch(() => 'error');
+            if (['login', 'in'].includes(retry)) changed = retry;
+        }
         notes.push('改密后' + labels[changed]);
         stage = '恢复原密码';
         await restoreOriginalPassword(...args, issued.originalPasswordCiphertext || '');
@@ -137,8 +173,7 @@ async function inspect(card, recovery) {
         notes.push('恢复后' + labels[restored]);
         verdict = passwordVerdict(before, changed, restored);
     } catch (error) {
-        const code = Number(error?.statusCode || error?.status);
-        notes.push(stage + '失败' + (code >= 400 && code <= 599 ? ' HTTP ' + code : ''));
+        notes.push(stage + '失败 ' + failureReason(error));
     } finally {
         if (issued?.originalPasswordCiphertext && issued.username === name) {
             await restoreOriginalPassword(...args, issued.originalPasswordCiphertext).catch(() => notes.push('恢复重试失败'));
@@ -149,10 +184,9 @@ async function inspect(card, recovery) {
         if (!result.deleted) {
             notes.push('未匹配到测试班级');
             verdict = 'uncertain';
-        } else notes.push('已删班');
+        } else notes.push(result.exact ? '已按临时名称清理，需核对关联映射' : '已删班');
     } catch (error) {
-        const status = Number(error?.statusCode || error?.status);
-        notes.push('删班失败' + (status >= 400 && status <= 599 ? ' HTTP ' + status : ''));
+        notes.push('删班失败 ' + failureReason(error));
         verdict = 'cleanup';
     }
     return [verdict, notes.join(' · ')];
@@ -162,7 +196,7 @@ export async function runCardCheck(id, recovery = false) {
     const key = crypto.randomUUID().replaceAll('-', '').slice(-16);
     const [claim] = await pool.query(recovery
         ? `UPDATE competitions SET sso_check_state=CASE WHEN sso_check_state='cleanup_retry' THEN 'retrying' ELSE 'recovering' END, sso_check_at=CURRENT_TIMESTAMP
-           WHERE id=? AND (sso_check_state='cleanup_retry' OR (sso_check_state IN ('testing','checking','recovering','retrying') AND sso_check_at < datetime('now','-15 minutes')))`
+           WHERE id=? AND (sso_check_state IN ('cleanup_retry','cleanup_only') OR (sso_check_state IN ('testing','checking','recovering','retrying') AND sso_check_at < datetime('now','-15 minutes')))`
         : `UPDATE competitions SET sso_check_state=CASE WHEN sso_check_state='new' THEN 'testing' ELSE 'checking' END,
            sso_check_key=?, sso_check_at=CURRENT_TIMESTAMP WHERE id=? AND sso_check_state IN ('queued','new')`,
     recovery ? [id] : [key, id]);
@@ -170,7 +204,7 @@ export async function runCardCheck(id, recovery = false) {
     const [[card]] = await pool.query(select + ' WHERE id=?', [id]);
     if (!card) return;
     const [state, note] = await inspect(card, recovery).catch(error => recovery
-        ? ['cleanup', '检测中断，需核对测试班级'] : ['uncertain', '入口或清理配置预检失败，未创建账号' + (Number(error?.statusCode) ? ' HTTP ' + Number(error.statusCode) : '')]);
+        ? ['cleanup', [card.previousNote, '清理待核对 ' + failureReason(error)].filter(Boolean).join(' · ').slice(-350)] : ['uncertain', '入口或清理配置预检失败，未创建账号 ' + failureReason(error)]);
     // Never copy the test teacher's password into the real card. Existing
     // issued credentials keep their restore policy until they are consumed.
     const [saved] = await pool.query(`UPDATE competitions SET sso_check_state=?, sso_check_note=?, sso_check_at=CURRENT_TIMESTAMP,
@@ -201,7 +235,7 @@ export function startCardCheck(id, recovery = false) {
 
 export async function drainCardChecks() {
     const [rows] = await pool.query(`SELECT id, sso_check_state AS state FROM competitions
-        WHERE sso_check_state IN ('queued','new','cleanup_retry') OR (sso_check_state IN ('testing','checking','recovering','retrying')
+        WHERE sso_check_state IN ('queued','new','cleanup_retry','cleanup_only') OR (sso_check_state IN ('testing','checking','recovering','retrying')
         AND sso_check_at < datetime('now','-15 minutes')) ORDER BY id DESC LIMIT 50`);
     const queue = getRuntime().env.CARD_CHECKS;
     const messages = rows.map(({ id, state }) => ({ body: { id, recovery: !['queued', 'new'].includes(state) } }));

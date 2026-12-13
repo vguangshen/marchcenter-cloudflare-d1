@@ -1331,6 +1331,19 @@ test('card diagnosis uses an isolated teacher, checks the landing pages and neve
     assert.equal((await harness.rows('SELECT * FROM user_manual_teacher_credentials')).length, 0);
     assert.ok(JSON.stringify(classDeleteRequests()[0].body).includes('mct' + row.sso_check_key));
     assert.ok(!JSON.stringify(mock.state.requests).includes('not-used'));
+    const exact = (dryRun, n) => ({ success: true, dryRun, results: [
+        { Table: 'user_info', DeletedRows: n }, { Table: 'user_info', DeletedRows: n }, { Table: 'user_class', DeletedRows: n }
+    ] });
+    mock.queueJava('delete', [new Response('', { status: 502 }), exact(true, 0), exact(true, 1), exact(false, 1), exact(true, 0)]);
+    mock.queueJava('teacherIndex', [new Response('安全退出'), new Response('安全退出'), new Response('安全退出')]);
+    mock.queueJava('apply', [{ success: true }, { success: true }]);
+    mock.queueJava('issue-credential', { success: true, temporaryPassword: '512345', originalPasswordCiphertext: 'fixture-original' });
+    mock.queueJava('reset-password', { success: true, updated: true });
+    assert.equal((await post()).status, 200);
+    const second = await waitFor(async () => (await harness.rows("SELECT * FROM competitions WHERE id=? AND sso_check_note IS NOT NULL", competitionId))[0], 'exact cleanup');
+    assert.equal(second.sso_check_state, 'compatible', second.sso_check_note);
+    assert.equal(second.restore_original_password_before_sso, 0);
+    assert.ok(!JSON.stringify(classDeleteRequests().at(-2).body).includes('inSelect'));
 });
 
 test('JAVA class remove cleans up only the server-selected teacher when the class is already gone', async () => {

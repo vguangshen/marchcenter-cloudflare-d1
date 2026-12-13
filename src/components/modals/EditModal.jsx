@@ -133,7 +133,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
     )));
 
     const [check, setCheck] = useState(null);
-    const testing = ['new', 'queued', 'checking', 'testing', 'recovering', 'cleanup_retry', 'retrying'].includes(check?.ssoCheckState);
+    const testing = ['new', 'queued', 'checking', 'testing', 'recovering', 'cleanup_retry', 'cleanup_only', 'retrying'].includes(check?.ssoCheckState);
     const canCheck = supportsManualCredentials && !isItmcOfficial(formData);
     const checkLabel = {
         required: '需要恢复原密码', compatible: '修改密码后仍可免密登录',

@@ -14,7 +14,7 @@ import { attachCompetitionMaintenance } from '../utils/competitionMaintenance.js
 import { checkable, startCardCheck } from '../services/cardChecks.js';
 
 const router = express.Router();
-const busy = "sso_check_state IN ('new','testing','queued','checking','recovering','cleanup_retry','retrying')";
+const busy = "sso_check_state IN ('new','testing','queued','checking','recovering','cleanup_retry','cleanup_only','retrying')";
 async function assertEditable(ids) {
     const [[row]] = await pool.query(`SELECT id FROM competitions WHERE id IN (SELECT value FROM json_each(?))
         AND (${busy} OR sso_check_state='cleanup') LIMIT 1`, [JSON.stringify(ids.map(Number))]);

@@ -11,6 +11,7 @@ test('only confirmed outcomes can change the password policy', () => {
     }
     assert.equal(passwordVerdict('in', 'error', 'in'), 'uncertain');
     assert.equal(classifyLanding('<script>安全退出</script><div id="app"></div>', 'test'), 'unknown');
+    assert.equal(classifyLanding('<script>alert(\'登录失败\')</script>', 'test'), 'login');
     assert.equal(classifyLanding('<input type="password">安全退出', 'test'), 'login');
 });
 

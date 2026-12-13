@@ -4,6 +4,7 @@ export function classifyLanding(html, name) {
     const text = html.replace(/<!--[\s\S]*?-->/g, '').replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
     const logout = /(?:退出登录|退出系统|安全退出|注销登录|退出登陆|注销系统|>\s*(?:退出|注销)\s*<|(?:href|onclick)\s*=\s*["'][^"']*(?:logout|signout))/i.test(text);
     if (logout && /班级管理|教学管理|教师中心|个人中心|竞赛管理|修改密码|学生管理/.test(text)) return 'in';
+    if (html.length < 12000 && /(?:密码(?:错误|不正确|已被修改)|账号或密码|用户名或密码|请先登[录陆]|登录失败|登录信息失效|认证失败|无效的[票令]牌|用户不存在|用户未登录)/.test(html)) return 'login';
     if (/<input\b[^>]*\btype\s*=\s*['"]?password\b/i.test(text)
         || /<title[^>]*>[^<]*(登录|登陆|sign in|log in)/i.test(text)
         || (html.length < 2048 && /(?:location(?:\.href)?\s*=|location\.replace\()\s*['"][^'"]*\/login(?:[.?'"]|$)/i.test(html))
@@ -52,9 +53,13 @@ export async function checkLanding(base, entry, name, request = fetch) {
             url = new URL(response.headers.get('location'), url);
             continue;
         }
+        if (response.status === 401) {
+            await response.body?.cancel();
+            return 'login';
+        }
         if (!response.ok || !response.body) {
             await response.body?.cancel();
-            return response.status === 401 || response.status === 403 ? 'blocked' : 'unknown';
+            return response.status === 403 ? 'blocked' : 'unknown';
         }
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
