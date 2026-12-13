@@ -88,6 +88,8 @@ test('competition list includes independent Java binding availability without co
 
     await harness.run('UPDATE system_configs SET config_value = ? WHERE config_key = ?',
         storedService(true), 'account_management_api');
+    assert.match((await listedMaintenance(competitionId)).delete, /教师账号表/);
+    await harness.run("UPDATE competitions SET account_table_name='user_info', account_username_column='login_name', account_api_id=?, account_db_name=? WHERE id=?", mapping.apiId, mapping.databaseName, competitionId);
     const ready = await harness.api('/api/competitions');
     assert.equal(ready.status, 200);
     const enabled = ready.data.find(card => card.id === competitionId);

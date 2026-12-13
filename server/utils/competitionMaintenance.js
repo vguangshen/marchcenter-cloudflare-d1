@@ -23,6 +23,17 @@ export async function readJavaClassDeleteBinding(mapping, lookupService = readAc
     return { mapping, accountApiConfig, reason: null };
 }
 
+// A class membership table may not be the table used for teacher login.
+export function teacherDeleteReason(card, mapping) {
+    if (!card.accountTableName?.trim() || !card.accountUsernameColumn?.trim()) {
+        return '请先配置教师账号表和登录名字段';
+    }
+    if (card.accountApiId !== mapping.apiId || card.accountDbName !== mapping.databaseName) {
+        return '教师账号与班级删除映射须使用同一账号管理 API 和数据库';
+    }
+    return null;
+}
+
 function requiresPasswordRestore(card) {
     return Boolean(card.manualCredentialActive && card.restoreOriginalPasswordBeforeSso);
 }
@@ -84,6 +95,7 @@ export async function attachCompetitionMaintenance(cards, user) {
         card.maintenance = {
             delete: isJava
                 ? addressReason ?? (await readJavaClassDeleteBinding(card.classDeleteMapping, lookupService)).reason
+                    ?? teacherDeleteReason(card, card.classDeleteMapping)
                 : loginReason,
             repair: loginReason ?? (requiresPasswordRestore(card) ? passwordRestoreReason(lookupService(card.accountApiId)) : null),
             initialize: initializeReason ?? loginReason

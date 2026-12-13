@@ -917,6 +917,11 @@ test('long press shows maintenance states with explanations on hover and makes n
         await maintenanceHeading.hover();
         await readiness.waitFor({ state: 'hidden' });
         assert.deepEqual(await readMaintenanceCalls(page), beforePress);
+        await page.evaluate(() => { window.__confirmAnswer = false; });
+        await remove.click();
+        assert.match(await page.evaluate(() => window.__confirmations.at(-1).message), /教师账号/);
+        assert.deepEqual(await readMaintenanceCalls(page), beforePress);
+        await page.evaluate(() => { window.__confirmAnswer = true; });
         await remove.click();
         await page.getByText('班级已从平台删除', { exact: true }).waitFor();
         assert.deepEqual(await page.evaluate(() => window.__calls.filter(call => call.method === 'POST')), [

@@ -306,10 +306,10 @@ export async function restoreOriginalPassword(rawConfig, system, username, platf
     return { username: String(data.username || username) };
 }
 
-function buildClassDeleteOperations(mapping, className) {
+function buildClassDeleteOperations(mapping, className, teacher) {
     // 1. 先删除用户表关联行：DELETE FROM userTable WHERE userClassColumn IN
     //    (SELECT classIdColumn FROM classTable WHERE classNameColumn = className)
-    //    —— 删除该班级的所有关联账号（学生/教师），避免只删班级留下坏教师。
+    //    —— 清理按班级 ID 关联的记录，未关联的教师账号另按登录名删除。
     const operations = [{
         table: mapping.userTable,
         where: [{
@@ -321,12 +321,20 @@ function buildClassDeleteOperations(mapping, className) {
             }
         }]
     }];
-    // 2. 删班级行本身：DELETE FROM classTable WHERE classNameColumn = className
+    // The teacher can outlive the class, or have no class_id at all.
+    // Keep this independent of the subquery and in the same transaction.
+    if (teacher) {
+        if (!teacher.table?.trim() || !teacher.column?.trim() || !teacher.username?.trim()) {
+            throw new Error('教师账号删除条件不完整');
+        }
+        operations.push({ table: teacher.table, where: [{ column: teacher.column, value: teacher.username }] });
+    }
+    // Delete the class last, after all operations that depend on it.
     operations.push({ table: mapping.classTable, where: [{ column: mapping.classNameColumn, value: className }] });
     return operations;
 }
 
-function buildClassDeletePayload(config, { databaseName, className, system, platformUrl, mapping }) {
+function buildClassDeletePayload(config, { databaseName, className, system, platformUrl, mapping, teacher }) {
     const resolved = mapping || {};
     if (!isClassDeleteMappingReady(resolved)) {
         throw new Error('该竞赛卡片未配置完整的班级删除映射');
@@ -338,7 +346,7 @@ function buildClassDeletePayload(config, { databaseName, className, system, plat
         system: system || 'java',
         platformUrl: platformUrl || '',
         databaseName: targetDatabase,
-        operations: buildClassDeleteOperations(resolved, className)
+        operations: buildClassDeleteOperations(resolved, className, teacher)
     };
 }
 
@@ -371,10 +379,19 @@ export async function deletePlatformClass(rawConfig, options) {
         throw accountApiError('执行端未返回有效的班级删除行数，无法确认删除结果，请先核对平台记录',
             502, 'account_api_invalid_response');
     }
+    // MCPanel returns one result per operation in order. The membership and
+    // teacher operations can target the same table, so table lookup is ambiguous.
+    if (options.teacher && (results.length !== payload.operations.length
+        || payload.operations.some(({ table }, index) =>
+            (results[index]?.table ?? results[index]?.Table) !== table
+            || !Number.isSafeInteger(counts[index]) || counts[index] < 0))) {
+        throw accountApiError('无法确认教师账号和班级的删除结果，请核对平台记录', 502, 'account_api_invalid_response');
+    }
     const total = data.deletedRows ?? data.totalDeletedRows;
     return {
         deleted: classDeleted > 0,
         notFound: classDeleted === 0,
+        ...(options.teacher ? { teacherDeleted: counts[1] > 0 } : {}),
         deletedRows: Number.isSafeInteger(total) && total >= 0 ? total
             : counts.reduce((sum, count) => Number.isSafeInteger(count) && count >= 0 ? sum + count : sum, 0)
     };

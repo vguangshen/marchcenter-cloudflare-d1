@@ -103,7 +103,8 @@ export function useCompetitionActions({
 
     const updateClassRemoval = (id, classRemoved) => {
         setLinks(previous => previous.map(item => item.id === id
-            ? { ...item, classRemoved, teacherReady: 0, studentReady: 0 } : item));
+            ? { ...item, classRemoved, teacherReady: 0, studentReady: 0,
+                ...(classRemoved && item.ssoMethod === 'java' ? { manualCredentialActive: 0 } : {}) } : item));
         setStudentAccountsByCard(previous => previous[id]?.length ? {
             ...previous, [id]: previous[id].map(account => ({ ...account, platformReady: 0 }))
         } : previous);
@@ -111,15 +112,27 @@ export function useCompetitionActions({
 
     const handleDeleteClass = async (link) => {
         if (!token || classActionKey) return;
+        if (link.ssoMethod === 'java' && !await confirmAction({
+            title: '删除班级及教师账号',
+            message: `将删除「${link.title}」的平台班级、关联记录和你的平台教师账号。即使班级已不存在，也会清理该教师账号。共用此账号的其他平台入口可能受影响。此操作无法撤销。`,
+            confirmText: '确认删除',
+            danger: true
+        })) return;
+        if (localStorage.getItem('authToken') !== token) return;
         setClassActionKey(`remove:${link.id}`);
         try {
             const data = await api.post('/sso/class/remove', { competitionId: link.id }, {
                 fallback: '删除班级失败', retry: 0, timeoutMs: 60_000
             });
             updateClassRemoval(link.id, 1);
-            notify(data.deleted
-                ? `班级 ${data.className || ''} 已从平台删除`
-                : '平台未匹配到该班级，卡片已标记为删除', data.deleted ? 'success' : 'warning');
+            if (link.ssoMethod === 'java') {
+                if (data.deleted) notify('已删除平台班级并清理教师账号', 'success');
+                else if (data.teacherDeleted) notify('班级已不存在，已删除残留的教师账号', 'success');
+                else notify('未匹配到班级或教师账号，卡片已标记为删除', 'warning');
+            } else {
+                notify(data.deleted ? `班级 ${data.className || ''} 已从平台删除` : '平台未匹配到该班级，卡片已标记为删除',
+                    data.deleted ? 'success' : 'warning');
+            }
         } catch (error) {
             notify(error.message || '删除班级失败', 'error');
         } finally {

@@ -77,6 +77,7 @@ async function bindClassDelete(competitionId, mapping = CLASS_DELETE_MAPPING) {
         'UPDATE competitions SET class_delete_mapping = ? WHERE id = ?',
         JSON.stringify(mapping), competitionId
     );
+    await harness.run("UPDATE competitions SET account_table_name='user_info', account_username_column='login_name', account_api_id=?, account_db_name=? WHERE id=?", mapping.apiId, mapping.databaseName, competitionId);
 }
 
 function operationNames() {
@@ -1281,7 +1282,7 @@ test('JAVA class remove deletes via the account-management API and marks the car
     const { competitionId } = await routeConfig(officialConfig('java'));
     await seedAccountService();
     await bindClassDelete(competitionId);
-    harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_info', deletedRows: 3 }, { table: 'user_class', deletedRows: 1 }] });
+    harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_info', deletedRows: 3 }, { table: 'user_info', deletedRows: 0 }, { table: 'user_class', deletedRows: 1 }] });
     const response = await harness.api('/api/sso/class/remove', {
         body: { competitionId }
     });
@@ -1301,6 +1302,42 @@ test('JAVA class remove deletes via the account-management API and marks the car
     assert.equal(Number(cards.data.find(card => card.id === competitionId).classRemoved), 1);
 });
 
+test('JAVA class remove cleans up only the server-selected teacher when the class is already gone', async () => {
+    const { competitionId } = await routeConfig({ ...officialConfig('java'), teacherPrefix: 'teacher_' });
+    await seedAccountService();
+    await bindClassDelete(competitionId, {
+        ...CLASS_DELETE_MAPPING, classTable: 'system_class', classNameColumn: 'class_name', userTable: 'user'
+    });
+    await harness.run("UPDATE competitions SET account_table_name='user', account_username_column='user_login_name' WHERE id=?", competitionId);
+    await harness.run("INSERT INTO user_manual_teacher_credentials (user_id, competition_id, username, login_url, encrypted_password) VALUES (1, ?, 'teacher_e2e-admin', 'https://example.invalid', 'fixture')", competitionId);
+    const remove = () => harness.api('/api/sso/class/remove', { body: { competitionId, teacherUserName: 'other' } });
+    const users = { Table: 'user', DeletedRows: 0 };
+    const missing = { Table: 'system_class', DeletedRows: 0 };
+    harness.platform.queueJava('delete', { success: true, results: [users, missing] });
+    assert.equal((await remove()).status, 502);
+    assert.equal((await harness.rows('SELECT user_id FROM user_manual_teacher_credentials')).length, 1);
+    assert.equal((await harness.rows('SELECT * FROM user_class_removals')).length, 0);
+    harness.platform.queueJava('delete', { success: true, results: [users, { Table: 'user', DeletedRows: 1 }, missing] });
+    const response = await remove();
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.equal(response.data.deleted, false);
+    assert.equal(response.data.teacherDeleted, true);
+    const { body } = classDeleteRequests().at(-1);
+    const payload = typeof body === 'string' ? JSON.parse(body) : body.operations ? body : JSON.parse(Object.keys(body)[0]);
+    assert.deepEqual(payload.operations[1], { table: 'user', where: [{ column: 'user_login_name', value: 'teacher_e2e-admin' }] });
+    assert.equal((await harness.rows('SELECT user_id FROM user_manual_teacher_credentials')).length, 0);
+});
+
+test('JAVA class remove rejects inconsistent teacher and class databases before deleting', async () => {
+    const { competitionId } = await routeConfig(officialConfig('java'));
+    await seedAccountService();
+    await bindClassDelete(competitionId);
+    await harness.run("UPDATE competitions SET account_db_name='another' WHERE id=?", competitionId);
+    const response = await harness.api('/api/sso/class/remove', { body: { competitionId } });
+    assert.equal(response.status, 409);
+    assert.equal(classDeleteRequests().length, 0);
+});
+
 test('JAVA class remove leaves local state intact for an unknown result and accepts MCPanel field names', async () => {
     const { competitionId } = await routeConfig(officialConfig('java'));
     await seedAccountService();
@@ -1312,7 +1349,7 @@ test('JAVA class remove leaves local state intact for an unknown result and acce
     assert.equal((await statusRows()).length, 1);
     assert.equal((await harness.rows('SELECT * FROM user_class_removals')).length, 0);
     harness.platform.queueJava('delete', { success: true, results: [
-        { Table: 'user_info', DeletedRows: 3 }, { Table: 'user_class', DeletedRows: 1 }
+        { Table: 'user_info', DeletedRows: 3 }, { Table: 'user_info', DeletedRows: 0 }, { Table: 'user_class', DeletedRows: 1 }
     ] });
     assert.equal((await remove()).data.deleted, true);
     assert.equal((await statusRows()).length, 0);
@@ -1322,7 +1359,7 @@ test('JAVA class remove leaves local state intact for an unknown result and acce
 test('JAVA class remove treats a missing class from the account-management API as idempotent', async () => {
     const { competitionId } = await routeConfig(officialConfig('java'));
     await bindClassDelete(competitionId);
-    harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_info', deletedRows: 0 }, { table: 'user_class', deletedRows: 0 }] });
+    harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_info', deletedRows: 0 }, { table: 'user_info', deletedRows: 0 }, { table: 'user_class', deletedRows: 0 }] });
     const response = await harness.api('/api/sso/class/remove', {
         body: { competitionId }
     });
@@ -1848,7 +1885,7 @@ test('the manual class delete deletes the class whole and resyncs a student who 
         await harness.run('INSERT INTO user_access_policies (user_id, configured) VALUES (7, 1)');
         try {
             const teacherToken = await harness.issueToken({ id: 7, username: 'e2e-teacher', role: 'teacher' });
-            harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 1 }] });
+            harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_info', deletedRows: 2 }, { table: 'user_info', deletedRows: 0 }, { table: 'user_class', deletedRows: 1 }] });
             const response = await harness.api('/api/sso/class/remove', {
                 body: { competitionId }, headers: { Authorization: `Bearer ${teacherToken}` }
             });

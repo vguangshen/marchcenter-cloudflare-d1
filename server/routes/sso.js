@@ -31,7 +31,7 @@ import {
 import { resyncClassAccounts } from '../services/accountClassCleanup.js';
 import { issueManualCredential, restoreOriginalPassword, deletePlatformClass as deleteManagedPlatformClass } from '../utils/accountManagementApi.js';
 import { readAccountManagementConfig } from '../utils/accountManagementStore.js';
-import { ACCOUNT_CAPABLE_METHODS, readJavaClassDeleteBinding } from '../utils/competitionMaintenance.js';
+import { ACCOUNT_CAPABLE_METHODS, readJavaClassDeleteBinding, teacherDeleteReason } from '../utils/competitionMaintenance.js';
 import { ALLOWED_METHODS, officialDependencyOverrides, resolvePlatformConfig } from '../utils/ssoPlatformConfig.js';
 import { validateOfficialTransportAddress } from '../utils/officialCompat/cardAddress.js';
 import { normalizeExpertName } from '../utils/officialCompat/java/expertJump.js';
@@ -1225,6 +1225,7 @@ router.post('/class/remove', authMiddleware, async (req, res) => {
         const [cards] = await pool.query(
             `SELECT id, url, sso_method AS ssoMethod, sso_config_id AS ssoConfigId, class_type AS classType,
                     account_api_id AS accountApiId, account_db_name AS accountDbName,
+                    account_table_name AS accountTableName, account_username_column AS accountUsernameColumn,
                     class_delete_mapping AS classDeleteMapping
              FROM competitions WHERE id = ?`,
             [competitionId]
@@ -1259,14 +1260,23 @@ router.post('/class/remove', authMiddleware, async (req, res) => {
             const storedMapping = card.classDeleteMapping ? JSON.parse(card.classDeleteMapping) : null;
             const { reason, mapping, accountApiConfig } = await readJavaClassDeleteBinding(storedMapping);
             if (reason) return res.status(409).json({ error: reason });
+            const teacherReason = teacherDeleteReason(card, mapping);
+            if (teacherReason) return res.status(409).json({ error: teacherReason });
+            if (classOwnerOf(req.user) !== req.user.username || await hasCompetitionPlatformIdentity(identity)) {
+                return res.status(403).json({ error: '只能删除本人普通实训班级及教师账号' });
+            }
             const result = await deleteManagedPlatformClass(accountApiConfig, {
                 system: card.ssoMethod,
                 platformUrl: card.url,
                 databaseName: mapping.databaseName,
                 className: identity.className,
+                teacher: {
+                    table: card.accountTableName, column: card.accountUsernameColumn,
+                    username: identity.teacherUserName
+                },
                 mapping
             });
-            outcome = Object.freeze({ deleted: result.deleted === true, groupID: null });
+            outcome = { deleted: result.deleted, teacherDeleted: result.teacherDeleted };
         } else {
             outcome = await deletePlatformClass(effectiveConfig, context, {
                 className: identity.className,
@@ -1283,12 +1293,17 @@ router.post('/class/remove', authMiddleware, async (req, res) => {
              ON CONFLICT(user_id, competition_id) DO UPDATE SET removed_at = CURRENT_TIMESTAMP`, scope],
             [`DELETE FROM user_platform_account_status WHERE ${REMOTE_CLASS_ACCOUNTS}`, accounts],
             [`DELETE FROM user_competition_expert_student_bindings WHERE ${REMOTE_CLASS_ACCOUNTS}`, accounts],
+            ...(card.ssoMethod === 'java' ? [[
+                'DELETE FROM user_manual_teacher_credentials WHERE user_id = ? AND competition_id = ?',
+                scope
+            ]] : []),
             // Students who moved out of this class sync into their new class on their next entry.
             ...resyncClassAccounts(classOwnerOf(req.user), competitionId)
         ]);
         return res.json({
             success: true,
             deleted: outcome.deleted,
+            ...(card.ssoMethod === 'java' ? { teacherDeleted: outcome.teacherDeleted } : {}),
             className: identity.className,
             ...(outcome.groupID ? { groupID: outcome.groupID } : {})
         });
