@@ -31,3 +31,16 @@ test('each landing check starts signed out and never forwards tickets or cookies
     for (let i = 0; i < 2; i++) assert.equal(await checkLanding(base, base + '/enter', 'teacher', request), 'unknown');
     assert.equal(count, 4);
 });
+
+test('login redirects are distinct from a session-protected teacher dashboard', async () => {
+    const base = 'https://example.invalid/DS';
+    const redirect = path => new Response(null, { status: 302, headers: { Location: path, 'Set-Cookie': 'sid=x' } });
+    const login = () => redirect('/DS/login;JSESSIONID=test');
+    assert.equal(await checkLanding(base, base + '/open', 'teacher', login), 'login');
+    const request = async (url, init) => {
+        if (url.endsWith('/open')) return redirect('/DS/Teacher/Index.aspx');
+        if (!init.headers?.Cookie) return login();
+        return new Response('<main>Dashboard</main>');
+    };
+    assert.equal(await checkLanding(base, base + '/open', 'teacher', request), 'in');
+});

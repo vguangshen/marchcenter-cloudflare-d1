@@ -30,6 +30,10 @@
       "bucket_name": "mcgo-ticket-attachments"
     }
   ],
+  "queues": {
+    "producers": [{ "binding": "CARD_CHECKS", "queue": "mcgo-card-checks" }],
+    "consumers": [{ "queue": "mcgo-card-checks", "max_batch_size": 1, "max_batch_timeout": 1, "max_concurrency": 2, "max_retries": 2 }]
+  },
   "triggers": {
     // Daily housekeeping, and every ten minutes the cleanup of classes whose
     // access window has ended (server/services/competitionExpiryCleanup.js).

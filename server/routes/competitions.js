@@ -14,11 +14,11 @@ import { attachCompetitionMaintenance } from '../utils/competitionMaintenance.js
 import { checkable, startCardCheck } from '../services/cardChecks.js';
 
 const router = express.Router();
-const busy = "sso_check_state IN ('new','testing','queued','checking','recovering')";
+const busy = "sso_check_state IN ('new','testing','queued','checking','recovering','cleanup_retry','retrying')";
 async function assertEditable(ids) {
     const [[row]] = await pool.query(`SELECT id FROM competitions WHERE id IN (SELECT value FROM json_each(?))
-        AND ${busy} LIMIT 1`, [JSON.stringify(ids.map(Number))]);
-    if (row) throw Object.assign(new Error('卡片正在检测，请完成后再操作'), { status: 409 });
+        AND (${busy} OR sso_check_state='cleanup') LIMIT 1`, [JSON.stringify(ids.map(Number))]);
+    if (row) throw Object.assign(new Error('卡片正在检测或临时班级尚未清理，请完成检测后再操作'), { status: 409 });
 }
 
 router.get('/:id/check-sso', authMiddleware, adminOnly, async (req, res) => {
@@ -32,12 +32,12 @@ router.get('/:id/check-sso', authMiddleware, adminOnly, async (req, res) => {
 
 router.post('/:id/check-sso', authMiddleware, adminOnly, async (req, res) => {
     const id = Number(req.params.id);
-    const [[card]] = await pool.query('SELECT sso_method AS ssoMethod, category FROM competitions WHERE id=?', [id]);
+    const [[card]] = await pool.query('SELECT sso_method AS ssoMethod, category, sso_check_state AS state FROM competitions WHERE id=?', [id]);
     if (!card || !checkable(card)) return res.status(409).json({ error: '该卡片不在检测范围' });
-    const [result] = await pool.query(`UPDATE competitions SET sso_check_state='queued', sso_check_note=NULL,
-        sso_check_at=CURRENT_TIMESTAMP WHERE id=? AND NOT COALESCE(${busy},0) AND COALESCE(sso_check_state,'')!='cleanup'`, [id]);
-    if (!result.affectedRows) return res.status(409).json({ error: '正在检测或上次测试班级未清理' });
-    startCardCheck(id);
+    const [result] = await pool.query(`UPDATE competitions SET sso_check_state=CASE WHEN sso_check_state='cleanup' THEN 'cleanup_retry' ELSE 'queued' END, sso_check_note=NULL,
+        sso_check_at=CURRENT_TIMESTAMP WHERE id=? AND NOT COALESCE(${busy},0)`, [id]);
+    if (!result.affectedRows) return res.status(409).json({ error: '正在检测，请等待完成' });
+    startCardCheck(id, card.state === 'cleanup');
     return res.json({ success: true });
 });
 

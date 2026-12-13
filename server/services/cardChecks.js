@@ -1,5 +1,5 @@
 import pool from '../config/db.js';
-import { waitUntil } from '../config/runtime.js';
+import { getRuntime, waitUntil } from '../config/runtime.js';
 import { isItmcOfficial } from '../../src/utils/cardPreparation.js';
 import { createOfficialSafeFetch } from '../utils/officialCompat/safeTransport.js';
 import { checkLanding, passwordVerdict } from '../utils/cardLanding.js';
@@ -14,7 +14,7 @@ export function checkable(card) {
     return ACCOUNT_CAPABLE_METHODS.has(card.ssoMethod) && !isItmcOfficial(card);
 }
 
-const labels = { in: '已登录', login: '登录页', unknown: '未能确认', error: '请求异常' };
+const labels = { blocked: '入口拒绝', empty: '空白响应', app: '页面需脚本验证', in: '已登录', login: '登录页', unknown: '未能确认', error: '请求异常' };
 const select = `SELECT id, category, url, sso_method AS ssoMethod, sso_config_id AS configId, class_type AS classType,
     account_api_id AS accountApiId, account_db_name AS accountDbName, account_table_name AS accountTableName,
     account_username_column AS accountUsernameColumn, account_password_column AS passwordColumn,
@@ -45,9 +45,21 @@ async function inspect(card, recovery) {
     const reason = java && (binding.reason || teacherDeleteReason(card, binding.mapping));
     if (reason || !card.enabled) {
         if (recovery) throw new Error('missing cleanup configuration');
-        const response = await request(card.url, { redirect: 'manual', signal: AbortSignal.timeout(6000) });
-        await response.body?.cancel();
-        return ['partial', '入口 HTTP ' + response.status + '，' + (reason || '未开启提取密码') + '，未创建测试账号'];
+        const signal = AbortSignal.timeout(6500);
+        let url = new URL(card.url);
+        let info = '';
+        for (let i = 0; i < 4; i++) {
+            const response = await request(url.href, { redirect: 'manual', signal });
+            await response.body?.cancel();
+            info = '入口 HTTP ' + response.status;
+            if (response.status < 300 || response.status >= 400 || !response.headers.has('location')) break;
+            url = new URL(response.headers.get('location'), url);
+            if (/\/softRegister\b/i.test(url.pathname)) {
+                info = '入口转到软件注册页';
+                break;
+            }
+        }
+        return ['partial', info + '，' + (reason || '未开启提取密码') + '，未创建测试账号'];
     }
     const api = java ? binding.accountApiConfig : await readAccountManagementConfig(card.accountApiId);
     if (!api?.databaseConnections || !api.deviceId || !api.publicKey || !api.enabled || !api.signingSecret || !card.accountApiId || !card.accountDbName
@@ -138,8 +150,9 @@ async function inspect(card, recovery) {
             notes.push('未匹配到测试班级');
             verdict = 'uncertain';
         } else notes.push('已删班');
-    } catch {
-        notes.push('删班失败');
+    } catch (error) {
+        const status = Number(error?.statusCode || error?.status);
+        notes.push('删班失败' + (status >= 400 && status <= 599 ? ' HTTP ' + status : ''));
         verdict = 'cleanup';
     }
     return [verdict, notes.join(' · ')];
@@ -148,8 +161,8 @@ async function inspect(card, recovery) {
 export async function runCardCheck(id, recovery = false) {
     const key = crypto.randomUUID().replaceAll('-', '').slice(-16);
     const [claim] = await pool.query(recovery
-        ? `UPDATE competitions SET sso_check_state='recovering', sso_check_at=CURRENT_TIMESTAMP
-           WHERE id=? AND sso_check_state IN ('testing','checking','recovering') AND sso_check_at < datetime('now','-15 minutes')`
+        ? `UPDATE competitions SET sso_check_state=CASE WHEN sso_check_state='cleanup_retry' THEN 'retrying' ELSE 'recovering' END, sso_check_at=CURRENT_TIMESTAMP
+           WHERE id=? AND (sso_check_state='cleanup_retry' OR (sso_check_state IN ('testing','checking','recovering','retrying') AND sso_check_at < datetime('now','-15 minutes')))`
         : `UPDATE competitions SET sso_check_state=CASE WHEN sso_check_state='new' THEN 'testing' ELSE 'checking' END,
            sso_check_key=?, sso_check_at=CURRENT_TIMESTAMP WHERE id=? AND sso_check_state IN ('queued','new')`,
     recovery ? [id] : [key, id]);
@@ -160,29 +173,39 @@ export async function runCardCheck(id, recovery = false) {
         ? ['cleanup', '检测中断，需核对测试班级'] : ['uncertain', '入口或清理配置预检失败，未创建账号' + (Number(error?.statusCode) ? ' HTTP ' + Number(error.statusCode) : '')]);
     // Never copy the test teacher's password into the real card. Existing
     // issued credentials keep their restore policy until they are consumed.
-    await pool.query(`UPDATE competitions SET sso_check_state=?, sso_check_note=?, sso_check_at=CURRENT_TIMESTAMP,
+    const [saved] = await pool.query(`UPDATE competitions SET sso_check_state=?, sso_check_note=?, sso_check_at=CURRENT_TIMESTAMP,
         restore_original_password_before_sso=CASE
             WHEN ?='required' THEN 1
             WHEN ?='compatible' AND NOT EXISTS (SELECT 1 FROM user_manual_teacher_credentials WHERE competition_id=competitions.id) THEN 0
             ELSE restore_original_password_before_sso END
         WHERE id=? AND sso_check_key=? AND sso_check_state=?`,
     [state, note, state, state, id, card.checkKey, card.state]);
+    if (saved.affectedRows && recovery && state === 'uncertain' && card.state === 'retrying') {
+        await pool.query(`UPDATE competitions SET sso_check_state='queued', sso_check_note=NULL
+            WHERE id=? AND sso_check_key=? AND sso_check_state='uncertain'`, [id, card.checkKey]);
+        await dispatchCheck(id);
+    }
 }
 
-export function startCardCheck(id) {
-    waitUntil(runCardCheck(id).catch(() => console.error('卡片检测中断', id)));
+// Keep each card in a separate Worker invocation with its own outbound
+// request budget. D1 remains the source of truth for claiming each job.
+async function dispatchCheck(id, recovery = false) {
+    const queue = getRuntime().env.CARD_CHECKS;
+    if (queue) return queue.send({ id, recovery });
+    return runCardCheck(id, recovery);
+}
+
+export function startCardCheck(id, recovery = false) {
+    waitUntil(dispatchCheck(id, recovery).catch(() => console.error('卡片检测中断', id)));
 }
 
 export async function drainCardChecks() {
     const [rows] = await pool.query(`SELECT id, sso_check_state AS state FROM competitions
-        WHERE sso_check_state IN ('queued','new') OR (sso_check_state IN ('testing','checking','recovering')
+        WHERE sso_check_state IN ('queued','new','cleanup_retry') OR (sso_check_state IN ('testing','checking','recovering','retrying')
         AND sso_check_at < datetime('now','-15 minutes')) ORDER BY id DESC LIMIT 50`);
-    async function consume() {
-        while (rows.length) {
-            const { id, state } = rows.shift();
-            await runCardCheck(id, !['queued','new'].includes(state)).catch(() => console.error('卡片检测中断', id));
-        }
-    }
-    await Promise.all([consume(), consume()]);
+    const queue = getRuntime().env.CARD_CHECKS;
+    const messages = rows.map(({ id, state }) => ({ body: { id, recovery: !['queued', 'new'].includes(state) } }));
+    if (messages.length && queue) await queue.sendBatch(messages);
+    else for (const { body } of messages) await runCardCheck(body.id, body.recovery);
     return {};
 }

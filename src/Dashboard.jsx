@@ -179,7 +179,7 @@ export default function Dashboard({ auth, site, appearance }) {
     const refreshCompetitionBindings = useCallback(() => {
         if (token && localStorage.getItem('authToken') === token) return fetchLinks({ animate: false });
     }, [fetchLinks, token]);
-    const checksPending = links.some(link => ['new', 'queued', 'testing', 'checking', 'recovering'].includes(link.ssoCheckState));
+    const checksPending = links.some(link => ['new', 'queued', 'testing', 'checking', 'recovering', 'cleanup_retry', 'retrying'].includes(link.ssoCheckState));
     useEffect(() => {
         if (!checksPending || !token) return;
         const timer = setInterval(() => { if (!document.hidden) void refreshCompetitionBindings(); }, 10000);

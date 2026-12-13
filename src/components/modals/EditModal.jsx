@@ -133,7 +133,7 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
     )));
 
     const [check, setCheck] = useState(null);
-    const testing = ['new', 'queued', 'checking', 'testing', 'recovering'].includes(check?.ssoCheckState);
+    const testing = ['new', 'queued', 'checking', 'testing', 'recovering', 'cleanup_retry', 'retrying'].includes(check?.ssoCheckState);
     const canCheck = supportsManualCredentials && !isItmcOfficial(formData);
     const checkLabel = {
         required: '需要恢复原密码', compatible: '修改密码后仍可免密登录',
@@ -1004,8 +1004,8 @@ const EditModal = ({ isOpen, onClose, onSave, initialData, existingCategories = 
                                         {testing && <Loader2 className="h-4 w-4 animate-spin" />}
                                         {testing ? '正在检测免密登录' : checkLabel || '免密登录检测'}
                                     </h4>
-                                    {initialData?.id && !testing && check?.ssoCheckState !== 'cleanup' && (
-                                        <button type="button" onClick={retest} className="rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-indigo-700 shadow-sm">重新检测</button>
+                                    {initialData?.id && !testing && (
+                                        <button type="button" onClick={retest} className="rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-indigo-700 shadow-sm">{check?.ssoCheckState === 'cleanup' ? '重试清理并检测' : '重新检测'}</button>
                                     )}
                                 </div>
                                 <p className="mt-1 text-[11px] leading-relaxed text-slate-600">

@@ -25,7 +25,7 @@ import ticketRoutes from '../server/routes/tickets.js';
 import supportChatRoutes from '../server/routes/supportChat.js';
 import { cleanDeletedUserAttachments, isAttachmentForm, MAX_ATTACHMENT_REQUEST_BYTES } from '../server/utils/privateAttachments.js';
 import { syncLatestBingWallpaper } from '../server/services/wallpaperService.js';
-import { drainCardChecks } from '../server/services/cardChecks.js';
+import { drainCardChecks, runCardCheck } from '../server/services/cardChecks.js';
 import { EXPIRY_CLEANUP_CRON, runCompetitionExpiryCleanup } from '../server/services/competitionExpiryCleanup.js';
 import { pruneAccountClassDeletions, runAccountClassDeletions } from '../server/services/accountClassCleanup.js';
 import systemLogRoutes from '../server/routes/systemLogs.js';
@@ -343,6 +343,15 @@ export default {
             }
             return withSecurityHeaders(assetResponse, request, env);
         }, services);
+    },
+
+    async queue(batch, env, ctx) {
+        if (batch.queue !== 'mcgo-card-checks') throw new Error('Unexpected queue');
+        await runWithRuntime(env, ctx, async () => {
+            for (const { body } of batch.messages) {
+                if (Number.isSafeInteger(body?.id) && body.id > 0) await runCardCheck(body.id, body.recovery === true);
+            }
+        });
     },
 
     async scheduled(controller, env, ctx) {
