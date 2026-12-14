@@ -1176,6 +1176,8 @@ test('production SSE stages are idempotent across whole-method retry', async () 
     assert.equal(stages.filter(stage => stage === 'check_class').length, 1);
     assert.equal(stages.filter(stage => stage === 'create_account').length, 1);
     assert.equal(stages.filter(stage => stage === 'prepare_entry').length, 1);
+    assert.match(response.text, /正在核对平台班级/);
+    assert.match(response.text, /正在检查账号，缺失时自动创建/);
     assert.match(response.text, /event: result/);
 });
 

@@ -126,7 +126,7 @@ window.__testApi = async (method, url, body, requestToken) => {
         if (window.__failAgentReset) throw new Error('Fixture reset failed');
         return { success: true };
     }
-    if (scenario.has('official') && url === '/sso/execute/stream') return new Promise((resolve, reject) => {
+    if ((scenario.has('official') || scenario.has('firstEntry')) && url === '/sso/execute/stream') return new Promise((resolve, reject) => {
         window.__finishOfficial = failed => failed ? reject(new Error('平台连接失败'))
             : resolve({ success: true, redirectUrl: location.origin + '/provider' });
     });

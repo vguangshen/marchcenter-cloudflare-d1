@@ -277,6 +277,7 @@ export function useCompetitionActions({
         const ordinary = !competitionEventId && !scoreDetails && loginRole !== 'expert' && link.ssoMethod !== 'paasV2';
         const clickOnly = ordinary && isItmcOfficial(link) && link.ssoMethod !== 'direct'
             && Boolean(link.ssoMethod || link.ssoConfigId);
+        const showPanel = clickOnly || (ordinary && preparation?.needsProgress(link, loginRole, studentIndex));
         const openLaunchWindow = () => {
             const opened = window.open('about:blank', '_blank');
             if (!opened) throw new Error('浏览器阻止了新窗口，请允许本站打开弹窗后重试');
@@ -315,7 +316,7 @@ export function useCompetitionActions({
             form.submit();
         };
         const clearCreatePanel = () => setCreatePanel(previous => previous?.linkId === link.id
-            && (!clickOnly || previous.requestKey === requestKey)
+            && (!previous.requestKey || previous.requestKey === requestKey)
             ? EMPTY_PANEL
             : previous);
 
@@ -348,11 +349,12 @@ export function useCompetitionActions({
             if (competitionEventId || link.ssoMethod || link.ssoConfigId) {
                 const isAdditionalStudent = Number.isInteger(Number(studentIndex)) && Number(studentIndex) > 1;
                 launchController = new AbortController();
-                if (clickOnly) {
+                if (showPanel) {
                     panelRequest.current?.abort();
                     panelRequest.current = launchController;
                     setCreatePanel({
-                        visible: true, step: 1, title: link.title, message: '正在检查平台连接…',
+                        visible: true, step: 1, title: link.title,
+                        message: clickOnly ? '正在检查平台连接…' : '正在准备班级和账号，请稍候…',
                         linkId: link.id, requestKey, cancel: () => launchController.abort()
                     });
                 } else {
@@ -373,10 +375,13 @@ export function useCompetitionActions({
                 }, 500);
                 const readiness = ordinary && preparation
                     ? await preparation.beforeLaunch(link, loginRole, studentIndex, launchController.signal) : null;
-                if (launchWindow?.closed || launchController.signal.aborted) return;
+                if (launchWindow?.closed || launchController.signal.aborted) {
+                    if (showPanel) clearCreatePanel();
+                    return;
+                }
                 if (localStorage.getItem('authToken') !== token) {
                     launchWindow?.close();
-                    if (clickOnly) clearCreatePanel();
+                    if (showPanel) clearCreatePanel();
                     return;
                 }
                 const data = await api.stream('/sso/execute/stream', {
@@ -392,7 +397,7 @@ export function useCompetitionActions({
                     timeoutMs: SSO_LAUNCH_TIMEOUT_MS + SSO_RESPONSE_GRACE_MS,
                     fallback: 'SSO 执行失败',
                     retry: 0
-                }, clickOnly ? ({ event, data: stage }) => {
+                }, showPanel ? ({ event, data: stage }) => {
                     const step = event === 'stage' && LAUNCH_STEPS[stage?.stage];
                     if (!step || launchController.signal.aborted) return;
                     setCreatePanel(previous => previous.requestKey === requestKey && step >= previous.step
@@ -410,20 +415,13 @@ export function useCompetitionActions({
                     else navigateLaunchWindow(launchWindow, data.redirectUrl);
                     return true;
                 }
-                if (clickOnly) {
+                if (showPanel) {
                     // Keep the workbench in view while the remote checks run.
                     // Browsers may block a new tab after a long async request.
                     if (!data.redirectUrl) throw new Error('平台未返回登录地址');
                     launchWindow = window.open('about:blank', '_blank');
                     if (launchWindow) {
                         try { launchWindow.opener = null; } catch { /* best effort */ }
-                    } else {
-                        await markAsExecuted(link.id);
-                        if (!launchController.signal.aborted && localStorage.getItem('authToken') === token) {
-                            window.location.assign(data.redirectUrl);
-                        }
-                        clearCreatePanel();
-                        return;
                     }
                 }
                 if (ordinary && !clickOnly) preparation?.record(link, loginRole, studentIndex, true);
@@ -443,8 +441,16 @@ export function useCompetitionActions({
                         ))
                     }));
                 }
-                clearCreatePanel();
                 if (data.passwordRestored) void refreshCompetitionBindings?.();
+                if (showPanel && !launchWindow) {
+                    await markAsExecuted(link.id);
+                    if (!launchController.signal.aborted && localStorage.getItem('authToken') === token) {
+                        window.location.assign(data.redirectUrl);
+                    }
+                    clearCreatePanel();
+                    return;
+                }
+                clearCreatePanel();
                 if (data.postForm) submitPostForm(launchWindow, data.postForm);
                 else navigateLaunchWindow(launchWindow, data.redirectUrl);
                 if (link.ssoMethod === 'paasV2') {
@@ -471,8 +477,9 @@ export function useCompetitionActions({
                 if (localStorage.getItem('authToken') === token) notify(error.message || `进入${eventEntryLabel}失败，请重试`, 'error');
                 return false;
             }
-            if (clickOnly) {
+            if (showPanel) {
                 if (localStorage.getItem('authToken') === token) {
+                    if (!clickOnly) preparation?.record(link, loginRole, studentIndex, false);
                     setCreatePanel(previous => previous.requestKey === requestKey
                         ? { ...previous, error: error.message || '进入平台失败，请重试' } : previous);
                 }

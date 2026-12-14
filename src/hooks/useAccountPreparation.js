@@ -6,6 +6,7 @@ import { SSO_LAUNCH_TIMEOUT_MS, SSO_RESPONSE_GRACE_MS } from '../constants/ssoTi
 const MAX_CHECKS = 10;
 const MAX_PER_HOST = 3;
 const RECENT_CHECK_MS = 5 * 60_000;
+const recentlyPrepared = job => job?.status === 'ready' && Date.now() - job.checkedAt < RECENT_CHECK_MS;
 const methods = new Set(['java', 'net', 'marketing', 'commerce', 'managementAccounting',
     'crossBorderCommerce', 'enterpriseManagement']);
 
@@ -169,11 +170,16 @@ function createQueue(token, publish, setLinks, setAccounts, gridRef) {
             }
             if (changed) pump();
         },
+        needsProgress(card, role, index) {
+            if (!methods.has(card.ssoMethod)) return false;
+            const job = jobs.get(key(card.id, role, index));
+            return !recentlyPrepared(job) || job.binding !== bindingOf(card);
+        },
         async beforeLaunch(card, role, index, signal) {
             if (!methods.has(card.ssoMethod)) return {};
             if (isItmcOfficial(card)) return { recheckAccount: true };
             const job = jobs.get(key(card.id, role, index));
-            if (!job) return { recheckAccount: true };
+            if (!job || job.binding !== bindingOf(card)) return { recheckAccount: true };
             const owner = job.parent || job;
             if (owner.status === 'pending' || owner.status === 'running') {
                 await new Promise(resolve => {
@@ -192,7 +198,7 @@ function createQueue(token, publish, setLinks, setAccounts, gridRef) {
             if (job.status !== 'ready') return { recheckAccount: true };
             // A Java student still needs a fresh login ticket on every click.
             // After five minutes, also refresh the remote account as before.
-            return Date.now() - job.checkedAt < RECENT_CHECK_MS ? { prepared: true } : {};
+            return recentlyPrepared(job) ? { prepared: true } : {};
         },
         record(card, role, index, success) {
             if (isItmcOfficial(card) || !methods.has(card.ssoMethod) || !valid()) return;

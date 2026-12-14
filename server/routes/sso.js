@@ -54,6 +54,9 @@ import { recordServerError } from '../services/systemLogs.js';
 
 const router = express.Router();
 const CLASS_DELETE_METHODS = ACCOUNT_CAPABLE_METHODS;
+// A cold .NET class lookup can take 18s. Keep the overall launch deadline
+// and allow each SOAP call to finish without retrying account creation.
+const NET_LAUNCH_CALL_TIMEOUT_MS = 30_000;
 // The platform derives the shared class name from its teacher's username;
 // REMOTE_CLASS_ACCOUNTS matches that teacher and their students on one card.
 
@@ -191,7 +194,6 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
         if (isItmcOfficial(card) && ACCOUNT_CAPABLE_METHODS.has(card.ssoMethod)) {
             if (prepareOnly) throw Object.assign(new Error('ITMC官方卡片仅在点击时检查'), { status: 409 });
             forceAccountSync = true;
-            trustedContext.showLaunchProgress = true;
         }
         if (prepareOnly) {
             if (!ACCOUNT_CAPABLE_METHODS.has(card.ssoMethod) || !isTimeRuleActive(card)) {
@@ -243,6 +245,8 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
             );
         }
         trustedContext.accountWasReady = accountWasReady && !forceAccountSync;
+        trustedContext.showLaunchProgress = !prepareOnly && ACCOUNT_CAPABLE_METHODS.has(card.ssoMethod)
+            && (!trustedContext.accountWasReady || body.prepared !== true);
         if (Number(card.manualCredentialEnabled) === 1 && card.restoreOriginalPasswordBeforeSso) {
             const [manualRows] = await pool.query(
                 `SELECT username FROM user_manual_teacher_credentials
@@ -377,7 +381,8 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
         trustedContext.prepareOnly = prepareOnly;
         trustedContext.justPrepared = body.prepared === true && trustedContext.accountWasReady && !forceAccountSync;
         const result = await executePlatformJump(effectiveConfig, trustedContext, {
-            ...officialDependencyOverrides(), official: { signal }
+            ...officialDependencyOverrides(),
+            official: { signal, ...(effectiveConfig.method === 'net' ? { timeoutMs: NET_LAUNCH_CALL_TIMEOUT_MS } : {}) }
         });
         if (competitionId) {
             const saved = await markPlatformAccountReady(

@@ -641,15 +641,65 @@ test('preparation limits concurrency per hostname and dashboard, visible then cl
         assert.equal(first.filter(c => c.competitionId <= 6).length, 3);
         assert.ok(first.every(c => c.loginRole === 'teacher' && c.includeStudents === true));
         await card(5).locator('.contest-card-student-action').evaluate(button => button.click());
-        await page.waitForFunction(() => window.__agentPopups.length === 1);
+        await card(5).locator('.contest-side-panel[data-visible="true"]').waitFor();
+        assert.equal(await page.evaluate(() => window.__agentPopups.length), 0);
         assert.equal((await calls()).length, 10);
         await page.evaluate(() => window.__checks[1]());
         await page.waitForFunction(() => window.__checks[5]);
         assert.equal((await calls())[10].competitionId, 5);
         await page.evaluate(() => window.__checks[5]());
+        await page.waitForFunction(() => window.__agentPopups[0]?.url);
         await card(5).getByLabel('班级和账号已就绪').waitFor({ state: 'attached' });
         assert.equal((await calls()).filter(c => c.competitionId === 5).length, 1);
         assert.equal(await page.evaluate(() => window.__calls.find(c => c.url === '/sso/execute/stream').body.prepared), true);
+    } finally { await page.close(); }
+});
+
+for (const role of ['teacher', 'student']) {
+    test(`first ${role} entry keeps account creation on the card until the redirect is ready`, async () => {
+        const page = await browser.newPage({ reducedMotion: 'reduce' });
+        page.setDefaultTimeout(6000);
+        try {
+            await page.goto(`${origin}/?mode=${role === 'teacher' ? 'maintenance' : 'app'}&preparation=1&firstEntry=1`);
+            const card = page.locator('[data-flip-id="32"]');
+            const button = card.locator(role === 'teacher' ? '.contest-card-action--teacher' : '.contest-card-student-action');
+            const panel = card.locator('.contest-side-panel[data-visible="true"]');
+            await button.hover();
+            await button.click();
+            await panel.waitFor();
+            await page.waitForFunction(() => typeof window.__finishOfficial === 'function');
+            await page.evaluate(() => window.__streamEvent({ event: 'stage', data: {
+                stage: 'create_account', message: '正在检查账号，缺失时自动创建…'
+            } }));
+            await panel.getByText('正在检查账号，缺失时自动创建…').waitFor();
+            assert.equal(await page.evaluate(() => window.__agentPopups.length), 0);
+            assert.equal(await page.evaluate(() => window.__calls.find(c => c.url === '/sso/execute/stream').body.recheckAccount), true);
+            await page.evaluate(() => window.__finishOfficial(false));
+            await page.waitForFunction(() => window.__agentPopups[0]?.url === location.origin + '/provider');
+            await panel.waitFor({ state: 'detached' });
+        } finally { await page.close(); }
+    });
+}
+
+test('first entry keeps failures on the card and ignores a cancelled retry', async () => {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    page.setDefaultTimeout(6000);
+    try {
+        await page.goto(`${origin}/?mode=app&preparation=1&firstEntry=1`);
+        const card = page.locator('[data-flip-id="32"]');
+        const panel = card.locator('.contest-side-panel[data-visible="true"]');
+        const student = card.locator('.contest-card-student-action');
+        await student.click();
+        await page.waitForFunction(() => typeof window.__finishOfficial === 'function');
+        await page.evaluate(() => window.__finishOfficial(true));
+        await panel.getByText('平台连接失败').waitFor();
+        await student.click();
+        await page.waitForFunction(() => window.__calls.filter(c => c.url === '/sso/execute/stream').length === 2);
+        await panel.getByLabel('关闭执行流程').press('Enter');
+        await page.evaluate(() => window.__finishOfficial(false));
+        await panel.waitFor({ state: 'detached' });
+        assert.equal(await page.evaluate(() => window.__agentPopups.length), 0);
+        assert.equal(await page.evaluate(() => window.__calls.some(c => c.url === '/competitions/32/complete')), false);
     } finally { await page.close(); }
 });
 
@@ -720,13 +770,15 @@ test('ITMC官方 continues in the current tab if the browser blocks the new one'
     } finally { await page.close(); }
 });
 
-test('other categories keep the workbench when a popup is blocked', async () => {
+test('prepared cards keep the workbench when a popup is blocked', async () => {
     const page = await browser.newPage({ reducedMotion: 'reduce' });
     try {
         const url = `${origin}/?mode=app&official=1`;
         await page.goto(url);
         const student = page.locator('[data-flip-id="42"] .contest-card-student-action');
         await student.waitFor();
+        await page.evaluate(() => window.__finishPreparation());
+        await page.locator('[data-flip-id="42"]').getByLabel('班级和账号已就绪').waitFor({ state: 'attached' });
         await page.evaluate(() => { window.open = () => null; });
         await student.click();
         await page.waitForFunction(() => window.__notifications.some(item => item.message.includes('浏览器阻止')));

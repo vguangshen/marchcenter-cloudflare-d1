@@ -173,11 +173,15 @@ test('UI has one visible address input and navigates only with backend redirectU
     assert.doesNotMatch(manager, /md:grid-cols-2 xl:grid-cols-4/);
     assert.match(actions, /window\.open\('about:blank', '_blank'\)/);
     assert.match(actions, /opened\.location\.replace\(url\)/);
-    // Only ITMC official cards wait for the result before opening a tab.
+    // First entries and ITMC official cards wait for the result before opening a tab.
     // If the browser blocks that late popup, finish in place with the server URL.
     const result = actions.indexOf('if (!data?.success || (!data.redirectUrl && !data.postForm))');
-    const fallback = actions.slice(actions.indexOf('if (clickOnly)', result), actions.indexOf('if (ordinary && !clickOnly)', result));
-    assert.match(fallback, /if \(launchWindow\)[\s\S]*?else \{[\s\S]*?window\.location\.assign\(data\.redirectUrl\)/);
+    assert.ok(result >= 0);
+    const deferred = actions.slice(result, actions.indexOf('if (ordinary && !clickOnly)', result));
+    assert.match(deferred, /if \(showPanel\)[\s\S]*?if \(!data\.redirectUrl\) throw[\s\S]*?launchWindow = window\.open/);
+    const fallbackStart = actions.indexOf('if (showPanel && !launchWindow)', result);
+    const fallback = actions.slice(fallbackStart, actions.indexOf('clearCreatePanel();', fallbackStart));
+    assert.match(fallback, /if \(showPanel && !launchWindow\)[\s\S]*?window\.location\.assign\(data\.redirectUrl\)/);
     assert.doesNotMatch(actions.replace(fallback, ''), /window\.location\.assign\(/);
 });
 
