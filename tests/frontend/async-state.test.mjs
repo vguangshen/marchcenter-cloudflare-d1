@@ -703,6 +703,14 @@ test('first entry keeps failures on the card and ignores a cancelled retry', asy
     } finally { await page.close(); }
 });
 
+async function loadCardStyles(page) {
+    if (process.env.MARCHCENTER_TEST_BUILD_READY === '1') {
+        const html = await readFile('dist/index.html', 'utf8');
+        const stylesheet = html.match(/href="(\/assets\/index-[^"]+\.css)"/)[1];
+        await page.addStyleTag({ path: path.resolve('dist' + stylesheet) });
+    }
+}
+
 test('ITMC官方 only opens on click, shows progress until success and supports cancel and retry', async () => {
     const page = await browser.newPage({ reducedMotion: 'reduce' });
     page.setDefaultTimeout(6000);
@@ -710,11 +718,7 @@ test('ITMC官方 only opens on click, shows progress until success and supports 
         await page.setViewportSize({ width: 820, height: 760 });
         await page.goto(`${origin}/?mode=maintenance&official=1`);
         const card = page.locator('[data-flip-id="41"]');
-        if (process.env.MARCHCENTER_TEST_BUILD_READY === '1') {
-            const html = await readFile('dist/index.html', 'utf8');
-            const stylesheet = html.match(/href="(\/assets\/index-[^"]+\.css)"/)[1];
-            await page.addStyleTag({ path: path.resolve('dist' + stylesheet) });
-        }
+        await loadCardStyles(page);
         const panel = card.locator('.contest-side-panel[data-visible="true"]');
         const teacher = card.locator('.contest-card-action--teacher');
         const student = card.locator('.contest-card-student-action');
@@ -755,20 +759,39 @@ test('ITMC官方 only opens on click, shows progress until success and supports 
     } finally { await page.close(); }
 });
 
-test('ITMC官方 continues in the current tab if the browser blocks the new one', async () => {
-    const page = await browser.newPage({ reducedMotion: 'reduce' });
-    page.setDefaultTimeout(8000);
-    try {
-        await page.goto(`${origin}/?mode=app&official=1`);
-        const card = page.locator('[data-flip-id="41"]');
-        await card.locator('.contest-card-student-action').waitFor();
-        await page.evaluate(() => { window.open = () => null; });
-        await card.locator('.contest-card-student-action').click();
-        await page.waitForFunction(() => typeof window.__finishOfficial === 'function');
-        await page.evaluate(() => window.__finishOfficial(false));
-        await page.waitForURL(`${origin}/provider`);
-    } finally { await page.close(); }
-});
+for (const [id, scenario] of [[41, 'official=1'], [32, 'preparation=1&firstEntry=1']]) {
+    test(`blocked popup on card ${id} keeps the workbench and retries in a new tab without another SSO request`, async () => {
+        const page = await browser.newPage({ reducedMotion: 'reduce' });
+        page.setDefaultTimeout(8000);
+        try {
+            await page.addInitScript(() => { window.__nativeOpen = window.open.bind(window); });
+            const url = `${origin}/?mode=app&${scenario}`;
+            await page.goto(url);
+            await loadCardStyles(page);
+            const card = page.locator(`[data-flip-id="${id}"]`);
+            await card.locator('.contest-card-student-action').waitFor();
+            await page.evaluate(() => { window.open = () => null; });
+            await card.locator('.contest-card-student-action').click();
+            await page.waitForFunction(() => typeof window.__finishOfficial === 'function');
+            await page.evaluate(() => window.__finishOfficial(false));
+            const enter = card.getByRole('button', { name: '进入系统', exact: true });
+            const clickEnter = () => process.env.MARCHCENTER_TEST_BUILD_READY === '1' ? enter.click() : enter.press('Enter');
+            await clickEnter();
+            await page.waitForFunction(() => window.__notifications.some(item => item.message.includes('浏览器阻止')));
+            assert.equal(page.url(), url);
+            assert.equal(await page.evaluate(id => window.__calls.some(c => c.url === '/competitions/' + id + '/complete'), id), false);
+            await page.evaluate(() => { window.open = window.__nativeOpen; });
+            const [tab] = await Promise.all([page.waitForEvent('popup'), clickEnter()]);
+            await tab.waitForURL(`${origin}/provider`);
+            assert.equal(await tab.evaluate(() => window.opener === null), true);
+            await tab.close();
+            await enter.waitFor({ state: 'detached' });
+            assert.equal(page.url(), url);
+            assert.equal(await page.evaluate(() => window.__calls.filter(c => c.url === '/sso/execute/stream').length), 1);
+            assert.equal(await page.evaluate(id => window.__calls.filter(c => c.url === '/competitions/' + id + '/complete').length, id), 1);
+        } finally { await page.close(); }
+    });
+}
 
 test('prepared cards keep the workbench when a popup is blocked', async () => {
     const page = await browser.newPage({ reducedMotion: 'reduce' });

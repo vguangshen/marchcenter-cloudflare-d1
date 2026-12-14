@@ -6,7 +6,7 @@ import { renderLaunchWindow } from '../utils/launchWindow';
 import { SSO_LAUNCH_TIMEOUT_MS, SSO_REPAIR_TIMEOUT_MS, SSO_RESPONSE_GRACE_MS } from '../constants/ssoTiming.js';
 
 const EMPTY_PANEL = Object.freeze({
-    visible: false, step: 0, title: '', message: '', error: null, linkId: null, launchUrl: null
+    visible: false, step: 0, title: '', message: '', error: null, linkId: null, launch: null
 });
 
 const LAUNCH_STEPS = { check_connection: 1, check_class: 2, create_account: 3, prepare_entry: 4 };
@@ -442,12 +442,26 @@ export function useCompetitionActions({
                     }));
                 }
                 if (data.passwordRestored) void refreshCompetitionBindings?.();
-                if (showPanel && !launchWindow) {
-                    await markAsExecuted(link.id);
-                    if (!launchController.signal.aborted && localStorage.getItem('authToken') === token) {
-                        window.location.assign(data.redirectUrl);
-                    }
-                    clearCreatePanel();
+                if (showPanel && (!launchWindow || launchWindow.closed)) {
+                    const launch = () => {
+                        if (launchController.signal.aborted || localStorage.getItem('authToken') !== token) {
+                            clearCreatePanel();
+                            return;
+                        }
+                        let tab;
+                        try {
+                            tab = openLaunchWindow();
+                            navigateLaunchWindow(tab, data.redirectUrl);
+                        } catch (error) {
+                            tab?.close();
+                            notify(error.message || '请允许本站打开弹窗后重试', 'warning');
+                            return;
+                        }
+                        clearCreatePanel();
+                        void markAsExecuted(link.id);
+                    };
+                    setCreatePanel(previous => previous.requestKey === requestKey
+                        ? { ...previous, step: 4, launch } : previous);
                     return;
                 }
                 clearCreatePanel();

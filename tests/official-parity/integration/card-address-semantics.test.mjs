@@ -174,15 +174,13 @@ test('UI has one visible address input and navigates only with backend redirectU
     assert.match(actions, /window\.open\('about:blank', '_blank'\)/);
     assert.match(actions, /opened\.location\.replace\(url\)/);
     // First entries and ITMC official cards wait for the result before opening a tab.
-    // If the browser blocks that late popup, finish in place with the server URL.
+    // A blocked popup must never replace the workbench.
     const result = actions.indexOf('if (!data?.success || (!data.redirectUrl && !data.postForm))');
     assert.ok(result >= 0);
     const deferred = actions.slice(result, actions.indexOf('if (ordinary && !clickOnly)', result));
     assert.match(deferred, /if \(showPanel\)[\s\S]*?if \(!data\.redirectUrl\) throw[\s\S]*?launchWindow = window\.open/);
-    const fallbackStart = actions.indexOf('if (showPanel && !launchWindow)', result);
-    const fallback = actions.slice(fallbackStart, actions.indexOf('clearCreatePanel();', fallbackStart));
-    assert.match(fallback, /if \(showPanel && !launchWindow\)[\s\S]*?window\.location\.assign\(data\.redirectUrl\)/);
-    assert.doesNotMatch(actions.replace(fallback, ''), /window\.location\.assign\(/);
+    assert.match(actions, /navigateLaunchWindow\(tab, data\.redirectUrl\)/);
+    assert.doesNotMatch(actions, /window\.location\.(?:assign|replace)\(/);
 });
 
 test('competition save auto-binds the sole method config and validates the card address', async () => {

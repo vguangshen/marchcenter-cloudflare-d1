@@ -199,7 +199,7 @@ const updateManualPanelColumnOffsets = () => {
 const ContestCard = ({
     link, isAdmin, userRole, preparationState, onEdit, onDelete, onAiGuide, overrideTime, onOpen, createPanel, setCreatePanel, immersiveMode,
     isCardEditMode, categoryArrangeEnabled = false, studentAccounts = [], expertTargets = [], onCreateStudent, isCreatingStudent, onDeleteStudent, deletingStudentKey,
-    openingCompetitionKeys = new Set(), onLaunchPrepared, onRequestManualCredential, onOpenAdminEntry, aiGuideAvailable = false,
+    openingCompetitionKeys = new Set(), onRequestManualCredential, onOpenAdminEntry, aiGuideAvailable = false,
     onDeleteClass, onInitializeClass, onRepairAccountReadiness, onRestoreClass, classActionKey = null,
     repairFailureCount = 0, now
 }) => {
@@ -716,7 +716,7 @@ const ContestCard = ({
     const isPanelVisible = createPanel?.visible && createPanel.linkId === link.id;
     const currentStep = createPanel?.step || 0;
     const isError = !!createPanel?.error;
-    const isReady = Boolean(createPanel?.launchUrl) && !isError;
+    const isReady = isPanelVisible && Boolean(createPanel.launch) && !isError;
 
     useLayoutEffect(() => {
         const flowCard = cardRootRef.current?.closest('.competition-flow-card');
@@ -1360,7 +1360,12 @@ const ContestCard = ({
                     }} className="text-slate-400 hover:text-slate-600"><X className="w-4 h-4" /></button>
                 </div>
                 <div className="flex-1 relative overflow-hidden w-full bg-slate-50/50">
-                    <div className="absolute left-0 top-1/2 w-full px-4 transition-transform duration-700 ease-out" style={{ transform: `translateY(${translateY})` }}>
+                    {isReady ? (
+                        <div className="absolute inset-0 bottom-14 flex flex-col items-center justify-center gap-3 px-5 text-center" role="status">
+                            <CheckCircle2 className="h-8 w-8 text-emerald-600" />
+                            <p className="text-xs leading-5 text-slate-600">浏览器拦截了自动跳转。点击下方按钮，在新标签页中打开系统。</p>
+                        </div>
+                    ) : <div className="absolute left-0 top-1/2 w-full px-4 transition-transform duration-700 ease-out" style={{ transform: `translateY(${translateY})` }}>
                         <StepItem stepNumber={1} currentStep={currentStep} label="检查连接" subLabel={currentStep === 1 ? (createPanel.message || '正在检查平台连接…') : '等待开始'} icon={Cloud} isErrorState={isError} />
                         <ConnectorLine isActive={currentStep >= 1} isDone={currentStep > 1} />
                         <StepItem stepNumber={2} currentStep={currentStep} label="检查班级" subLabel={currentStep === 2 ? (createPanel.message || '正在检查班级与账号状态…') : '等待连接检查'} icon={GraduationCap} isErrorState={isError} />
@@ -1368,18 +1373,18 @@ const ContestCard = ({
                         <StepItem stepNumber={3} currentStep={currentStep} label="检查或创建账号" subLabel={currentStep === 3 ? (createPanel.message || '正在创建或关联平台账号…') : '等待班级检查'} icon={UserPlus} isErrorState={isError} />
                         <ConnectorLine isActive={currentStep >= 3} isDone={currentStep > 3} isErrorLine={isError && currentStep === 3} />
                         <StepItem stepNumber={4} currentStep={currentStep} label="准备入口" subLabel={currentStep >= 4 ? (createPanel.message || '可以进入系统') : '等待账号创建'} icon={ExternalLink} isErrorState={isError} />
-                    </div>
+                    </div>}
                     {isError && <div className="absolute bottom-4 left-4 right-4 bg-white p-3 rounded-lg border border-red-100 text-xs text-red-600 shadow-sm">{createPanel.error}</div>}
                     {isReady && (
                         <button
                             type="button"
                             onClick={(event) => {
                                 event.stopPropagation();
-                                onLaunchPrepared?.(createPanel.launchUrl, link.id);
+                                createPanel.launch();
                             }}
                             className="absolute bottom-4 left-4 right-4 flex h-10 items-center justify-center gap-2 rounded-xl bg-emerald-500 text-xs font-black text-white shadow-lg shadow-emerald-200 transition hover:bg-emerald-600"
                         >
-                            <ExternalLink className="h-4 w-4" />立即进入系统
+                            <ExternalLink className="h-4 w-4" />进入系统
                         </button>
                     )}
                 </div>
