@@ -620,33 +620,24 @@ test('login prepares visited cards only, joins a pending check and leaves first 
     } finally { await page.close(); }
 });
 
-test('preparation limits concurrency per hostname and dashboard, visible then clicked cards take priority', async () => {
+test('all eligible cards start together even on the same host and clicks reuse pending checks', async () => {
     const page = await browser.newPage({ reducedMotion: 'reduce' });
     page.setDefaultTimeout(6000);
     try {
-        await page.addInitScript(() => {
-            const original = HTMLElement.prototype.getBoundingClientRect;
-            HTMLElement.prototype.getBoundingClientRect = function () {
-                if (!this.dataset.flipId) return original.call(this);
-                return new DOMRect(0, ['6', '16'].includes(this.dataset.flipId) ? 5 : 9000, 240, 180);
-            };
-        });
         await page.goto(`${origin}/?mode=maintenance&preparation=1&queue=1`);
         const calls = () => page.evaluate(() => window.__calls.filter(c => c.url === '/sso/prepare').map(c => c.body));
         const card = id => page.locator(`[data-flip-id="${id}"]`);
-        await card(5).getByLabel('等待检查，点击入口优先准备').waitFor({ state: 'attached' });
+        await page.waitForFunction(() => Object.keys(window.__checks || {}).length === 16);
+        await card(5).getByLabel('正在准备班级和账号').waitFor();
         const first = await calls();
-        assert.equal(first.length, 10);
-        assert.deepEqual(first.slice(0, 2).map(c => c.competitionId), [6, 16]);
-        assert.equal(first.filter(c => c.competitionId <= 6).length, 3);
+        assert.equal(first.length, 16);
+        assert.equal(new Set(first.map(c => c.competitionId)).size, 16);
+        assert.equal(first.filter(c => c.competitionId <= 6).length, 6);
         assert.ok(first.every(c => c.loginRole === 'teacher' && c.includeStudents === true));
         await card(5).locator('.contest-card-student-action').evaluate(button => button.click());
         await card(5).locator('.contest-side-panel[data-visible="true"]').waitFor();
         assert.equal(await page.evaluate(() => window.__agentPopups.length), 0);
-        assert.equal((await calls()).length, 10);
-        await page.evaluate(() => window.__checks[1]());
-        await page.waitForFunction(() => window.__checks[5]);
-        assert.equal((await calls())[10].competitionId, 5);
+        assert.equal((await calls()).length, 16);
         await page.evaluate(() => window.__checks[5]());
         await page.waitForFunction(() => window.__agentPopups[0]?.url);
         await card(5).getByLabel('班级和账号已就绪').waitFor({ state: 'attached' });

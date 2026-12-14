@@ -544,7 +544,6 @@ const ContestCard = ({
     const preparationStatus = isTeacherOpening || isStudentOpening ? 'loading' : preparationState;
     const preparationLabel = {
         idle: '首次进入时检查班级和账号',
-        queued: '等待检查，点击入口优先准备',
         loading: '正在准备班级和账号',
         ready: '班级和账号已就绪',
         failed: '检查未完成，点击对应入口重试'

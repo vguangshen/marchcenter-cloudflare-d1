@@ -216,7 +216,7 @@ export default function Dashboard({ auth, site, appearance }) {
     const categoryGridRef = useRef(null);
     const { queue: preparation, states: preparationStates } = useAccountPreparation({
         token: authStatus === 'authenticated' && linksLoadedForSession ? token : null,
-        gridRef: categoryGridRef, role: currentUserRole, opened: openedAtLogin, links, accounts: studentAccountsByCard,
+        role: currentUserRole, opened: openedAtLogin, links, accounts: studentAccountsByCard,
         now: dashboardNow, setLinks, setAccounts: setStudentAccountsByCard
     });
     const {

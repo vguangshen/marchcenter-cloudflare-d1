@@ -3,8 +3,6 @@ import { isItmcOfficial } from '../utils/cardPreparation';
 import { api } from '../utils/api';
 import { SSO_LAUNCH_TIMEOUT_MS, SSO_RESPONSE_GRACE_MS } from '../constants/ssoTiming.js';
 
-const MAX_CHECKS = 10;
-const MAX_PER_HOST = 3;
 const RECENT_CHECK_MS = 5 * 60_000;
 const recentlyPrepared = job => job?.status === 'ready' && Date.now() - job.checkedAt < RECENT_CHECK_MS;
 const methods = new Set(['java', 'net', 'marketing', 'commerce', 'managementAccounting',
@@ -19,14 +17,9 @@ function bindingOf(card) {
     return JSON.stringify([card.url, card.ssoMethod, card.ssoConfigId, card.classType]);
 }
 
-function serverOf(card) {
-    try { return new URL(card.url).hostname.toLowerCase(); }
-    catch { return 'unknown'; }
-}
-
-function createQueue(token, publish, setLinks, setAccounts, gridRef) {
+function createQueue(token, publish, setLinks, setAccounts) {
     const jobs = new Map();
-    const running = new Map();
+    const running = new Set();
     const valid = () => token && localStorage.getItem('authToken') === token;
     const key = (id, role, index) => [id, role, index || 1].join(':');
 
@@ -34,9 +27,8 @@ function createQueue(token, publish, setLinks, setAccounts, gridRef) {
         const states = {};
         for (const job of jobs.values()) {
             const id = job.target.competitionId;
-            if (running.has(id)) states[id] = 'loading';
-            else if (job.status === 'pending') states[id] = 'queued';
-            else if (job.status === 'failed' && states[id] !== 'queued') states[id] = 'failed';
+            if (running.has(id) || job.status === 'pending') states[id] = 'loading';
+            else if (job.status === 'failed' && states[id] !== 'loading') states[id] = 'failed';
             else states[id] ??= 'ready';
         }
         publish({ token, states });
@@ -44,29 +36,15 @@ function createQueue(token, publish, setLinks, setAccounts, gridRef) {
 
     function pump() {
         if (!valid()) return;
-        const pending = Array.from(jobs.values()).filter(job => job.status === 'pending' && !job.parent);
-        if (pending.length && running.size < MAX_CHECKS) {
-            const hosts = new Map();
-            for (const job of running.values()) hosts.set(job.host, (hosts.get(job.host) || 0) + 1);
-            // Read the current viewport only when a slot opens. Scrolling or
-            // searching changes priorities without restarting active requests.
-            const visible = new Set();
-            for (const node of gridRef.current?.querySelectorAll('[data-flip-id]') || []) {
-                const rect = node.getBoundingClientRect();
-                if (rect.bottom > 0 && rect.top < window.innerHeight && rect.right > 0 && rect.left < window.innerWidth) {
-                    visible.add(Number(node.dataset.flipId));
-                }
-            }
-            const priority = job => job.waiters.size ? 2 : Number(visible.has(job.target.competitionId));
-            pending.sort((a, b) => priority(b) - priority(a));
-            for (const job of pending) {
-                if (running.size >= MAX_CHECKS) break;
-                const count = hosts.get(job.host) || 0;
-                if (running.has(job.target.competitionId) || count >= MAX_PER_HOST) continue;
-                hosts.set(job.host, count + 1);
-                start(job);
-            }
+        // Launch every eligible card now. Serialize roles sharing a class,
+        // giving a clicked account the next turn on its own card.
+        const next = new Map();
+        for (const job of jobs.values()) {
+            const id = job.target.competitionId;
+            if (job.status !== 'pending' || job.parent || running.has(id)) continue;
+            if (!next.has(id) || job.waiters.size > next.get(id).waiters.size) next.set(id, job);
         }
+        for (const job of next.values()) start(job);
         update();
     }
 
@@ -77,7 +55,7 @@ function createQueue(token, publish, setLinks, setAccounts, gridRef) {
 
     function start(job) {
         const { competitionId: id, loginRole, studentIndex, includeStudents } = job.target;
-        running.set(id, job);
+        running.add(id);
         job.status = 'running';
         api.post('/sso/prepare', job.target, {
             signal: job.controller.signal, retry: 0,
@@ -133,7 +111,6 @@ function createQueue(token, publish, setLinks, setAccounts, gridRef) {
                 if (isItmcOfficial(card) || Number(card.classRemoved) || !methods.has(card.ssoMethod)
                     || !active(card, now) || !active(card._overrideTime, now)) continue;
                 const binding = bindingOf(card);
-                const host = serverOf(card);
                 const student = role === 'student' || role === 'user';
                 const batch = !student && card.ssoMethod !== 'java';
                 const visited = opened.has(id) && Number(card.has_executed) === 1;
@@ -143,7 +120,7 @@ function createQueue(token, publish, setLinks, setAccounts, gridRef) {
                     if (visited || jobs.get(k)?.binding === binding) {
                         const target = { competitionId: id, loginRole, studentIndex };
                         if (batch && loginRole === 'teacher') target.includeStudents = true;
-                        wanted.set(k, { binding, target, host,
+                        wanted.set(k, { binding, target,
                             parentKey: batch && visited && loginRole === 'student' ? key(id, 'teacher') : null });
                     }
                 };
@@ -220,9 +197,9 @@ function createQueue(token, publish, setLinks, setAccounts, gridRef) {
     };
 }
 
-export function useAccountPreparation({ token, gridRef, role, opened, links, accounts, now, setLinks, setAccounts }) {
+export function useAccountPreparation({ token, role, opened, links, accounts, now, setLinks, setAccounts }) {
     const [snapshot, publish] = useState(null);
-    const queue = useMemo(() => createQueue(token, publish, setLinks, setAccounts, gridRef), [token, setLinks, setAccounts, gridRef]);
+    const queue = useMemo(() => createQueue(token, publish, setLinks, setAccounts), [token, setLinks, setAccounts]);
     useEffect(() => () => queue.stop(), [queue]);
     useEffect(() => {
         if (token && opened) queue.reconcile(links, opened, role, accounts, now);
