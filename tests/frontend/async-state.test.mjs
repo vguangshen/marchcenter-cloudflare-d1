@@ -876,6 +876,10 @@ test('maintenance requires a hold and shows disabled action help on touch', asyn
         const before = await readMaintenanceCalls(page);
         await info.tap();
         await tooltip.waitFor();
+        await page.clock.runFor(300);
+        assert.equal(await tooltip.isVisible(), true, 'the touch pointer leaving at the end of a tap must not dismiss the hint');
+        await info.tap();
+        await tooltip.waitFor({ state: 'hidden' });
         assert.deepEqual(await readMaintenanceCalls(page), before);
 
         await cancel.tap();

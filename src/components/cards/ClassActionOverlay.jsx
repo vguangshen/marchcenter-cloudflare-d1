@@ -15,7 +15,8 @@ function MaintenanceButton({ icon: Icon, label, hint, disabled, tone, alignRight
             aria-label={describeDisabledButton ? label : undefined}
             aria-describedby={describeDisabledButton ? tooltipId : undefined}
             onPointerEnter={event => { if (hint && event.pointerType !== 'touch') onTooltipChange(true); }}
-            onPointerLeave={hideTooltip}
+            // A touch pointer leaves immediately after pointerup, even on a stationary tap.
+            onPointerLeave={event => { if (event.pointerType !== 'touch') hideTooltip(); }}
             // Touch has no hover: tapping the greyed-out button toggles its reason.
             onPointerUp={event => { if (describeDisabledButton && event.pointerType === 'touch') onTooltipChange(!showTooltip); }}
             onFocus={event => { if (hint && event.target.matches(':focus-visible')) onTooltipChange(true); }}
