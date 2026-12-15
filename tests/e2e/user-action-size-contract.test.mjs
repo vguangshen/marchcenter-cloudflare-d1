@@ -377,6 +377,14 @@ test('an administrator can filter and adjust class access without changing hidde
     await button('确认移除', page.getByRole('alertdialog')).click();
     await modal.waitFor({ state: 'detached' });
     assert.deepEqual(await grants(), [{ user_id: 3, competition_id: 112 }]);
+
+    // A single-row action can remove its own target from the filtered page.
+    await button('管理 student-a').click();
+    await button('禁用用户').click();
+    await page.getByText('匹配 1 个账号', { exact: true }).waitFor();
+    await page.getByText('已选 1 个账号', { exact: true }).waitFor();
+    assert.ok(await page.getByRole('checkbox', { name: '选择 student-b' }).isChecked());
+    assert.equal(await button('管理 student-a').count(), 0);
 });
 
 test('system tools keeps the navbar geometry stable on press and across page switches', async t => {

@@ -859,12 +859,14 @@ export default function Dashboard({ auth, site, appearance }) {
         try {
             await api.patch(`/users/${user.id}/status`, { is_disabled: !user.is_disabled }, { fallback: '状态更新失败' });
             await fetchUsers();
+            return true;
         } catch (e) { notify(e.message, 'error'); }
     };
     const handleChangeUserClass = async (user, classId) => {
         try {
             await api.patch(`/users/${user.id}/class`, { classId: Number(classId) }, { fallback: '班级调整失败' });
             await Promise.all([fetchUsers(), fetchClasses()]);
+            return true;
         } catch (e) { notify(e.message, 'error'); }
     };
     const handleSavePermissions = async (userId, selectedIds, timeRules) => {

@@ -148,6 +148,9 @@ const UserManager = ({
         } catch (e) { notify(e.message || '网络错误', 'error'); }
     };
 
+    // Single-account edits can move a checked user outside the current filter.
+    // Remove that account only on success, keeping the rest of the batch intact.
+    const afterSingleChange = user => batch.selectRows([user], false);
     const rowProps = {
         selectMode: batch.enabled, selectedIds: batch.selection,
         onToggleSelect: user => batch.selectRows([user], !batch.selection.has(user.id)),
@@ -162,7 +165,13 @@ const UserManager = ({
                 await onRefresh?.();
             } catch (error) { notify(error.message || '邮箱解绑失败', 'error'); }
         } : undefined,
-        onPermission, onToggleStatus, onClassChange, onDeleteAccount, deletingAccountId,
+        onPermission, onDeleteAccount, deletingAccountId,
+        onToggleStatus: async user => {
+            if (await onToggleStatus(user)) afterSingleChange(user);
+        },
+        onClassChange: async (user, classId) => {
+            if (await onClassChange(user, classId)) afterSingleChange(user);
+        },
         onSwitchRole: isSuperAdmin ? setRoleSwitchUser : undefined,
         // In the all-groups view, label each teacher with its administrator group.
         showGroup: isSuperAdmin && group === 'all'
@@ -252,7 +261,10 @@ const UserManager = ({
             )}</WindowTransition>
             <WindowTransition>{roleSwitchUser && (
                 <RoleSwitchDialog user={roleSwitchUser} classes={classes} groups={groups}
-                    onClose={() => setRoleSwitchUser(null)} onSwitched={() => onRoleSwitched?.()} />
+                    onClose={() => setRoleSwitchUser(null)} onSwitched={() => {
+                        afterSingleChange(roleSwitchUser);
+                        onRoleSwitched?.();
+                    }} />
             )}</WindowTransition>
             <WindowTransition>{resetCredential && (
                 <div className="mc-window-backdrop fixed inset-0 z-[300] flex items-center justify-center bg-slate-950/50 p-5 backdrop-blur-sm" onMouseDown={event => { if (event.target === event.currentTarget) setResetCredential(null); }}>
