@@ -1,6 +1,12 @@
 import { api } from '../../../utils/api';
 import { getTabToken } from '../../../utils/tabSession';
 
+const ROLE_RANK = { super_admin: 3, admin: 2, teacher: 1, student: 0, user: 0 };
+
+export function canManageUser(actor, user) {
+    return Number(actor?.id) !== Number(user.id) && (ROLE_RANK[actor?.role] ?? -1) > (ROLE_RANK[user.role] ?? 0);
+}
+
 export const roleOf = user => user.role === 'user' ? 'student' : user.role;
 
 export function actionTargets(users, action, role) {

@@ -147,6 +147,8 @@ export default function Dashboard({ auth, site, appearance }) {
     const [usersPage, setUsersPage] = useState(1);
     const [usersPageSize] = useState(50);
     const [usersTotal, setUsersTotal] = useState(0);
+    const [usersSelectableTotal, setUsersSelectableTotal] = useState(0);
+    const [usersFilters, setUsersFilters] = useState({});
     const [usersTotalPages, setUsersTotalPages] = useState(1);
     const [usersAppliedSearch, setUsersAppliedSearch] = useState('');
     const [usersListRevision, setUsersListRevision] = useState(0);
@@ -467,7 +469,9 @@ export default function Dashboard({ auth, site, appearance }) {
             const grouped = settingsTab === 'users';
             const query = new URLSearchParams({ page: String(grouped ? page : 1), pageSize: String(usersPageSize) });
             if (grouped) {
-                query.set('view', 'hierarchy');
+                const filters = Object.entries(usersFilters).filter(([, value]) => value);
+                query.set('view', filters.length ? 'filtered' : 'hierarchy');
+                for (const [key, value] of filters) query.set(key, value);
                 if (search.trim()) query.set('search', search.trim());
                 if (group !== 'all') query.set('group', group);
             }
@@ -484,6 +488,7 @@ export default function Dashboard({ auth, site, appearance }) {
             }
             setUsers(list);
             setUsersTotal(Number(data.total ?? list.length));
+            setUsersSelectableTotal(Number(data.selectableTotal ?? data.total ?? 0));
             setUsersTotalPages(data.totalPages || 1);
             setUsersAppliedSearch(search.trim());
             setUsersListRevision(requestId);
@@ -495,7 +500,7 @@ export default function Dashboard({ auth, site, appearance }) {
         } finally {
             if (requestId === usersRequestIdRef.current) setUsersLoading(false);
         }
-    }, [debouncedUsersSearch, settingsTab, token, usersGroup, usersPage, usersPageSize]);
+    }, [debouncedUsersSearch, settingsTab, token, usersFilters, usersGroup, usersPage, usersPageSize]);
     const fetchClasses = useCallback(async () => {
         if (!token) return;
         try {
@@ -582,6 +587,7 @@ export default function Dashboard({ auth, site, appearance }) {
         usersRequestIdRef.current += 1;
         setUsers([]); setGiftUsers([]); setClassOptions([]);
         setDeletedAccountIds(new Set());
+        setUsersFilters({}); setUsersSelectableTotal(0);
         setUsersTotal(0); setUsersTotalPages(1); setUsersAppliedSearch('');
         setUsersLoadError(''); setUsersLoading(false); setUsersPage(1); setUsersGroup('all');
         setSsoConfigs([]); setSsoConfigsLoadError(''); setIsProfileModalOpen(false); setIsTicketCenterOpen(false);
@@ -1093,7 +1099,7 @@ export default function Dashboard({ auth, site, appearance }) {
                                 {isAdmin && settingsPanel('logs', <SystemLogManager active={settingsActive && settingsTab === 'logs'} />)}
                                 {settingsPanel('users', (
                                     <UserManager
-                                        key={currentUserId}
+                                        key={`${currentUserId}-${currentUserRole}`}
                                         isDarkMode={isDarkMode}
                                         allLinks={links}
                                         agentPlatforms={agentPlatforms}
@@ -1102,6 +1108,12 @@ export default function Dashboard({ auth, site, appearance }) {
                                         classes={availableClasses}
                                         page={usersPage}
                                         total={usersTotal}
+                                        selectableTotal={usersSelectableTotal}
+                                        filters={usersFilters}
+                                        onFiltersChange={filters => {
+                                            setUsersFilters(filters);
+                                            setUsersPage(1);
+                                        }}
                                         totalPages={usersTotalPages}
                                         appliedSearch={usersAppliedSearch}
                                         listRevision={usersListRevision}
@@ -1114,6 +1126,7 @@ export default function Dashboard({ auth, site, appearance }) {
                                         group={usersGroup}
                                         onGroupChange={(nextGroup) => {
                                             setUsersGroup(String(nextGroup));
+                                            setUsersFilters(previous => previous.teacherId ? { ...previous, teacherId: '' } : previous);
                                             setUsersPage(1);
                                         }}
                                         onRoleSwitched={() => Promise.all([fetchUsers(), fetchClasses()])}

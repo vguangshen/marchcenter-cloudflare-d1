@@ -6,7 +6,7 @@ import { chromium } from 'playwright-core';
 import { testBrowserOptions } from '../helpers/browser.mjs';
 import { createProductionHarness } from './helpers/productionHarness.mjs';
 
-async function openUserDirectory(t, actor, prepare) {
+async function openUserDirectory(t, actor, prepare, { dark = false } = {}) {
     const listener = createServer().listen(0, '127.0.0.1');
     await once(listener, 'listening');
     const { port } = listener.address();
@@ -27,6 +27,7 @@ async function openUserDirectory(t, actor, prepare) {
     await prepare?.(harness);
     const token = actor ? await harness.issueToken(actor) : harness.token;
     await page.addInitScript(value => localStorage.setItem('authToken', value), token);
+    if (dark) await page.addInitScript(() => localStorage.setItem('competition_hub_local_pref', JSON.stringify({ lightDark: 'dark' })));
     await page.goto((await harness.miniflare.ready).href);
     await page.getByRole('button', { name: '系统工具', exact: true }).click();
     await page.getByRole('button', { name: '用户管理' }).click();
@@ -100,11 +101,96 @@ test('an administrator deletes one nested student only from the account manageme
     assert.deepEqual(await storedIds(), [1, 2, 4, 5]);
 });
 
+test('bulk management keeps the directory, page, group, search and expanded class in place', async t => {
+    const { page } = await openUserDirectory(t, null, db => db.run(
+        `WITH RECURSIVE accounts(id) AS (SELECT 5 UNION ALL SELECT id+1 FROM accounts WHERE id < 54)
+         INSERT INTO users (id, username, role, password_hash)
+         SELECT id, printf('other-%03d', id), 'student', 'fixture' FROM accounts`));
+    page.setDefaultTimeout(10000);
+    const button = name => page.getByRole('button', { name, exact: true });
+    const checkbox = name => page.getByRole('checkbox', { name, exact: true });
+    const selected = count => page.getByText(`已选 ${count} 个账号`, { exact: true }).waitFor();
+    const directory = page.getByRole('list', { name: '用户账号', exact: true });
+    const members = directory.getByRole('list', { name: 'teacher-a 的学生', exact: true });
+    const search = page.getByRole('searchbox');
+    await button('展开 teacher-a 的学生，2 名学生').click();
+    await button('管理 student-a').waitFor();
+    const selectionRequests = [];
+    page.on('request', request => {
+        const url = new URL(request.url());
+        if (url.pathname === '/api/users' && url.searchParams.get('view') === 'selection') selectionRequests.push(url);
+    });
+    const original = await directory.elementHandle();
+    const originalClass = await members.elementHandle();
+    const url = page.url();
+    await button('批量操作').click();
+    await selected(0);
+    assert.equal(page.url(), url);
+    assert.equal(await search.count(), 1);
+    assert.ok(await directory.evaluate((list, before) => list === before, original));
+    assert.ok(await members.evaluate((list, before) => list === before, originalClass));
+    assert.ok(await button('管理 student-a').isVisible());
+    assert.equal(await checkbox('选择 e2e-admin').count(), 0);
+    await checkbox('全选本页').click();
+    assert.equal(selectionRequests.length, 0, 'opening the tray and checking visible rows should not fetch another list');
+    // 50 roots less the current operator, plus both visible students.
+    await selected(51);
+    assert.ok(await checkbox('选择 student-a').isChecked());
+    assert.ok(await checkbox('选择 teacher-a').isChecked());
+    await button('下一页').click();
+    await checkbox('选择 other-005').waitFor();
+    await selected(51);
+    await button('选中全部 53 个结果').click();
+    await selected(53);
+    assert.ok(await checkbox('选择 other-005').isChecked());
+    await button('退出批量').click();
+    await page.getByText('第 2 / 2 页', { exact: true }).waitFor();
+    assert.ok(await button('管理 other-005').isVisible());
+    await button('批量操作').click();
+    await selected(0);
+    assert.equal(await checkbox('选择 other-005').isChecked(), false);
+    await button('退出批量').click();
+
+    await button('用户组：全部账号，点击切换').click();
+    await page.getByRole('option', { name: /超级管理员直属/ }).click();
+    await search.fill('student-a');
+    await page.getByText('匹配 1 个账号', { exact: true }).waitFor();
+    await members.getByText('student-a', { exact: true }).waitFor();
+    await button('批量操作').click();
+    await button('选中全部 1 个结果').waitFor();
+    await checkbox('全选本页').click();
+    // The teacher provides context for the only matching student.
+    await selected(1);
+    assert.ok(await checkbox('选择 student-a').isChecked());
+    await search.fill('student-b');
+    await checkbox('选择 student-b').click();
+    await selected(2);
+    await button('查看已选').click();
+    const review = page.getByRole('dialog', { name: '已选账号' });
+    await review.getByText('student-a', { exact: true }).waitFor();
+    await review.getByRole('button', { name: '移除 student-a' }).click();
+    await review.getByText('student-a', { exact: true }).waitFor({ state: 'detached' });
+    await review.getByRole('button', { name: '完成' }).click();
+    await review.waitFor({ state: 'hidden' });
+    await selected(1);
+    assert.ok(await checkbox('选择 student-b').isChecked());
+    await button('退出批量').click();
+    await members.getByText('student-b', { exact: true }).waitFor();
+    assert.equal(await search.inputValue(), 'student-b');
+    assert.ok(await button('用户组：超级管理员直属，点击切换').isVisible());
+    assert.ok(await directory.evaluate((list, before) => list === before, original));
+    assert.equal(await directory.getByRole('checkbox').count(), 0);
+    assert.equal(await page.getByRole('group', { name: '批量管理操作' }).count(), 0);
+});
+
 test('bulk management selects a whole class across pages, applies changes and keeps failed grants for retry', async t => {
     const { harness, page } = await openUserDirectory(t, null, async db => {
         await db.run(`WITH RECURSIVE members(id) AS (SELECT 5 UNION ALL SELECT id+1 FROM members WHERE id < 205)
             INSERT INTO users (id, username, role, class_id, password_hash)
             SELECT id, printf('student-%03d', id), 'student', 1, 'fixture' FROM members`);
+        await db.run(`UPDATE users SET last_ip = '192.0.2.' || id, last_city = 'London',
+            last_login_at = datetime('now', '-3 hours'), user_agent = 'Windows Chrome/125',
+            screen_resolution = '1440x900' WHERE id IN (2, 204, 205)`);
         await db.run(`INSERT INTO competitions (id, title, url, category) VALUES
             (111, '数据分析', 'https://example.invalid/1', '实训平台'),
             (112, '电子商务', 'https://example.invalid/2', '实训平台'),
@@ -113,43 +199,70 @@ test('bulk management selects a whole class across pages, applies changes and ke
     page.setDefaultTimeout(10000);
     const button = (name, root = page) => root.getByRole('button', { name, exact: true });
     const checkbox = name => page.getByRole('checkbox', { name, exact: true });
-    const take = async name => {
+    const take = async (name, showDirectory = false) => {
         if (process.env.MCGO_BULK_SCREENSHOTS) {
             await page.waitForTimeout(400);
+            if (showDirectory) await page.locator('.user-directory').evaluate(element => {
+                const top = element.closest('.settings-surface').getBoundingClientRect().top;
+                const navbar = document.querySelector('.dashboard-navbar').getBoundingClientRect();
+                window.scrollBy({ top: top - navbar.bottom, behavior: 'instant' });
+            });
             await page.screenshot({ path: `${process.env.MCGO_BULK_SCREENSHOTS}/${name}.png` });
         }
     };
     await page.setViewportSize({ width: 1440, height: 940 });
+    await button('展开 teacher-a 的学生，203 名学生').click();
+    await button('管理 student-205').waitFor();
+    await take('directory', true);
+    await button('批量操作').click();
+    const actions = page.getByRole('group', { name: '批量管理操作' });
+    await actions.waitFor();
+    for (const name of ['分配权限', '启用', '禁用', '切换身份', '重置密码', '删除']) {
+        assert.ok(await button(name, actions).isDisabled(), name);
+    }
+    await take('inline', true);
+    // A cancelled read must not merge a partial class into the original selection.
+    await checkbox('选择 teacher-a').click();
+    let release;
+    const paused = new Promise(resolve => { release = resolve; });
+    const secondPage = url => url.pathname === '/api/users' && url.searchParams.get('view') === 'selection' && url.searchParams.get('page') === '2';
+    await page.route(secondPage, async route => { await paused; await route.continue(); }, { times: 1 });
+    try {
+        await button('选中全部 204 个结果').click();
+        await button('正在选择 200 / 204 · 取消').click();
+        await button('查看已选').waitFor();
+        await page.getByText('已选 1 个账号', { exact: true }).waitFor();
+        assert.ok(await checkbox('选择 teacher-a').isChecked());
+        assert.equal(await checkbox('选择 student-205').isChecked(), false);
+    } finally { release(); }
+    await button('退出批量').click();
+    await button('收起 teacher-a 的学生，203 名学生').click();
     await button('批量管理 teacher-a 的学生').click();
-    await button('选中全部 203 个结果').waitFor();
-    assert.equal(await checkbox('选择 teacher-a').count(), 0);
-    await checkbox('全选本页').click();
-    await button('下一页').click();
-    await checkbox('选择 student-155').click();
-    await page.getByText('已选 51 个账号', { exact: true }).waitFor();
-    await button('选中全部 203 个结果').click();
     await page.getByText('已选 203 个账号', { exact: true }).waitFor();
-    await page.getByRole('searchbox').fill('student-105');
-    await button('选中全部 1 个结果').waitFor();
-    await button('查看已选').click();
-    await checkbox('选择 student-205').waitFor();
-    await button('返回筛选').click();
-    await page.getByRole('searchbox').fill('');
-    await button('选中全部 203 个结果').waitFor();
-    await take('desktop');
+    assert.equal(await checkbox('选择 teacher-a').isChecked(), false);
+    assert.ok(await checkbox('选择 student-205').isChecked());
+    await take('desktop', true);
+    await button('取消选择 teacher-a 的学生').click();
+    await page.getByText('已选 0 个账号', { exact: true }).waitFor();
+    await button('批量管理 teacher-a 的学生').click();
+    await page.getByText('已选 203 个账号', { exact: true }).waitFor();
     for (const width of [320, 390, 768, 1280]) {
         await page.setViewportSize({ width, height: 844 });
-        const overflowing = await page.locator('.bulk-users').evaluate(element =>
+        const overflowing = await page.locator('.user-directory').evaluate(element =>
             [...element.querySelectorAll('button,select,input:not(.sr-only)')].filter(el => {
                 const box = el.getBoundingClientRect();
                 return box.left < -1 || box.right > window.innerWidth + 1;
             }).map(el => el.outerHTML.slice(0, 100)));
         assert.deepEqual(overflowing, [], `width ${width}: ${overflowing}`);
-        if (width === 390) {
-            await page.locator('.bulk-users').evaluate(element => element.scrollIntoView({ block: 'start' }));
-            await take('mobile');
-        }
+        if (width === 390) await take('mobile', true);
+        await page.evaluate(() => window.scrollTo({ top: 2000, behavior: 'instant' }));
+        const tray = await page.locator('.bulk-tray').boundingBox();
+        const navbar = await page.locator('.dashboard-navbar-surface').boundingBox();
+        assert.ok(tray.y >= navbar.y + navbar.height && tray.y + tray.height < 420, `tray at ${width}px: ${JSON.stringify(tray)}`);
+        if (width === 1280) await take('scrolled');
     }
+    await button('加载更多学生').click();
+    assert.ok(await checkbox('选择 student-155').isChecked());
     const grants = [];
     await page.route('**/api/users/batch/permissions', async route => {
         grants.push(route.request().postDataJSON().userIds);
@@ -196,9 +309,11 @@ test('bulk management selects a whole class across pages, applies changes and ke
     await checkbox('选择 student-202').click();
     await button('删除').click();
     await button('确认删除 (2)').click();
-    await button('选中全部 199 个结果').waitFor();
-    await button('返回用户管理').click();
-    await page.getByRole('button', { name: /展开 teacher-a 的学生，199 名学生/ }).waitFor();
+    await button('收起 teacher-a 的学生，199 名学生').waitFor();
+    await button('退出批量').click();
+    await button('收起 teacher-a 的学生，199 名学生').waitFor();
+    await button('管理 student-201').waitFor();
+    assert.deepEqual(await harness.rows('SELECT id FROM users WHERE id IN (202,203)'), []);
 });
 
 test('an administrator can filter and adjust class access without changing hidden grants or roles', async t => {
@@ -211,14 +326,27 @@ test('an administrator can filter and adjust class access without changing hidde
         await db.run('INSERT INTO user_access_policies (user_id, configured) VALUES (5,1), (3,1)');
         await db.run(`INSERT INTO user_competition_time_rules (user_id,competition_id,unlock_time,lock_time)
             VALUES (5,111,'2026-01-05T02:30:15.000Z','2030-01-05T02:30:14.000Z')`);
-    });
+    }, { dark: true });
     page.setDefaultTimeout(12000);
     const button = (name, root = page) => root.getByRole('button', { name, exact: true });
     await button('批量操作').click();
     await button('选中全部 3 个结果').waitFor();
     assert.equal(await button('切换身份').count(), 0);
+    await button('筛选').click();
     await page.getByRole('combobox', { name: '筛选身份' }).selectOption('student');
+    await button('选中全部 2 个结果').waitFor();
+    await button('按班级筛选学生').click();
+    await page.getByRole('option', { name: /Class A/ }).click();
+    await page.getByRole('combobox', { name: '筛选状态' }).selectOption('disabled');
+    await page.getByText('匹配 0 个账号', { exact: true }).waitFor();
+    await page.getByRole('combobox', { name: '筛选状态' }).selectOption('enabled');
     await button('选中全部 2 个结果').click();
+    await page.getByText('已选 2 个账号', { exact: true }).waitFor();
+    await page.locator('.dark .bulk-tray').waitFor();
+    if (process.env.MCGO_BULK_SCREENSHOTS) {
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: `${process.env.MCGO_BULK_SCREENSHOTS}/dark.png` });
+    }
     await button('分配权限').click();
     const modal = page.getByRole('dialog', { name: '批量分配权限' });
     await button('全选 实训平台', modal).click();

@@ -2,8 +2,8 @@ import React, { useId, useState } from 'react';
 import { Ban, CalendarPlus, Check, CheckCircle2, ChevronDown, Clock3, KeyRound, MapPin, Monitor, ShieldCheck, Trash2, UserCog, UsersRound } from 'lucide-react';
 import ClassPicker from './ClassPicker';
 import { formatDay, formatFullTime, formatRelativeTime, parseServerTime } from './userTime';
+import { canManageUser } from './userBatch';
 
-const ROLE_RANK = { super_admin: 3, admin: 2, teacher: 1, student: 0, user: 0 };
 const ROLE_META = {
     super_admin: { label: '超级管理员', avatar: 'from-amber-400 to-amber-600', badge: 'border-amber-200 bg-amber-50 text-amber-700' },
     admin: { label: '管理员', avatar: 'from-indigo-400 to-violet-600', badge: 'border-indigo-200 bg-indigo-50 text-indigo-700' },
@@ -29,32 +29,11 @@ export default function UserAccountRow({ user, currentUser, classes, onLocation,
     const role = ROLE_META[user.role] || ROLE_META.student;
     const isStudent = user.role === 'student' || user.role === 'user';
     const isSelf = Number(currentUser?.id) === Number(user.id);
-    const canManage = !isSelf && (ROLE_RANK[currentUser?.role] ?? -1) > (ROLE_RANK[user.role] ?? 0);
+    const canManage = canManageUser(currentUser, user);
     const canAssignClass = isStudent && ['super_admin', 'admin'].includes(currentUser?.role) && classes?.length > 0;
     const selectable = selectMode && canManage && typeof onToggleSelect === 'function';
-    if (selectMode) {
-        const selected = selectable && selectedIds.has(user.id);
-        return selectable && (
-            <label className="bulk-user-row" data-selected={selected || undefined}>
-                <span className="user-select-box">
-                    <input type="checkbox" checked={selected} onChange={() => onToggleSelect(user)} aria-label={`选择 ${user.username}`} />
-                    <span className="user-select-box__mark">{selected && <Check size={13} strokeWidth={3} aria-hidden="true" />}</span>
-                </span>
-                <span className="bulk-user-name">
-                    <span aria-hidden="true" className={`grid h-8 w-8 shrink-0 place-items-center rounded-full bg-gradient-to-br text-xs font-bold text-white ${role.avatar}`}>
-                        {user.username?.slice(0, 2).toUpperCase() || '？'}
-                    </span>
-                    <span className="min-w-0">
-                        <strong>{user.username}</strong>
-                        <small>{user.email || '未绑定邮箱'}</small>
-                    </span>
-                </span>
-                <span className={`bulk-user-role role-badge role-badge-${user.role} rounded-md border px-1.5 py-0.5 text-[11px] font-bold ${role.badge}`}>{role.label}</span>
-                <span className="bulk-user-class">{user.class_name || (isStudent ? '未分配班级' : '—')}</span>
-                <span className="bulk-user-status" data-disabled={Boolean(user.is_disabled)}>{user.is_disabled ? '已禁用' : '已启用'}</span>
-            </label>
-        );
-    }
+    const selected = selectable && selectedIds.has(user.id);
+    const checkboxId = useId();
     const device = readDevice(user.device_info);
     const lastActive = user.last_active_time || user.last_login_time;
     const online = lastActive && Date.now() - new Date(lastActive).getTime() < 5 * 60 * 1000;
@@ -65,14 +44,22 @@ export default function UserAccountRow({ user, currentUser, classes, onLocation,
 
     return (
         <>
-            <div className="user-account-grid user-account-row relative px-3 py-4 transition-colors sm:px-4">
+            <div data-selected={selected || undefined} className="user-account-grid user-account-row relative px-3 py-4 transition-colors sm:px-4">
                 <div className="user-account-identity flex min-w-0 items-start gap-2.5">
-                    <span aria-hidden="true" className={`grid shrink-0 place-items-center rounded-full bg-gradient-to-br font-black text-white ${nested ? 'mt-0.5 h-8 w-8 text-xs' : 'h-9 w-9 text-sm'} ${role.avatar}`}>
+                    {selectable && (
+                        <span className="user-select-box">
+                            <input type="checkbox" id={checkboxId} checked={selected} onChange={() => onToggleSelect(user)} aria-label={`选择 ${user.username}`} />
+                            <span className="user-select-box__mark">{selected && <Check size={13} strokeWidth={3} aria-hidden="true" />}</span>
+                        </span>
+                    )}
+                    <span aria-hidden="true" className={`user-account-avatar grid shrink-0 place-items-center rounded-full bg-gradient-to-br font-black text-white ${nested ? 'mt-0.5 h-8 w-8 text-xs' : 'h-9 w-9 text-sm'} ${role.avatar}`}>
                         {user.username?.slice(0, 2).toUpperCase() || '？'}
                     </span>
                     <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <span className="text-sm font-bold text-slate-900 [overflow-wrap:anywhere]">{user.username}</span>
+                            <span className="text-sm font-bold text-slate-900 [overflow-wrap:anywhere]">
+                                {selectable ? <label htmlFor={checkboxId} className="cursor-pointer">{user.username}</label> : user.username}
+                            </span>
                             <span className={`role-badge role-badge-${user.role} whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[11px] font-bold leading-tight ${role.badge}`}>{role.label}</span>
                             {showGroup && user.role === 'teacher' && (user.custom_group_name || user.group_owner_name) && (
                                 <span className="user-group-chip" title={user.custom_group_name ? `属于用户组 ${user.custom_group_name}` : `属于管理员 ${user.group_owner_name} 的用户组`}>

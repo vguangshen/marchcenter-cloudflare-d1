@@ -45,12 +45,54 @@ const ok = (result, ids) => {
     assert.deepEqual(result.data.userIds, ids);
 };
 
+async function directory(view, filter = '', headers) {
+    const result = await harness.api(`/api/users?view=${view}&${filter}`, { headers });
+    assert.equal(result.status, 200, result.text);
+    return result.data;
+}
+
+test('hierarchy counts selectable matches across pages and flags teachers shown only for matching students', async () => {
+    for (const [filter, headers, total, selectable] of [
+        ['pageSize=1&page=2', undefined, 8, 7],
+        ['group=2', undefined, 5, 5],
+        ['', admin, 5, 4],
+        ['', teacher, 4, 3],
+        ['search=class-owner', teacher, 1, 0],
+        ['search=pupil-c', teacher, 0, 0],
+        ['search=pupil', teacher, 3, 3]
+    ]) {
+        const result = await directory('hierarchy', filter, headers);
+        assert.equal(result.total, total);
+        assert.equal(result.selectableTotal, selectable);
+        assert.equal(result.selectableTotal, (await directory('selection', filter, headers)).total);
+    }
+    const studentMatch = await directory('hierarchy', 'search=pupil-b');
+    assert.deepEqual(studentMatch.users.map(u => [u.id, u.selfMatched, u.matchingStudentCount]), [[3, 0, 1]]);
+    const teacherMatch = await directory('hierarchy', 'search=class-owner');
+    assert.deepEqual(teacherMatch.users.map(u => [u.id, u.selfMatched, u.matchingStudentCount]), [[3, 1, 0]]);
+});
+
+test('filtered directory adds full details while keeping the same selection scope and stable paging', async () => {
+    const filter = 'group=2&role=student&search=PUPIL&teacherId=3&status=enabled&pageSize=1';
+    for (const [query, headers] of [
+        ['', undefined], [filter, undefined], [filter + '&page=2', undefined], ['status=disabled', admin],
+        ['teacherId=6', admin], ['group=direct', undefined], ['role=student', teacher]
+    ]) {
+        const full = await directory('filtered', query, headers);
+        const selection = await directory('selection', query, headers);
+        assert.equal(full.total, selection.total);
+        assert.equal(full.totalPages, selection.totalPages);
+        assert.deepEqual(full.users.map(u => u.id), selection.users.map(u => u.id));
+    }
+    const { users } = await directory('filtered', 'role=teacher', admin);
+    assert.deepEqual(users.map(u => [u.id, u.permissions]), [[3, [11, 12]]]);
+    assert.ok(Object.hasOwn(users[0], 'device_info'));
+    assert.equal((await harness.api('/api/users?view=filtered&status=invalid')).status, 400);
+    assert.equal((await harness.api('/api/users?view=filtered&teacherId=6', { headers: teacher })).status, 403);
+});
+
 test('selection filters individual manageable users by group, class, role, status and search with stable paging', async () => {
-    const list = async (filter, headers) => {
-        const result = await harness.api('/api/users?view=selection&' + filter, { headers });
-        assert.equal(result.status, 200, result.text);
-        return result.data;
-    };
+    const list = (filter, headers) => directory('selection', filter, headers);
     const all = await list('');
     assert.deepEqual(all.users.map(u => u.id), [9, 7, 6, 5, 4, 3, 2]);
     assert.equal(all.users[0].teacherId, 3);

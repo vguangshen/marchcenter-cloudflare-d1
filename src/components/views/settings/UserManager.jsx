@@ -1,5 +1,5 @@
-import React, { lazy, Suspense, useEffect, useId, useState } from 'react';
-import { ChevronRight, Copy, ListChecks, Eye, EyeOff, FolderPlus, KeyRound, Loader2, Search, Trash2, UserPlus, Users, X } from 'lucide-react';
+import React, { useEffect, useId, useState } from 'react';
+import { ChevronRight, Copy, ListChecks, Eye, EyeOff, FolderPlus, KeyRound, Search, SlidersHorizontal, Trash2, UserPlus, Users, X } from 'lucide-react';
 import SettingsPageHeader from './SettingsPageHeader';
 import { PRIMARY_BTN, GLASS_INPUT } from '../../../constants/config';
 import { api } from '../../../utils/api';
@@ -13,21 +13,29 @@ import UserAccountRow from './UserAccountRow';
 import RoleSwitchDialog from './RoleSwitchDialog';
 import UserGroupPicker from './UserGroupPicker';
 import CreateGroupDialog from './CreateGroupDialog';
+import BulkUserManager, { BulkSelectControls } from './BulkUserManager';
+import UserDirectoryFilters from './UserDirectoryFilters';
+import { useBulkSelection } from './useBulkSelection';
 
-const BulkUserManager = lazy(() => import('./BulkUserManager'));
+const EMPTY_IDS = new Set();
+const EMPTY_FILTERS = {};
 
 const SECONDARY_BUTTON = 'inline-flex min-h-9 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-40';
 
-function TeacherGroup({ cache, teacher, appliedSearch, revision, rowProps, deletedAccountIds, onSelectClass }) {
+function TeacherGroup({ cache, teacher, appliedSearch, revision, rowProps, deletedAccountIds, onSelectClass, registerStudents, selectedStudents, pending }) {
     const groupId = useId();
     const [manualExpansion, setManualExpansion] = useState(null);
     const count = Number(teacher.studentCount) || 0;
     const matched = appliedSearch ? Number(teacher.matchingStudentCount) || 0 : 0;
+    const classSelected = !matched && count > 0 && selectedStudents === count;
     const expanded = count > 0 && (manualExpansion ?? (matched > 0));
     const queryString = new URLSearchParams({ teacherId: String(teacher.id), search: matched ? appliedSearch : '' }).toString();
     const { users: members, loading, error, hasMore, loadMore, retry } = usePagedUsers(cache, queryString, { enabled: expanded, revision });
     const students = members.filter(account => !deletedAccountIds.has(account.id));
     const listRevision = revision ?? 0;
+    useEffect(() => {
+        if (expanded && registerStudents) return registerStudents(teacher.id, members);
+    }, [expanded, registerStudents, teacher.id, members]);
 
     // Warm each teacher's student list in the background shortly after the
     // directory renders, so expanding shows the rows at once.
@@ -40,7 +48,7 @@ function TeacherGroup({ cache, teacher, appliedSearch, revision, rowProps, delet
 
     return (
         <>
-            <UserAccountRow user={teacher} {...rowProps}>
+            <UserAccountRow user={teacher} {...rowProps} selectMode={rowProps.selectMode && (teacher.selfMatched !== 0 || rowProps.selectedIds.has(teacher.id))}>
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
                     {count ? (
                         <button type="button" aria-expanded={expanded} aria-controls={groupId} onClick={() => setManualExpansion(!expanded)}
@@ -52,9 +60,9 @@ function TeacherGroup({ cache, teacher, appliedSearch, revision, rowProps, delet
                         </button>
                     ) : <span className="text-slate-500">0 名学生</span>}
                     {count > 0 && (
-                        <button type="button" className="user-class-bulk" aria-label={`批量管理 ${teacher.username} 的学生`}
-                            onClick={() => onSelectClass(teacher)}>
-                            <ListChecks size={14} aria-hidden="true" />批量管理
+                        <button type="button" className="user-class-bulk" aria-label={`${classSelected ? '取消选择' : '批量管理'} ${teacher.username} 的学生`}
+                            disabled={pending} onClick={() => { if (!classSelected) setManualExpansion(true); onSelectClass(teacher); }}>
+                            <ListChecks size={14} aria-hidden="true" />{matched ? '选匹配学生' : classSelected ? '取消全班' : '选全班'}
                         </button>
                     )}
                 </div>
@@ -75,8 +83,9 @@ function TeacherGroup({ cache, teacher, appliedSearch, revision, rowProps, delet
 }
 
 const UserManager = ({
-    users = [], currentUser, classes = [], onAdd, onDeleteAccount, deletingAccountId, deletedAccountIds = new Set(), onRefresh, onToggleStatus, onClassChange, onPermission,
+    users = [], currentUser, classes = [], onAdd, onDeleteAccount, deletingAccountId, deletedAccountIds = EMPTY_IDS, onRefresh, onToggleStatus, onClassChange, onPermission,
     loading = false, loadError = '', onRetry, page = 1, total = 0, totalPages = 1, appliedSearch = '', listRevision,
+    selectableTotal = 0, filters = EMPTY_FILTERS, onFiltersChange,
     searchTerm = '', onSearchChange, onPageChange, group = 'all', onGroupChange, onRoleSwitched, onBatchDelete, allLinks, agentPlatforms, isDarkMode
 }) => {
     const cache = useUserDirectoryCache(currentUser);
@@ -84,7 +93,11 @@ const UserManager = ({
     const [roleSwitchUser, setRoleSwitchUser] = useState(null);
     const [groups, setGroups] = useState([]);
     const [creatingGroup, setCreatingGroup] = useState(false);
-    const [batch, setBatch] = useState(null);
+    const trayId = useId();
+    const [filtersOpen, setFiltersOpen] = useState(false);
+    const filterCount = Object.values(filters).filter(Boolean).length;
+    const pending = loading || Boolean(loadError) || searchTerm.trim() !== appliedSearch;
+    const batch = useBulkSelection({ users, currentUser, deletedAccountIds, filters, group, appliedSearch, selectableTotal });
     const isSuperAdmin = currentUser?.role === 'super_admin';
     const showsGroups = isSuperAdmin || currentUser?.role === 'admin';
 
@@ -136,6 +149,8 @@ const UserManager = ({
     };
 
     const rowProps = {
+        selectMode: batch.enabled, selectedIds: batch.selection,
+        onToggleSelect: user => batch.selectRows([user], !batch.selection.has(user.id)),
         currentUser, classes, onLocation: setLocationUser, onReset: handleResetPassword,
         onCorrectEmail: ['super_admin', 'admin'].includes(currentUser?.role) ? async user => {
             if (!await confirmAction({ title: '解绑错误邮箱',
@@ -154,62 +169,67 @@ const UserManager = ({
     };
     const visibleUsers = users.filter(account => !deletedAccountIds.has(account.id));
 
-    if (batch) return (
-        <Suspense fallback={<div role="status" className="flex items-center gap-2 p-4 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />正在加载批量操作…</div>}>
-            <BulkUserManager key={currentUser.role} isDarkMode={isDarkMode} currentUser={currentUser} classes={classes} groups={groups}
-                initialGroup={group} initialSearch={batch.teacher ? '' : searchTerm} teacher={batch.teacher}
-                allLinks={allLinks} agentPlatforms={agentPlatforms} onBatchDelete={onBatchDelete}
-                onChanged={onRoleSwitched} onExit={() => setBatch(null)} />
-        </Suspense>
-    );
-
     return (
-        <div className="user-directory animate-in fade-in duration-500">
+        <div className="user-directory animate-in fade-in duration-500" inert={Boolean(batch.action)}>
             <SettingsPageHeader icon={Users} title="用户管理"
-                description={<span role="status">{loading ? '正在读取账号…' : `${appliedSearch ? '匹配' : '共'} ${total} 个账号`}</span>} />
+                description={<span role="status">{loading ? '正在读取账号…' : `${appliedSearch || filterCount ? '匹配' : '共'} ${total} 个账号`}</span>}
+                actions={<div className="flex flex-wrap items-center gap-2" inert={Boolean(batch.reading)}>
+                    {isSuperAdmin && (
+                        <button type="button" onClick={() => setCreatingGroup(true)} className="user-toolbar-btn border border-slate-200 bg-white text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600">
+                            <FolderPlus className="h-4 w-4" aria-hidden="true" />新建用户组
+                        </button>
+                    )}
+                    {selectedCustomGroup && (
+                        <button type="button" onClick={deleteCustomGroup} className="user-toolbar-btn border border-slate-200 bg-white text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600" title="只能删除没有教师的用户组">
+                            <Trash2 className="h-4 w-4" aria-hidden="true" />删除此组
+                        </button>
+                    )}
+                    <button type="button" onClick={onAdd}
+                        className={`user-toolbar-btn disabled:opacity-50 ${PRIMARY_BTN}`}><UserPlus className="h-4 w-4" />新增账号</button>
+                </div>} />
 
-            <div className="user-directory-toolbar mb-3 flex flex-wrap items-center gap-2">
-                <label className="relative w-full sm:w-72">
+            <div className="user-directory-toolbar mb-3 flex flex-wrap items-center gap-2" inert={Boolean(batch.reading)}>
+                <label className="user-directory-search relative">
                     <span className="sr-only">搜索用户名、邮箱或 IP</span>
                     <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-400" />
                     <input type="search" placeholder="搜索用户名、邮箱或 IP" className={`h-10 w-full rounded-xl pl-9 pr-3 text-sm ${GLASS_INPUT}`} value={searchTerm} onChange={e => onSearchChange(e.target.value)} />
                 </label>
                 {showsGroups && <UserGroupPicker groups={groups} selected={group} onSelect={onGroupChange} isSuperAdmin={isSuperAdmin} />}
-                {isSuperAdmin && (
-                    <button type="button" onClick={() => setCreatingGroup(true)} className="user-toolbar-btn border border-slate-200 bg-white text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600">
-                        <FolderPlus className="h-4 w-4" aria-hidden="true" />新建用户组
-                    </button>
-                )}
-                {selectedCustomGroup && (
-                    <button type="button" onClick={deleteCustomGroup} className="user-toolbar-btn border border-slate-200 bg-white text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600" title="只能删除没有教师的用户组">
-                        <Trash2 className="h-4 w-4" aria-hidden="true" />删除此组
-                    </button>
-                )}
-                <div className="ml-auto flex flex-wrap items-center gap-2">
-                    <button type="button" onClick={onAdd}
-                        className={`user-toolbar-btn disabled:opacity-50 ${PRIMARY_BTN}`}><UserPlus className="h-4 w-4" />新增账号</button>
-                    <button type="button" onClick={() => setBatch({})}
-                        className="user-toolbar-btn user-bulk-trigger">
-                        <ListChecks className="h-4 w-4" aria-hidden="true" />批量操作
-                    </button>
-                </div>
+                {onFiltersChange && <button type="button" className="user-toolbar-btn user-filter-trigger" aria-expanded={filtersOpen}
+                    data-active={filterCount > 0 || undefined} onClick={() => setFiltersOpen(value => !value)}>
+                    <SlidersHorizontal size={16} aria-hidden="true" />筛选{filterCount > 0 && <span>{filterCount}</span>}
+                </button>}
+                <button type="button" onClick={batch.toggle} aria-expanded={batch.enabled} aria-controls={batch.enabled ? trayId : undefined}
+                    className="user-toolbar-btn user-bulk-trigger">
+                    {batch.enabled ? <><X size={16} aria-hidden="true" />退出批量</> : <><ListChecks size={16} aria-hidden="true" />批量操作</>}
+                </button>
+                {filtersOpen && <UserDirectoryFilters currentUser={currentUser} groups={groups} group={group}
+                    classes={classes} filters={filters} onChange={onFiltersChange} />}
             </div>
+            {batch.enabled && <BulkUserManager id={trayId} list={batch} isDarkMode={isDarkMode} currentUser={currentUser}
+                classes={classes} groups={groups} allLinks={allLinks} agentPlatforms={agentPlatforms}
+                onBatchDelete={onBatchDelete} onChanged={onRoleSwitched} />}
             {loadError && <div className="mb-3"><LoadErrorNotice message={loadError} onRetry={onRetry} /></div>}
 
-            <div className="user-directory-list rounded-2xl border border-slate-200 bg-white dark:border-slate-700">
-                <div aria-hidden="true" className="user-account-grid user-account-head rounded-t-2xl border-b border-slate-200 bg-slate-50 px-4 py-3 text-xs font-bold text-slate-500">
-                    <span>账号与班级</span><span>登录状态与位置</span><span>登录设备</span><span>登录与注册时间</span><span className="text-right">账号操作</span>
+            <div inert={Boolean(batch.reading)} className="user-directory-list rounded-2xl border border-slate-200 bg-white dark:border-slate-700">
+                <div className="user-account-grid user-account-head rounded-t-2xl border-b border-slate-200 bg-slate-50 px-4 py-3 text-xs font-bold text-slate-500">
+                    {batch.enabled ? <BulkSelectControls list={batch} pending={pending} /> : <span>账号与班级</span>}
+                    <span>登录状态与位置</span><span>登录设备</span><span>登录与注册时间</span><span className="text-right">账号操作</span>
                 </div>
                 <ul aria-label="用户账号" aria-busy={loading} className="divide-y divide-slate-200/70 dark:divide-slate-800">
                     {visibleUsers.map(user => <li key={user.id}>
-                        {user.role === 'teacher'
-                            ? <TeacherGroup key={appliedSearch} cache={cache} teacher={user} appliedSearch={appliedSearch} revision={listRevision} rowProps={rowProps} deletedAccountIds={deletedAccountIds} onSelectClass={teacher => setBatch({ teacher })} />
+                        {user.role === 'teacher' && user.studentCount != null
+                            ? <TeacherGroup key={appliedSearch} cache={cache} teacher={user} appliedSearch={appliedSearch} revision={listRevision}
+                                rowProps={rowProps} deletedAccountIds={deletedAccountIds} onSelectClass={batch.selectAll} pending={pending}
+                                selectedStudents={batch.selectedClasses.get(user.id)?.length}
+                                registerStudents={batch.enabled ? batch.registerStudents : null} />
                             : <UserAccountRow user={user} {...rowProps} />}
                     </li>)}
                 </ul>
                 {!visibleUsers.length && !loadError && !loading && <div className="flex flex-col items-center gap-3 px-4 py-10 text-sm font-semibold text-slate-500">
-                    {appliedSearch ? '没有找到匹配的账号' : '暂无账号'}
+                    {appliedSearch || filterCount ? '没有找到匹配的账号' : '暂无账号'}
                     {appliedSearch && <button type="button" onClick={() => onSearchChange('')} className={SECONDARY_BUTTON}>清除搜索</button>}
+                    {filterCount > 0 && <button type="button" onClick={() => onFiltersChange({})} className={SECONDARY_BUTTON}>清除筛选</button>}
                 </div>}
                 {totalPages > 1 && (
                     <nav aria-label="账号分页" className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 px-3 py-3 text-xs font-semibold text-slate-600 sm:px-4">

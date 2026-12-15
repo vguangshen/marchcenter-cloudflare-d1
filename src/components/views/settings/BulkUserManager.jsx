@@ -1,22 +1,14 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import {
-    ArrowLeft, Ban, Check, CheckCircle2, ChevronLeft, ChevronRight, KeyRound, ListChecks,
-    Minus, Search, ShieldCheck, Trash2, UserCog, X
-} from 'lucide-react';
-import SettingsPageHeader from './SettingsPageHeader';
+import { Ban, Check, CheckCircle2, KeyRound, Minus, ShieldCheck, Trash2, UserCog, X } from 'lucide-react';
 import AccountReviewList from './AccountReviewList';
-import ClassPicker from './ClassPicker';
-import UserGroupPicker from './UserGroupPicker';
-import UserAccountRow from './UserAccountRow';
 import RoleSwitchDialog from './RoleSwitchDialog';
-import PermissionModal from '../../modals/PermissionModal';
-import LoadErrorNotice from '../../feedback/LoadErrorNotice';
 import WindowTransition from '../../feedback/WindowTransition';
 import { useModalAccessibility } from '../../../hooks/useModalAccessibility';
 import { notify } from '../../../utils/uiFeedback';
 import { actionTargets, performUserBatch } from './userBatch';
-import { useBulkSelection } from './useBulkSelection';
+
+const PermissionModal = lazy(() => import('../../modals/PermissionModal'));
 
 const actions = {
     permissions: { label: '分配权限', icon: ShieldCheck },
@@ -60,102 +52,61 @@ function ConfirmBatch({ action, selected, onSubmit, onClose, busy, error, progre
     );
 }
 
-function BulkFilters({ list, currentUser, groups, classes, teacher }) {
-    const { filter, filters, keyword, setKeyword } = list;
-    const superAdmin = currentUser.role === 'super_admin';
-    const owners = new Set(groups.filter(group => group.kind !== 'custom').map(group => Number(group.id)));
-    const classOptions = classes.filter(item => {
-        if (filters.group === 'all') return true;
-        if (filters.group === 'direct') return !item.groupId && !owners.has(Number(item.groupOwnerId));
-        if (String(filters.group).startsWith('g')) return filters.group === `g${item.groupId}`;
-        return Number(item.groupOwnerId) === Number(filters.group);
-    }).filter(item => item.teacherUserId).map(item => ({ ...item, id: item.teacherUserId }));
-    if (teacher && filters.teacherId === teacher.id && !classOptions.some(item => item.id === teacher.id)) {
-        classOptions.push({ id: teacher.id, name: teacher.class_name || teacher.username });
-    }
-    return (
-        <div className="bulk-filters">
-            <label className="bulk-search">
-                <Search size={16} aria-hidden="true" />
-                <input type="search" aria-label="搜索用户名、邮箱或 IP" placeholder="搜索用户名、邮箱或 IP"
-                    value={keyword} onChange={event => setKeyword(event.target.value)} />
-            </label>
-            {superAdmin && <UserGroupPicker groups={groups} selected={filters.group} isSuperAdmin
-                onSelect={group => filter({ group: String(group), teacherId: '' })} />}
-            {currentUser.role !== 'teacher' && <>
-                <select aria-label="筛选身份" value={filters.role} onChange={event => filter({ role: event.target.value, teacherId: '' })}>
-                    <option value="">全部身份</option>
-                    {superAdmin && <option value="admin">管理员</option>}
-                    <option value="teacher">教师</option>
-                    <option value="student">学生</option>
-                </select>
-                <ClassPicker filter classes={[{ id: '', name: '全部班级' }, ...classOptions]} value={filters.teacherId}
-                    label="按班级筛选学生" className="user-toolbar-btn" onChange={id => filter({ teacherId: id, role: id ? 'student' : '' })} />
-            </>}
-            <select aria-label="筛选状态" value={filters.status} onChange={event => filter({ status: event.target.value })}>
-                <option value="">全部状态</option><option value="enabled">已启用</option><option value="disabled">已禁用</option>
-            </select>
-        </div>
-    );
-}
-
-function BulkTable({ list, currentUser }) {
-    const { rows, page, pages, total, selection, selectRows, loading, error, review, reading } = list;
-    const checked = rows.filter(user => selection.has(user.id)).length;
+export function BulkSelectControls({ list, pending }) {
+    const { rows, selection: selectedIds, total } = list;
+    const checked = rows.filter(user => selectedIds.has(user.id)).length;
     const all = checked > 0 && checked === rows.length;
     const mixed = checked > 0 && !all;
-    const scroll = useRef(null);
-    useEffect(() => { if (scroll.current) scroll.current.scrollTop = 0; }, [page, review, list.filters]);
     return (
-        <div className="bulk-table">
-            <div className="bulk-head">
-                <div className="bulk-checks">
-                    <label className="inline-flex cursor-pointer items-center gap-2">
-                        <span className="user-select-box">
-                            <input type="checkbox" checked={all} disabled={!rows.length || reading !== null}
-                                ref={el => { if (el) el.indeterminate = mixed; }}
-                                onChange={() => selectRows(rows, !all)} />
-                            <span className="user-select-box__mark">{all ? <Check size={13} strokeWidth={3} /> : mixed && <Minus size={13} strokeWidth={3} />}</span>
-                        </span>
-                        全选本页
-                    </label>
-                    {reading !== null
-                        ? <button type="button" onClick={list.cancelRead}>正在选择 {reading} / {total} · 取消</button>
-                        : !review && total > 0 && <button type="button" onClick={list.selectAll}>选中全部 {total} 个结果</button>}
-                </div>
-                <span className="bulk-columns">身份</span><span className="bulk-columns">班级</span><span className="bulk-columns">状态</span>
-            </div>
-            {error && <div className="p-3"><LoadErrorNotice compact message={error} onRetry={list.refresh} /></div>}
-            <ul ref={scroll} aria-busy={loading} aria-label={review ? '已选账号' : '可选账号'} className="bulk-rows custom-scrollbar" inert={reading !== null}>
-                {rows.map(user => <li key={user.id}>
-                    <UserAccountRow user={user} currentUser={currentUser} selectMode selectedIds={selection}
-                        onToggleSelect={item => selectRows([item], !selection.has(item.id))} />
-                </li>)}
-            </ul>
-            {!rows.length && !error && <p role="status" className="bulk-empty">{loading ? '正在读取账号…' : '没有匹配的可管理账号'}</p>}
-            <nav aria-label="批量账号分页" className="bulk-pagination">
-                <span>{review ? '已选' : '匹配'} {total} 个账号</span>
-                <button type="button" aria-label="上一页" disabled={page <= 1 || reading !== null} onClick={() => list.goTo(page - 1)}><ChevronLeft size={16} /></button>
-                {page} / {Math.max(page, pages)}
-                <button type="button" aria-label="下一页" disabled={page >= pages || reading !== null} onClick={() => list.goTo(page + 1)}><ChevronRight size={16} /></button>
-            </nav>
+        <div className="bulk-checks">
+            <label className="inline-flex cursor-pointer items-center gap-2" title="仅选择本页已展开、已加载的匹配账号">
+                <span className="user-select-box">
+                    <input type="checkbox" checked={all} disabled={pending || !rows.length}
+                        ref={el => { if (el) el.indeterminate = mixed; }}
+                        onChange={() => list.selectRows(rows, !all)} />
+                    <span className="user-select-box__mark">{all ? <Check size={13} strokeWidth={3} /> : mixed && <Minus size={13} strokeWidth={3} />}</span>
+                </span>
+                全选本页
+            </label>
+            {!pending && total > 0 && <button type="button" onClick={() => list.selectAll()}>选中全部 {total} 个结果</button>}
         </div>
     );
 }
 
-export default function BulkUserManager({ currentUser, classes, groups, initialGroup, initialSearch, teacher,
-    allLinks = [], agentPlatforms = [], onChanged, onBatchDelete, onExit, isDarkMode }) {
-    const list = useBulkSelection(initialGroup, initialSearch, teacher);
-    const { selected, review, reading } = list;
-    const [action, setAction] = useState('');
+function SelectedAccounts({ list, onClose }) {
+    const ref = useModalAccessibility(true, onClose);
+    const remove = user => {
+        list.selectRows([user], false);
+        if (list.selected.length === 1) onClose();
+    };
+    return (
+        <div className="mc-modal-backdrop mc-modal-backdrop--overlay">
+            <div role="dialog" aria-modal="true" aria-labelledby="selected-title" className="mc-modal mc-modal--compact" ref={ref} tabIndex={-1}>
+                <div className="mc-modal__header flex items-center justify-between gap-2">
+                    <h3 id="selected-title" className="font-bold">已选账号</h3>
+                    <button type="button" aria-label="关闭" className="mc-icon-button" onClick={onClose}><X size={18} /></button>
+                </div>
+                <div className="mc-modal__body space-y-3">
+                    <p className="text-sm" role="status">共 {list.selected.length} 个账号，包含其他页和筛选条件下的选择</p>
+                    <AccountReviewList targets={list.selected} onRemove={remove} />
+                </div>
+                <div className="mc-modal__footer">
+                    <button type="button" className="mc-button mc-button--primary" onClick={onClose}>完成</button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+export default function BulkUserManager({ list, currentUser, classes, groups,
+    allLinks = [], agentPlatforms = [], onChanged, onBatchDelete, isDarkMode, id }) {
+    const { selected, reading, action, setAction } = list;
     const [progress, setProgress] = useState('');
     const [error, setError] = useState('');
     const busy = Boolean(progress);
     const active = useRef(true);
-    const root = useRef(null);
     useEffect(() => {
         active.current = true;
-        root.current?.scrollIntoView({ block: 'start' });
         return () => { active.current = false; };
     }, []);
     const superAdmin = currentUser.role === 'super_admin';
@@ -184,7 +135,6 @@ export default function BulkUserManager({ currentUser, classes, groups, initialG
                 setAction('');
                 notify(`${actions[action].label}完成，共处理 ${count} 个账号`, 'success');
             }
-            list.refresh();
             onChanged?.();
         } finally {
             setProgress('');
@@ -193,41 +143,38 @@ export default function BulkUserManager({ currentUser, classes, groups, initialG
     const dialogProps = { busy, progress, error, onClose: close };
     const disabledCount = selected.filter(user => user.is_disabled).length;
     return (
-        <div className="user-directory bulk-users" ref={root} inert={Boolean(action)}>
-            <SettingsPageHeader icon={ListChecks} title="批量操作"
-                description="翻页和切换筛选时保留勾选，可随时查看已选名单。"
-                actions={<button type="button" aria-label="返回用户管理" className="user-toolbar-btn bulk-back" disabled={busy} onClick={onExit}><ArrowLeft size={16} /><span>返回用户管理</span></button>} />
-            <div inert={reading !== null || busy}>
-                {!review && <BulkFilters list={list} currentUser={currentUser} groups={groups} classes={classes} teacher={teacher} />}
-                <div className="bulk-tray">
-                    <div className="bulk-summary">
-                        <strong role="status">已选 <b>{selected.length}</b> 个账号</strong>
-                        {selected.length > 0 && <>
-                            <button type="button" onClick={list.toggleReview} aria-pressed={review}>{review ? '返回筛选' : '查看已选'}</button>
-                            <button type="button" onClick={() => list.replaceSelection([])}>清空</button>
-                        </>}
-                    </div>
-                    <div className="bulk-actions" role="group" aria-label="批量管理操作">
-                        {Object.entries(actions).map(([key, { label, icon: Icon }]) => {
-                            if (key === 'role' && !superAdmin) return null;
-                            const disabled = !selected.length || (key === 'disable' && disabledCount === selected.length) || (key === 'enable' && !disabledCount);
-                            return <button key={key} type="button" className={`bulk-action bulk-action--${key}`} onClick={() => setAction(key)} disabled={disabled}>
-                                <Icon size={15} aria-hidden="true" />{label}
-                            </button>;
-                        })}
-                    </div>
-                </div>
+        <div id={id} className="bulk-tray">
+            <div className="bulk-summary">
+                <strong role="status">已选 <b>{selected.length}</b> 个账号</strong>
+                {reading ? (
+                    <button type="button" onClick={list.cancelRead}>正在选择 {reading.count} / {reading.total} · 取消</button>
+                ) : selected.length > 0 && <>
+                    <button type="button" onClick={() => setAction('review')}>查看已选</button>
+                    <button type="button" onClick={() => list.replaceSelection([])}>清空</button>
+                </>}
             </div>
-            <BulkTable list={list} currentUser={currentUser} />
+            <div className="bulk-actions" role="group" aria-label="批量管理操作">
+                {Object.entries(actions).map(([key, { label, icon: Icon }]) => {
+                    if (key === 'role' && !superAdmin) return null;
+                    const disabled = Boolean(reading) || !selected.length || (key === 'disable' && disabledCount === selected.length) || (key === 'enable' && !disabledCount);
+                    return <button key={key} type="button" className={`bulk-action bulk-action--${key}`} onClick={() => setAction(key)} disabled={disabled}>
+                        <Icon size={15} aria-hidden="true" />{label}
+                    </button>;
+                })}
+            </div>
+            {list.readError && <p role="alert" className="w-full text-xs text-red-600 dark:text-red-300">{list.readError}</p>}
             {createPortal(<div className={isDarkMode ? 'dark' : ''}>
-                <WindowTransition>{action === 'permissions' && (
-                    <PermissionModal isOpen allLinks={allLinks} agentPlatforms={agentPlatforms} onClose={close} onSave={submit}
-                        batch={{ count: selected.length, sampleNames: selected.slice(0, 3).map(user => user.username), grantorTimeRules, busy, progress, error }} />
-                )}</WindowTransition>
+                <WindowTransition>{action === 'review' && <SelectedAccounts list={list} onClose={close} />}</WindowTransition>
+                <Suspense fallback={<div className="mc-modal-backdrop mc-modal-backdrop--overlay" role="status">正在加载权限配置…</div>}>
+                    <WindowTransition>{action === 'permissions' && (
+                        <PermissionModal isOpen allLinks={allLinks} agentPlatforms={agentPlatforms} onClose={close} onSave={submit}
+                            batch={{ count: selected.length, sampleNames: selected.slice(0, 3).map(user => user.username), grantorTimeRules, busy, progress, error }} />
+                    )}</WindowTransition>
+                </Suspense>
                 <WindowTransition>{action === 'role' && superAdmin && (
                     <RoleSwitchDialog users={selected} classes={classes} groups={groups} onBatchSubmit={submit} {...dialogProps} />
                 )}</WindowTransition>
-                <WindowTransition>{action && !['permissions', 'role'].includes(action) && (
+                <WindowTransition>{action && !['permissions', 'role', 'review'].includes(action) && (
                     <ConfirmBatch action={action} selected={selected} onSubmit={submit} {...dialogProps} />
                 )}</WindowTransition>
             </div>, document.body)}

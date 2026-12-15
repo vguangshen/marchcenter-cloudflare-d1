@@ -449,7 +449,7 @@ const USER_ACTIVITY_ORDER = 'COALESCE(u.last_seen_at, u.last_login_at) DESC, u.i
 
 // Resolve class ownership over the entire visible directory before paging the roots.
 // A missing class or inaccessible owner leaves the student visible as an independent row.
-async function readUserGroups(visibility, search, { pageSize, offset }) {
+async function readUserGroups(visibility, search, { pageSize, offset }, actor) {
     const groups = `WITH visible AS (
             SELECT u.id, u.role, u.class_id, CASE WHEN ${search.sql} THEN 1 ELSE 0 END AS matched
             FROM users u WHERE ${visibility.sql}
@@ -464,9 +464,14 @@ async function readUserGroups(visibility, search, { pageSize, offset }) {
             FROM members GROUP BY rootId HAVING SUM(matched) > 0
         )`;
     const params = [...search.params, ...visibility.params];
+    // The actor is a root. Their matching students remain selectable even when
+    // the actor's own account also matches the search.
     const [counts, rows] = await pool.batch([
-        [`${groups} SELECT COUNT(*) AS rootCount, COALESCE(SUM(matches), 0) AS total FROM groups`, params],
-        [`${groups} SELECT ${USER_LIST_FIELDS}, g.studentCount, g.matchingStudentCount
+        [`${groups} SELECT COUNT(*) AS rootCount, COALESCE(SUM(matches), 0) AS total,
+                   COALESCE(SUM(CASE WHEN rootId = ? THEN matchingStudentCount ELSE matches END), 0) AS selectableTotal
+         FROM groups`, [...params, actor.id]],
+        [`${groups} SELECT ${USER_LIST_FIELDS}, g.studentCount, g.matchingStudentCount,
+                   g.matches - g.matchingStudentCount AS selfMatched
          ${USER_LIST_FROM} JOIN groups g ON g.rootId = u.id
          ORDER BY CASE u.role WHEN 'super_admin' THEN 0 WHEN 'admin' THEN 1 WHEN 'teacher' THEN 2 ELSE 3 END,
                   ${USER_ACTIVITY_ORDER} LIMIT ? OFFSET ?`, [...params, pageSize, offset]]
@@ -484,9 +489,11 @@ async function readUserPage(visibility, search, { pageSize, offset }, query, act
         conditions.push("u.role IN ('student', 'user') AND c.teacher_user_id = ?");
         params.push(teacherId);
     }
-    const selecting = query.view === 'selection';
-    const lightweight = selecting || query.view === 'candidates';
-    if (lightweight) {
+    // The filtered directory and the lightweight select-all request must page
+    // through exactly the same manageable accounts in the same order.
+    const selecting = query.view === 'selection' || query.view === 'filtered';
+    const lightweight = query.view === 'selection' || query.view === 'candidates';
+    if (selecting || lightweight) {
         conditions.push('u.id <> ?');
         params.push(actor.id);
     }
@@ -524,8 +531,8 @@ router.get("/", authMiddleware, userManagerOnly, async (req, res) => {
         const pagination = userPageParams(req.query);
         const visibility = userVisibility(actor, req.query.group);
         const search = userSearch(req.query.search);
-        const { users, total, rootCount } = req.query.view === 'hierarchy'
-            ? await readUserGroups(visibility, search, pagination)
+        const { users, total, rootCount, selectableTotal } = req.query.view === 'hierarchy'
+            ? await readUserGroups(visibility, search, pagination, actor)
             : await readUserPage(visibility, search, pagination, req.query, actor);
 
         const visibleUsers = users
@@ -539,6 +546,7 @@ router.get("/", authMiddleware, userManagerOnly, async (req, res) => {
         res.json({
             users: visibleUsers,
             total,
+            selectableTotal,
             page: pagination.page,
             pageSize: pagination.pageSize,
             totalPages: Math.max(1, Math.ceil(rootCount / pagination.pageSize))
