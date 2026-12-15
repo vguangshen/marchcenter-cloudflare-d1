@@ -9,7 +9,7 @@ import {
     storeLocalLightDark
 } from '../utils/uiThemeSettings';
 
-export function useThemeController({ globalTheme, canSaveGlobal, saveGlobalTheme }) {
+export function useThemeController({ globalTheme, canSaveGlobal, saveGlobalTheme, previewLightDark }) {
     const [settings, setSettings] = useState(readStoredUiThemeSettings);
     const [appliedGlobalTheme, setAppliedGlobalTheme] = useState(globalTheme);
 
@@ -20,7 +20,7 @@ export function useThemeController({ globalTheme, canSaveGlobal, saveGlobalTheme
         setAppliedGlobalTheme(globalTheme);
     }, [globalTheme]);
 
-    const effectiveLightDark = useAutoLightDark(settings.lightDark);
+    const effectiveLightDark = useAutoLightDark(previewLightDark ?? settings.lightDark);
     const isDarkMode = effectiveLightDark === 'dark';
 
     const saveSettings = useCallback(async (changes, options = {}) => {

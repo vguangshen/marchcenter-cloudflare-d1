@@ -6,26 +6,13 @@ import { wallpaperContentUrl } from '../../../constants/config';
 import { api } from '../../../utils/api';
 import { confirmAction } from '../../../utils/uiFeedback';
 import { extractThemeFromFile } from '../../../utils/imageTheme';
+import { parseThemeAccent } from './appearanceOptions';
 import LoadErrorNotice from '../../feedback/LoadErrorNotice';
 
 const formatBytes = (value) => {
     const bytes = Number(value) || 0;
     if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
     return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-};
-
-// 壁纸行/上传/同步响应的 theme_accent 是服务端落库的 JSON 字符串；
-// 选择壁纸时必须把它带进 onSave 载荷，否则 App 内仍沿用上一张壁纸的
-// 旧 accent，直到整页刷新才纠正。
-const parseThemeAccent = (value) => {
-    if (!value) return null;
-    if (typeof value === 'object') return value;
-    try {
-        const parsed = JSON.parse(value);
-        return parsed && typeof parsed === 'object' ? parsed : null;
-    } catch {
-        return null;
-    }
 };
 
 const WallpaperManager = ({ settings, onSave, token }) => {

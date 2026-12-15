@@ -6,7 +6,7 @@ import { chromium } from 'playwright-core';
 import { testBrowserOptions } from '../helpers/browser.mjs';
 import { createProductionHarness } from './helpers/productionHarness.mjs';
 
-async function openUserDirectory(t, actor) {
+async function openUserDirectory(t, actor, prepare) {
     const listener = createServer().listen(0, '127.0.0.1');
     await once(listener, 'listening');
     const { port } = listener.address();
@@ -24,6 +24,7 @@ async function openUserDirectory(t, actor) {
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     if (actor) await harness.seedUser(actor);
+    await prepare?.(harness);
     const token = actor ? await harness.issueToken(actor) : harness.token;
     await page.addInitScript(value => localStorage.setItem('authToken', value), token);
     await page.goto((await harness.miniflare.ready).href);
@@ -97,6 +98,157 @@ test('an administrator deletes one nested student only from the account manageme
     await members.getByText('student-a', { exact: true }).waitFor({ state: 'detached' });
     await members.getByText('student-b', { exact: true }).waitFor();
     assert.deepEqual(await storedIds(), [1, 2, 4, 5]);
+});
+
+test('bulk management selects a whole class across pages, applies changes and keeps failed grants for retry', async t => {
+    const { harness, page } = await openUserDirectory(t, null, async db => {
+        await db.run(`WITH RECURSIVE members(id) AS (SELECT 5 UNION ALL SELECT id+1 FROM members WHERE id < 205)
+            INSERT INTO users (id, username, role, class_id, password_hash)
+            SELECT id, printf('student-%03d', id), 'student', 1, 'fixture' FROM members`);
+        await db.run(`INSERT INTO competitions (id, title, url, category) VALUES
+            (111, '数据分析', 'https://example.invalid/1', '实训平台'),
+            (112, '电子商务', 'https://example.invalid/2', '实训平台'),
+            (113, '商务谈判', 'https://example.invalid/3', '竞赛平台')`);
+    });
+    page.setDefaultTimeout(10000);
+    const button = (name, root = page) => root.getByRole('button', { name, exact: true });
+    const checkbox = name => page.getByRole('checkbox', { name, exact: true });
+    const take = async name => {
+        if (process.env.MCGO_BULK_SCREENSHOTS) {
+            await page.waitForTimeout(400);
+            await page.screenshot({ path: `${process.env.MCGO_BULK_SCREENSHOTS}/${name}.png` });
+        }
+    };
+    await page.setViewportSize({ width: 1440, height: 940 });
+    await button('批量管理 teacher-a 的学生').click();
+    await button('选中全部 203 个结果').waitFor();
+    assert.equal(await checkbox('选择 teacher-a').count(), 0);
+    await checkbox('全选本页').click();
+    await button('下一页').click();
+    await checkbox('选择 student-155').click();
+    await page.getByText('已选 51 个账号', { exact: true }).waitFor();
+    await button('选中全部 203 个结果').click();
+    await page.getByText('已选 203 个账号', { exact: true }).waitFor();
+    await page.getByRole('searchbox').fill('student-105');
+    await button('选中全部 1 个结果').waitFor();
+    await button('查看已选').click();
+    await checkbox('选择 student-205').waitFor();
+    await button('返回筛选').click();
+    await page.getByRole('searchbox').fill('');
+    await button('选中全部 203 个结果').waitFor();
+    await take('desktop');
+    for (const width of [320, 390, 768, 1280]) {
+        await page.setViewportSize({ width, height: 844 });
+        const overflowing = await page.locator('.bulk-users').evaluate(element =>
+            [...element.querySelectorAll('button,select,input:not(.sr-only)')].filter(el => {
+                const box = el.getBoundingClientRect();
+                return box.left < -1 || box.right > window.innerWidth + 1;
+            }).map(el => el.outerHTML.slice(0, 100)));
+        assert.deepEqual(overflowing, [], `width ${width}: ${overflowing}`);
+        if (width === 390) {
+            await page.locator('.bulk-users').evaluate(element => element.scrollIntoView({ block: 'start' }));
+            await take('mobile');
+        }
+    }
+    const grants = [];
+    await page.route('**/api/users/batch/permissions', async route => {
+        grants.push(route.request().postDataJSON().userIds);
+        if (grants.length === 2) return route.fulfill({ status: 409, json: { error: '请重试本批' } });
+        return route.continue();
+    });
+    await button('分配权限').click();
+    const modal = page.getByRole('dialog', { name: '批量分配权限' });
+    await button('全选 实训平台', modal).click();
+    await take('permissions');
+    await button('追加权限', modal).click();
+    await modal.getByText(/请重试本批/).waitFor();
+    assert.deepEqual(grants.map(ids => ids.length), [200, 3]);
+    await button('追加权限', modal).click();
+    await modal.waitFor({ state: 'detached' });
+    assert.deepEqual(grants[1], grants[2]);
+    const counts = await harness.rows('SELECT competition_id, COUNT(*) AS total FROM user_permissions GROUP BY competition_id ORDER BY 1');
+    assert.deepEqual(counts, [{ competition_id: 111, total: 203 }, { competition_id: 112, total: 203 }]);
+    await button('清空').click();
+    await checkbox('选择 student-205').click();
+    await checkbox('选择 student-204').click();
+    for (const name of ['禁用', '启用', '重置密码']) {
+        await button(name).click();
+        await button(`确认${name} (2)`).click();
+        await page.getByRole('alertdialog').waitFor({ state: 'detached' });
+        const rows = await harness.rows('SELECT is_disabled, password_change_recommended FROM users WHERE id IN (204,205)');
+        assert.deepEqual(rows.map(row => row.is_disabled), name === '禁用' ? [1, 1] : [0, 0]);
+        if (name === '重置密码') assert.ok(rows.every(row => row.password_change_recommended));
+    }
+    await checkbox('选择 student-205').click();
+    await checkbox('选择 student-204').click();
+    await button('删除').click();
+    await button('取消', page.getByRole('alertdialog')).click();
+    await button('切换身份').click();
+    const roleDialog = page.getByRole('dialog', { name: '批量切换身份' });
+    await roleDialog.getByRole('radio', { name: '教师' }).check();
+    await button('核对名单', roleDialog).click();
+    await take('roles');
+    await button('确认切换为教师', roleDialog).click();
+    await roleDialog.waitFor({ state: 'detached' });
+    const teachers = await harness.rows("SELECT id FROM users WHERE role = 'teacher' ORDER BY id");
+    assert.deepEqual(teachers.map(row => row.id), [2, 204, 205]);
+    await checkbox('选择 student-203').click();
+    await checkbox('选择 student-202').click();
+    await button('删除').click();
+    await button('确认删除 (2)').click();
+    await button('选中全部 199 个结果').waitFor();
+    await button('返回用户管理').click();
+    await page.getByRole('button', { name: /展开 teacher-a 的学生，199 名学生/ }).waitFor();
+});
+
+test('an administrator can filter and adjust class access without changing hidden grants or roles', async t => {
+    const actor = { id: 5, username: 'manager', role: 'admin' };
+    const { harness, page } = await openUserDirectory(t, actor, async db => {
+        await db.run(`INSERT INTO competitions (id, title, url, category) VALUES
+            (111, '数据分析', 'https://example.invalid/1', '实训平台'),
+            (112, '其他平台', 'https://example.invalid/2', '其他平台')`);
+        await db.run('INSERT INTO user_permissions (user_id, competition_id) VALUES (5,111), (3,112)');
+        await db.run('INSERT INTO user_access_policies (user_id, configured) VALUES (5,1), (3,1)');
+        await db.run(`INSERT INTO user_competition_time_rules (user_id,competition_id,unlock_time,lock_time)
+            VALUES (5,111,'2026-01-05T02:30:15.000Z','2030-01-05T02:30:14.000Z')`);
+    });
+    page.setDefaultTimeout(12000);
+    const button = (name, root = page) => root.getByRole('button', { name, exact: true });
+    await button('批量操作').click();
+    await button('选中全部 3 个结果').waitFor();
+    assert.equal(await button('切换身份').count(), 0);
+    await page.getByRole('combobox', { name: '筛选身份' }).selectOption('student');
+    await button('选中全部 2 个结果').click();
+    await button('分配权限').click();
+    const modal = page.getByRole('dialog', { name: '批量分配权限' });
+    await button('全选 实训平台', modal).click();
+    assert.equal(await modal.getByText('其他平台').count(), 0);
+    await button('覆盖', modal).click();
+    await button('覆盖权限', modal).click();
+    const review = page.getByRole('alertdialog', { name: '批量覆盖权限' });
+    await button('返回检查', review).click();
+    await review.waitFor({ state: 'detached' });
+    const grants = () => harness.rows('SELECT user_id, competition_id FROM user_permissions WHERE user_id IN (3,4) ORDER BY 1,2');
+    assert.deepEqual(await grants(), [{ user_id: 3, competition_id: 112 }]);
+    await button('覆盖权限', modal).click();
+    await button('确认覆盖', review).click();
+    await modal.waitFor({ state: 'detached' });
+    assert.deepEqual(await grants(), [
+        { user_id: 3, competition_id: 111 }, { user_id: 3, competition_id: 112 }, { user_id: 4, competition_id: 111 }
+    ]);
+    const times = await harness.rows('SELECT unlock_time,lock_time FROM user_competition_time_rules WHERE competition_id=111 ORDER BY user_id');
+    assert.equal(times.length, 3);
+    for (const row of times) {
+        assert.equal(Date.parse(row.unlock_time), Date.parse(times[2].unlock_time));
+        assert.equal(Date.parse(row.lock_time), Date.parse(times[2].lock_time));
+    }
+    await button('分配权限').click();
+    await button('移除', modal).click();
+    await button('全选模块', modal).click();
+    await button('移除权限', modal).click();
+    await button('确认移除', page.getByRole('alertdialog')).click();
+    await modal.waitFor({ state: 'detached' });
+    assert.deepEqual(await grants(), [{ user_id: 3, competition_id: 112 }]);
 });
 
 test('system tools keeps the navbar geometry stable on press and across page switches', async t => {

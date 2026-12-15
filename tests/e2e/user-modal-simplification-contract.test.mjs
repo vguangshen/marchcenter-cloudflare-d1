@@ -18,12 +18,13 @@ test('add account modal defaults to single creation and contains no text-import 
 });
 
 test('batch delete selects accounts with row checkboxes and a confirm button', async () => {
-    const manager = await readSource('src/components/views/settings/UserManager.jsx');
+    const manager = await readSource('src/components/views/settings/BulkUserManager.jsx');
+    const submit = await readSource('src/components/views/settings/userBatch.js');
     const row = await readSource('src/components/views/settings/UserAccountRow.jsx');
 
-    assert.match(manager, /确认删除 \(/);
+    assert.match(manager, /确认\$\{label\} \(\$\{targets.length\}\)/);
     assert.match(manager, /selectedIds/);
-    assert.match(manager, /onBatchDelete\(ids\)/);
+    assert.match(submit, /onBatchDelete\(ids\)/);
     assert.match(row, /user-select-box/);
     assert.match(row, /selectable = selectMode && canManage/);
     assert.doesNotMatch(manager + row, /DeleteUserModal|<textarea/);

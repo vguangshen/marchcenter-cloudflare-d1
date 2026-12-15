@@ -99,24 +99,18 @@ async function getManagedTarget(actor, targetId, { allowSelf = false } = {}) {
         throw error;
     }
     const target = { ...rows[0], role: normalizeRole(rows[0].role) };
-    if (Number(actor.id) === Number(target.id)) {
-        if (allowSelf) return target;
-        const error = new Error("不能对自己的账号执行该操作");
-        error.status = 400;
-        throw error;
-    }
-    if (!canManageRole(actor.role, target.role)) {
-        const error = new Error("不能管理同级或更高级别的账号");
-        error.status = 403;
-        throw error;
-    }
-    const actorWithClass = await getActorWithClass(actor);
-    if (!canSeeUserInClass(actorWithClass, target)) {
-        const error = new Error(actorWithClass.role === ROLES.ADMIN ? "只能管理你创建的教师及其学生" : "不能查看或管理其他班级的学生");
-        error.status = 403;
-        throw error;
-    }
+    if (allowSelf && Number(actor.id) === Number(target.id)) return target;
+    assertManagedTarget(await getActorWithClass(actor), target);
     return target;
+}
+
+function assertManagedTarget(actor, target) {
+    if (!actor) throw httpError('当前账号不存在', 403);
+    if (Number(actor.id) === Number(target.id)) throw httpError('不能对自己的账号执行该操作');
+    if (!canManageRole(actor.role, target.role)) throw httpError('不能管理同级或更高级别的账号', 403);
+    if (!canSeeUserInClass(actor, target)) {
+        throw httpError(actor.role === ROLES.ADMIN ? '只能管理你创建的教师及其学生' : '不能查看或管理其他班级的学生', 403);
+    }
 }
 
 const MAX_USER_BATCH_SIZE = 200;
@@ -490,9 +484,16 @@ async function readUserPage(visibility, search, { pageSize, offset }, query, act
         conditions.push("u.role IN ('student', 'user') AND c.teacher_user_id = ?");
         params.push(teacherId);
     }
-    if (query.view === 'candidates') {
+    const selecting = query.view === 'selection';
+    const lightweight = selecting || query.view === 'candidates';
+    if (lightweight) {
         conditions.push('u.id <> ?');
         params.push(actor.id);
+    }
+    if (selecting && query.status) {
+        if (!['enabled', 'disabled'].includes(query.status)) throw httpError('无效的账号状态筛选');
+        conditions.push('u.is_disabled = ?');
+        params.push(query.status === 'disabled' ? 1 : 0);
     }
     if (query.role !== undefined && query.role !== '') {
         // A comma-separated list of roles; legacy 'user' accounts count as students.
@@ -504,12 +505,15 @@ async function readUserPage(visibility, search, { pageSize, offset }, query, act
         params.push(jsonList(stored));
     }
     const from = `${USER_LIST_FROM} WHERE ${conditions.join(' AND ')}`;
-    const fields = query.view === 'candidates'
-        ? 'u.id, u.username, u.email, u.role, u.is_disabled, u.class_id, c.name AS class_name, c.created_by AS group_owner_id'
+    const fields = lightweight
+        ? 'u.id, u.username, u.email, u.role, u.is_disabled, u.class_id, c.name AS class_name, c.created_by AS group_owner_id' +
+            (selecting ? ', c.teacher_user_id AS teacherId' : '')
         : USER_LIST_FIELDS;
+    // Activity can change between pages while an operator selects a large group.
+    const order = selecting ? 'u.id DESC' : USER_ACTIVITY_ORDER;
     const [counts, rows] = await pool.batch([
         [`SELECT COUNT(*) AS total ${from}`, params],
-        [`SELECT ${fields} ${from} ORDER BY ${USER_ACTIVITY_ORDER} LIMIT ? OFFSET ?`, [...params, pageSize, offset]]
+        [`SELECT ${fields} ${from} ORDER BY ${order} LIMIT ? OFFSET ?`, [...params, pageSize, offset]]
     ]);
     return { users: rows.rows, total: counts.rows[0].total, rootCount: counts.rows[0].total };
 }
@@ -528,7 +532,7 @@ router.get("/", authMiddleware, userManagerOnly, async (req, res) => {
             .map(user => ({ ...user, role: normalizeRole(user.role) }))
             .filter(user => canSeeUser(actor, user) && canSeeUserInClass(actor, user));
 
-        if (req.query.view !== 'candidates') {
+        if (!['candidates', 'selection'].includes(req.query.view)) {
             await attachUserListDetails(visibleUsers);
         }
 
@@ -861,6 +865,21 @@ async function findOccupiedTeacher(teacherIds) {
     return teacher;
 }
 
+async function getManagedTargets(actorUser, ids) {
+    const [actor, [targets]] = await Promise.all([
+        getActorWithClass(actorUser),
+        pool.query(`SELECT u.id, u.role, u.class_id, ${GROUP_OWNER_SQL} AS group_owner_id
+                    FROM users u WHERE u.id IN (SELECT value FROM json_each(?))`, [jsonList(ids)])
+    ]);
+    if (targets.length !== ids.length) {
+        const existingIds = new Set(targets.map(item => Number(item.id)));
+        const missing = ids.find(id => !existingIds.has(id));
+        throw httpError(`用户 ${missing} 不存在`, 404);
+    }
+    for (const target of targets) assertManagedTarget(actor, target);
+    return { actor, targets };
+}
+
 async function deleteUsersBatch(actorUser, inputIds) {
     if (!Array.isArray(inputIds) || !inputIds.length) throw httpError('请选择要删除的用户');
     const normalizedIds = inputIds.map(value => Number(value));
@@ -868,29 +887,8 @@ async function deleteUsersBatch(actorUser, inputIds) {
     const ids = [...new Set(normalizedIds)];
     if (ids.length > MAX_USER_BATCH_SIZE) throw httpError(`一次最多删除 ${MAX_USER_BATCH_SIZE} 个账号`);
 
-    const actor = await getActorWithClass(actorUser);
-    const targets = [];
-    for (const chunk of userIdChunks(ids)) {
-        const [rows] = await pool.query(
-            `SELECT u.id, u.username, u.role, u.class_id, ${GROUP_OWNER_SQL} AS group_owner_id FROM users u WHERE u.id IN (?)`,
-            [chunk]
-        );
-        targets.push(...rows);
-    }
-    if (targets.length !== ids.length) {
-        const existingIds = new Set(targets.map(item => Number(item.id)));
-        const missing = ids.find(id => !existingIds.has(id));
-        throw httpError(`用户 ${missing} 不存在`, 404);
-    }
-    const normalizedTargets = targets.map(target => ({ ...target, role: normalizeRole(target.role) }));
-    for (const target of normalizedTargets) {
-        if (Number(actor.id) === Number(target.id)) throw httpError('不能删除自己的账号');
-        if (!canManageRole(actor.role, target.role)) throw httpError('不能管理同级或更高级别的账号', 403);
-        if (!canSeeUserInClass(actor, target)) {
-            throw httpError(actor.role === ROLES.ADMIN ? '只能删除你创建的教师及其学生' : '不能删除其他班级的学生', 403);
-        }
-    }
-    const teacherIds = normalizedTargets.filter(target => target.role === ROLES.TEACHER).map(target => target.id);
+    const { actor, targets } = await getManagedTargets(actorUser, ids);
+    const teacherIds = targets.filter(target => target.role === ROLES.TEACHER).map(target => target.id);
     const blocked = await findOccupiedTeacher(teacherIds);
     if (blocked) throw httpError(`教师 ${blocked.username} 班级仍有学生，请先删除或转移班级学生`, 409);
 
@@ -973,6 +971,153 @@ router.delete("/:id", authMiddleware, userManagerOnly, async (req, res) => {
         res.status(err.status || 500).json({ error: err.message });
     }
 });
+
+// Recheck the preflight snapshot inside the D1 transaction. Every statement
+// sees either the entire selection or an empty set if an account moved, the
+// operator lost access, or a grant window changed while preparing the batch.
+async function writeManagedBatch({ actor, targets }, statements, { grantor, permissions } = {}) {
+    const guard = [
+        `EXISTS (SELECT 1 FROM users WHERE id = ? AND role = ? AND class_id IS ? AND is_disabled = 0)`,
+        `(SELECT COUNT(*) FROM selected s JOIN users u ON u.id = s.id
+          WHERE u.role = s.role AND u.class_id IS s.class_id AND ${GROUP_OWNER_SQL} IS s.owner) = ?`
+    ];
+    const params = [JSON.stringify(targets), actor.id, actor.role, actor.class_id, targets.length];
+    if (permissions) {
+        guard.push('(SELECT COUNT(*) FROM competitions WHERE id IN (SELECT value FROM json_each(?))) = ?');
+        params.push(jsonList(permissions), permissions.length);
+    }
+    if (grantor) {
+        const granted = grantor.permissions.map(id => [id, grantor.timeRules[id]?.unlockTime, grantor.timeRules[id]?.lockTime]);
+        guard.push('EXISTS (SELECT 1 FROM user_access_policies WHERE user_id = ? AND configured = 1)',
+            `NOT EXISTS (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]') FROM json_each(?)
+                EXCEPT SELECT p.competition_id, t.unlock_time, t.lock_time FROM user_permissions p
+                LEFT JOIN user_competition_time_rules t USING (user_id, competition_id) WHERE p.user_id = ?)`);
+        params.push(actor.id, JSON.stringify(granted), actor.id);
+    }
+    const prefix = `WITH selected AS (
+        SELECT json_extract(value, '$.id') AS id, json_extract(value, '$.role') AS role,
+            json_extract(value, '$.class_id') AS class_id, json_extract(value, '$.group_owner_id') AS owner
+        FROM json_each(?)
+    ), targets AS (SELECT id FROM selected WHERE ${guard.join(' AND ')})`;
+    const results = await pool.batch(statements.map(([sql, args = []]) => [`${prefix} ${sql}`, [...params, ...args]]));
+    // The last statement always updates one policy or user per selected account.
+    if (results.at(-1).affectedRows !== targets.length) throw httpError('账号或授权范围已变化，请刷新后重试', 409);
+}
+
+const isPositiveId = id => Number.isSafeInteger(id) && id > 0;
+
+function batchAction(action) {
+    return async (req, res) => {
+        res.setHeader('Cache-Control', 'no-store');
+        try {
+            const rawIds = req.body?.userIds;
+            if (!Array.isArray(rawIds) || !rawIds.length || !rawIds.every(isPositiveId)) throw httpError('请选择有效的账号');
+            if (rawIds.length > MAX_USER_BATCH_SIZE) throw httpError(`一次最多操作 ${MAX_USER_BATCH_SIZE} 个账号`);
+            const userIds = [...new Set(rawIds)];
+            const batch = await getManagedTargets(req.user, userIds);
+            const details = await action(batch, req.body);
+            return res.json({ success: true, count: userIds.length, userIds, ...details });
+        } catch (error) {
+            return res.status(error.status || 500).json({ error: error.message });
+        }
+    };
+}
+
+router.patch('/batch/status', authMiddleware, userManagerOnly, batchAction(async (batch, body) => {
+    if (typeof body.is_disabled !== 'boolean') throw httpError('请选择启用或禁用');
+    await writeManagedBatch(batch, [
+        ['UPDATE users SET is_disabled = ? WHERE id IN (SELECT id FROM targets)', [body.is_disabled]]
+    ]);
+}));
+
+async function resetSchedule(actorId) {
+    const [[policy]] = await pool.query(
+        'SELECT reset_session_revoke_mode AS revokeMode FROM users WHERE id = ? LIMIT 1', [actorId]
+    );
+    const revokeMode = Object.hasOwn(RESET_REVOKE_DELAYS_MS, policy?.revokeMode) ? policy.revokeMode : 'immediate';
+    const revokeBefore = new Date();
+    const revokeAt = new Date(revokeBefore.getTime() + RESET_REVOKE_DELAYS_MS[revokeMode]);
+    return { revokeMode, revokeBefore, revokeAt, changeDeadline: passwordChangeDeadline(revokeBefore.getTime()) };
+}
+
+router.patch('/batch/reset-password', authMiddleware, userManagerOnly, batchAction(async batch => {
+    const hashes = await Promise.all(batch.targets.map(async target => ({
+        id: target.id, hash: await hashPassword(ADMIN_RESET_DEFAULT_PASSWORD)
+    })));
+    const { revokeMode, revokeBefore, revokeAt, changeDeadline } = await resetSchedule(batch.actor.id);
+    await writeManagedBatch(batch, [
+        [`UPDATE users SET password_hash = json_extract(h.value, '$.hash'),
+            session_revoke_before = ?, session_revoke_at = ?, password_change_recommended = 1, password_change_deadline = ?
+          FROM json_each(?) h WHERE users.id = json_extract(h.value, '$.id') AND users.id IN (SELECT id FROM targets)`,
+        [revokeBefore, revokeAt, changeDeadline, JSON.stringify(hashes)]]
+    ]);
+    return { revokeMode, revokeAt: revokeAt.toISOString(), passwordChangeDeadline: changeDeadline };
+}));
+
+router.patch('/batch/permissions', authMiddleware, userManagerOnly, batchAction(async (batch, body) => {
+    const { actor } = batch;
+    const { mode, timeRules = {} } = body;
+    if (!['add', 'remove', 'replace'].includes(mode)) throw httpError('请选择权限操作');
+    if (!Array.isArray(body.permissions) || !body.permissions.length || !body.permissions.every(isPositiveId)) {
+        throw httpError('请至少选择一个有效模块');
+    }
+    if (!timeRules || typeof timeRules !== 'object' || Array.isArray(timeRules)) throw httpError('时间规则格式无效');
+    const permissions = [...new Set(body.permissions)];
+    const grantor = isLimitedGrantor(actor) ? await getUserAccess(actor.id) : null;
+    if (grantor) {
+        if (!grantor.configured) throw httpError(`${grantorLabel(actor)}账号尚未配置竞赛权限，不能向下授权`, 403);
+        const allowed = new Set(grantor.permissions);
+        if (permissions.some(id => !allowed.has(id))) throw httpError(`不能操作${grantorLabel(actor)}本人没有的竞赛权限`, 403);
+    }
+    const [[{ total }]] = await pool.query(
+        'SELECT COUNT(*) AS total FROM competitions WHERE id IN (SELECT value FROM json_each(?))', [jsonList(permissions)]
+    );
+    if (total !== permissions.length) throw httpError('权限列表包含不存在的竞赛');
+
+    const statements = [];
+    if (mode !== 'add') {
+        // A limited grantor may only replace cards it can grant. Other cards
+        // and their windows must survive untouched for each recipient.
+        const scope = mode === 'remove' ? permissions : grantor?.permissions;
+        const filter = scope ? 'AND competition_id IN (SELECT value FROM json_each(?))' : '';
+        const params = scope ? [jsonList(scope)] : [];
+        statements.push(
+            [`DELETE FROM user_competition_time_rules WHERE user_id IN (SELECT id FROM targets) ${filter}`, params],
+            [`DELETE FROM user_permissions WHERE user_id IN (SELECT id FROM targets) ${filter}`, params]
+        );
+    }
+    if (mode !== 'remove') {
+        const windows = [];
+        for (const id of permissions) {
+            const rule = timeRules[id] === undefined ? {} : timeRules[id];
+            if (!rule || typeof rule !== 'object' || Array.isArray(rule)) throw httpError(`竞赛 ${id} 的时间规则格式无效`);
+            const { unlockTime, lockTime } = parseAccessWindow(rule);
+            if (grantor) assertWithinGrantorWindow(actor, grantor, id, unlockTime, lockTime);
+            if (unlockTime || lockTime) windows.push({ id, unlockTime, lockTime });
+        }
+        // Insert windows before grants so add can distinguish a new grant
+        // from an existing unrestricted card (no time-rule row).
+        if (windows.length) statements.push([
+            `INSERT INTO user_competition_time_rules (user_id, competition_id, unlock_time, lock_time)
+             SELECT u.id, json_extract(w.value, '$.id'), json_extract(w.value, '$.unlockTime'), json_extract(w.value, '$.lockTime')
+             FROM targets u CROSS JOIN json_each(?) w
+             WHERE NOT EXISTS (SELECT 1 FROM user_permissions p WHERE p.user_id = u.id AND p.competition_id = json_extract(w.value, '$.id'))
+             ON CONFLICT(user_id, competition_id) DO UPDATE SET unlock_time = excluded.unlock_time, lock_time = excluded.lock_time`,
+            [JSON.stringify(windows)]
+        ]);
+        statements.push([
+            `INSERT INTO user_permissions (user_id, competition_id)
+             SELECT u.id, c.value FROM targets u CROSS JOIN json_each(?) c WHERE 1
+             ON CONFLICT(user_id, competition_id) DO NOTHING`, [jsonList(permissions)]
+        ]);
+    }
+    statements.push([
+        `INSERT INTO user_access_policies (user_id, configured, updated_at)
+         SELECT id, 1, CURRENT_TIMESTAMP FROM targets WHERE 1
+         ON CONFLICT(user_id) DO UPDATE SET configured = 1, updated_at = CURRENT_TIMESTAMP`
+    ]);
+    await writeManagedBatch(batch, statements, { grantor, permissions });
+}));
 
 // 禁用/启用
 router.patch("/:id/status", authMiddleware, userManagerOnly, async (req, res) => {
@@ -1130,16 +1275,9 @@ router.get("/:id/locations", authMiddleware, userManagerOnly, async (req, res) =
 router.patch("/:id/reset-password", authMiddleware, userManagerOnly, async (req, res) => {
     try {
         await getManagedTarget(req.user, req.params.id);
-        const [[policy]] = await pool.query(
-            'SELECT reset_session_revoke_mode AS revokeMode FROM users WHERE id = ? LIMIT 1',
-            [req.user.id]
-        );
-        const revokeMode = Object.hasOwn(RESET_REVOKE_DELAYS_MS, policy?.revokeMode) ? policy.revokeMode : 'immediate';
-        const revokeBefore = new Date();
-        const revokeAt = new Date(revokeBefore.getTime() + RESET_REVOKE_DELAYS_MS[revokeMode]);
+        const { revokeMode, revokeBefore, revokeAt, changeDeadline } = await resetSchedule(req.user.id);
         const resetPassword = ADMIN_RESET_DEFAULT_PASSWORD;
         const hashedPassword = await hashPassword(resetPassword);
-        const changeDeadline = passwordChangeDeadline(revokeBefore.getTime());
         await pool.query(
             `UPDATE users
              SET password_hash = ?, session_revoke_before = ?, session_revoke_at = ?,

@@ -19,7 +19,7 @@ function SectionLoading() {
     );
 }
 
-export default function SiteSettings({ config, onSaveContent, settings, effectiveLightDark, onSaveAppearance, token }) {
+export default function SiteSettings({ config, onSaveContent, settings, effectiveLightDark, onSaveAppearance, onPreview, token }) {
     const [section, setSection] = useState('content');
     const [appearanceOpened, setAppearanceOpened] = useState(false);
 
@@ -59,7 +59,7 @@ export default function SiteSettings({ config, onSaveContent, settings, effectiv
             <section id="site-settings-appearance" aria-labelledby="site-settings-appearance-button" hidden={section !== 'appearance'}>
                 {appearanceOpened && (
                     <Suspense fallback={<SectionLoading />}>
-                        <AppearanceManager settings={settings} effectiveLightDark={effectiveLightDark} onSave={onSaveAppearance} token={token} />
+                        <AppearanceManager settings={settings} effectiveLightDark={effectiveLightDark} onSave={onSaveAppearance} onPreview={onPreview} token={token} />
                     </Suspense>
                 )}
             </section>

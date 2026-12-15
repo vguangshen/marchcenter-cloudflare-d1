@@ -1,55 +1,16 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
-    Check, Cloud, Moon, Palette, PartyPopper,
-    Snowflake, Sparkles, Sun, SunMoon, Ghost, Ship, CircleDot, Umbrella,
+    Check, Eye, Moon, PartyPopper,
+    Sparkles, Sun, SunMoon,
     MonitorPlay, LayoutDashboard, PanelTop, Image
 } from 'lucide-react';
 import { DEFAULT_SYSTEM_EFFECTS } from '../../../constants/themes';
 import { DEFAULT_SCENE_WALLPAPERS } from '../../../constants/defaultSceneWallpapers';
 import { IMMERSIVE_WALLPAPERS } from '../../../constants/immersiveWallpapers';
+import AppearancePreview from './AppearancePreview';
+import { EFFECT_MODES, IMMERSIVE_OPTIONS, selectMode } from './appearanceOptions';
 import WallpaperManager from './WallpaperManager';
 import ThemeCarousel from './ThemeCarousel';
-
-const EFFECT_MODES = [
-    {
-        id: 'default',
-        icon: Sparkles,
-        label: '默认效果',
-        desc: '静态竞赛场景',
-        accent: 'from-indigo-500 to-slate-800'
-    },
-    {
-        id: 'immersive',
-        icon: PartyPopper,
-        label: '沉浸式节日场景',
-        desc: '选择一个节日氛围',
-        accent: 'from-fuchsia-500 to-purple-600'
-    },
-    {
-        id: 'wallpaper',
-        icon: Cloud,
-        label: 'Bing 壁纸引擎',
-        desc: '每日壁纸与手动上传',
-        accent: 'from-sky-500 to-cyan-500'
-    },
-    {
-        id: 'color',
-        icon: Palette,
-        label: '手动选择主色调',
-        desc: '滑动切换竞赛主题',
-        accent: 'from-amber-400 to-rose-500'
-    }
-];
-
-const IMMERSIVE_OPTIONS = [
-    { id: 'christmas', icon: Snowflake, label: '圣诞雪夜', desc: '物理积雪', color: 'red' },
-    { id: 'lunar_new_year', icon: PartyPopper, label: '农历新年', desc: '烟花灯笼', color: 'orange' },
-    { id: 'halloween', icon: Ghost, label: '万圣前夜', desc: '幽灵蝙蝠', color: 'purple' },
-    { id: 'mid_autumn', icon: Moon, label: '中秋佳节', desc: '明月孔明灯', color: 'blue' },
-    { id: 'dragon_boat', icon: Ship, label: '端午安康', desc: '龙舟粽子', color: 'teal' },
-    { id: 'yuanxiao', icon: CircleDot, label: '闹元宵', desc: '汤圆灯谜', color: 'pink' },
-    { id: 'qingming', icon: Umbrella, label: '清明雨上', desc: '烟雨纸鸢', color: 'gray' }
-];
 
 const DEFAULT_SCENE_PREVIEWS = [
     { mode: 'light', label: '晨光', icon: Sun },
@@ -89,7 +50,8 @@ const SYSTEM_EFFECT_OPTIONS = [
     }
 ];
 
-const AppearanceManager = ({ settings, onSave, token, effectiveLightDark }) => {
+const AppearanceManager = ({ settings, onSave, onPreview, token, effectiveLightDark }) => {
+    const [previewOpen, setPreviewOpen] = useState(false);
     const effectMode = settings.effectMode || 'default';
     const systemEffects = {
         ...DEFAULT_SYSTEM_EFFECTS,
@@ -98,48 +60,7 @@ const AppearanceManager = ({ settings, onSave, token, effectiveLightDark }) => {
 
     const updateSettings = (patch) => onSave(patch);
 
-    const selectEffectMode = (mode) => {
-        if (mode === 'default') {
-            updateSettings({
-                effectMode: 'default',
-                immersive: null,
-                backgroundMode: 'default',
-                wallpaperId: null,
-                themeAccent: null
-            });
-            return;
-        }
-        if (mode === 'immersive') {
-            const currentScene = IMMERSIVE_OPTIONS.some(item => item.id === settings.immersive)
-                ? settings.immersive
-                : 'christmas';
-            updateSettings({
-                effectMode: 'immersive',
-                immersive: currentScene,
-                backgroundMode: 'default',
-                wallpaperId: null,
-                themeAccent: null
-            });
-            return;
-        }
-        if (mode === 'wallpaper') {
-            updateSettings({
-                effectMode: 'wallpaper',
-                immersive: null,
-                backgroundMode: ['bing', 'wallpaper'].includes(settings.backgroundMode)
-                    ? settings.backgroundMode
-                    : 'bing'
-            });
-            return;
-        }
-        updateSettings({
-            effectMode: 'color',
-            immersive: null,
-            backgroundMode: 'default',
-            wallpaperId: null,
-            themeAccent: null
-        });
-    };
+    const selectEffectMode = (mode) => updateSettings(selectMode(mode, settings));
 
     const toggleSystemEffect = (key) => {
         updateSettings({
@@ -151,12 +72,20 @@ const AppearanceManager = ({ settings, onSave, token, effectiveLightDark }) => {
 
     return (
         <div className="settings-theme-aware min-w-0 max-w-full space-y-8 animate-in fade-in duration-500 pb-10">
+            {previewOpen && (
+                <AppearancePreview settings={settings} onPreview={onPreview} onSave={onSave} onExit={() => setPreviewOpen(false)} />
+            )}
             <section className="min-w-0 overflow-hidden rounded-3xl border border-slate-100 bg-white p-6 shadow-sm">
-                <div className="mb-5">
-                    <h3 className="flex items-center gap-2 text-sm font-bold text-slate-800">
-                        <Sparkles className="h-4 w-4 text-indigo-500"/> 背景效果
-                    </h3>
-                    <p className="mt-1 text-[10px] text-slate-400">四种效果互相独立，切换后只展开当前模式的设置</p>
+                <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h3 className="flex items-center gap-2 text-sm font-bold text-slate-800">
+                            <Sparkles className="h-4 w-4 text-indigo-500"/> 背景效果
+                        </h3>
+                        <p className="mt-1 text-[11px] text-slate-500">下方设置直接生效。进入预览模式后，可先试用再应用到全站。</p>
+                    </div>
+                    <button type="button" className="appearance-preview-trigger" aria-haspopup="dialog" onClick={() => setPreviewOpen(true)}>
+                        <Eye size={16} aria-hidden="true" />预览模式
+                    </button>
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
                     {EFFECT_MODES.map((mode) => {

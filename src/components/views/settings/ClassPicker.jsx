@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRightLeft, Check, ChevronDown, Search } from 'lucide-react';
+import { ArrowRightLeft, Check, ChevronDown, GraduationCap, Search } from 'lucide-react';
 import WindowTransition from '../../feedback/WindowTransition';
 
 const PANEL_GAP = 6;
@@ -13,7 +13,7 @@ const SEARCH_THRESHOLD = 8;
  * is portalled to <body> so scrolling containers never clip it, and opens
  * upward when there is not enough room below.
  */
-export default function ClassPicker({ classes, value, onChange, label, className = '' }) {
+export default function ClassPicker({ classes, value, onChange, label, className = '', filter = false }) {
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState('');
     const [active, setActive] = useState(0);
@@ -130,9 +130,11 @@ export default function ClassPicker({ classes, value, onChange, label, className
                 }}
                 className={`class-picker-trigger ${className}`}
             >
-                <ArrowRightLeft aria-hidden="true" className="h-4 w-4 shrink-0" />
-                调整班级
-                <span aria-hidden="true" className="class-picker-divider" />
+                {filter ? <GraduationCap aria-hidden="true" className="h-4 w-4 shrink-0" /> : <>
+                    <ArrowRightLeft aria-hidden="true" className="h-4 w-4 shrink-0" />
+                    调整班级
+                    <span aria-hidden="true" className="class-picker-divider" />
+                </>}
                 <span className="class-picker-value">{current?.name || '选择班级'}</span>
                 <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
             </button>

@@ -90,14 +90,21 @@ export default function App() {
         });
         return saved && currentSiteConfig.current.globalTheme;
     }, [persistSiteConfig]);
+    const [preview, setPreview] = useState(null);
+    const appearancePreview = isAdmin && preview?.owner === currentUser?.id ? preview : null;
+    const showPreview = useCallback(value => {
+        setPreview(value ? { ...value, owner: currentUser?.id } : null);
+    }, [currentUser?.id]);
     const {
-        uiThemeSettings, effectiveLightDark, isDarkMode, isGlobalThemeApplied,
+        uiThemeSettings: savedSettings, effectiveLightDark, isDarkMode, isGlobalThemeApplied,
         saveUiThemeSettings, handleLoginThemeToggle
     } = useThemeController({
         globalTheme: siteConfig.globalTheme,
+        previewLightDark: appearancePreview?.settings.lightDark,
         canSaveGlobal: Boolean(isAdmin && token),
         saveGlobalTheme
     });
+    const uiThemeSettings = appearancePreview?.settings ?? savedSettings;
     const effectMode = uiThemeSettings.effectMode || 'default';
     const activeImmersive = effectMode === 'immersive' ? uiThemeSettings.immersive : null;
     const systemEffects = {
@@ -182,7 +189,7 @@ export default function App() {
             effectMode={effectMode}
             activeImmersive={activeImmersive}
             systemEffects={systemEffects}
-            currentUser={currentUser}
+            currentUser={appearancePreview?.view === 'login' ? null : currentUser}
             isUnlocking={isUnlocking}
             isDarkMode={isDarkMode}
             currentTheme={currentTheme}
@@ -267,7 +274,8 @@ export default function App() {
             <Suspense fallback={renderLoading('正在加载工作台…')}>
                 <DashboardHost auth={auth}
                     site={{ siteConfig, siteConfigLoadError, fetchSiteConfig, persistSiteConfig }}
-                    appearance={{ isDarkMode, uiThemeSettings, effectiveLightDark, saveUiThemeSettings,
+                    appearance={{ isDarkMode, uiThemeSettings, savedSettings, effectiveLightDark, saveUiThemeSettings,
+                        showPreview, previewView: appearancePreview?.view, hasWallpaper,
                         activeThemeColor, activeImmersive, systemEffects, accentStyle, renderBackground }} />
             </Suspense>
             <AccountSecurityReminder

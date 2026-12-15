@@ -22,7 +22,9 @@ before(async () => {
                 return request('POST', url, options?.body ? JSON.parse(options.body) : undefined);
             } };
         export const onUnauthorized = listener => { window.addEventListener('fixture-unauthorized', listener); return () => window.removeEventListener('fixture-unauthorized', listener); };
-        export const apiFetch = async () => new Response('{}', { headers: { 'Content-Type': 'application/json' } });
+        export const apiFetch = async url => new URL(url, location.href).pathname.startsWith('/immersive/')
+            ? fetch(url)
+            : new Response('{}', { headers: { 'Content-Type': 'application/json' } });
         export const changePassword = async body => {
             const previous = localStorage.getItem('authToken');
             const data = await request('POST', '/auth/change-password', body);
@@ -55,7 +57,12 @@ before(async () => {
         } }]
     });
     const bundle = result.outputFiles[0].text;
-    server = http.createServer((request, response) => {
+    server = http.createServer(async (request, response) => {
+        if (/^\/(immersive|default-scene)\/[a-z-]+\.svg$/.test(request.url)) {
+            response.setHeader('Content-Type', 'image/svg+xml');
+            response.end(await readFile(path.resolve('public' + request.url)));
+            return;
+        }
         response.setHeader('Content-Type', request.url.startsWith('/fixture.js') ? 'text/javascript' : 'text/html');
         response.end(request.url.startsWith('/fixture.js') ? bundle : '<!doctype html><html><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>');
     });
@@ -1628,6 +1635,110 @@ test('site settings keeps a copy draft while appearance is saved and preserves b
         assert.equal(writes.length, 2);
         assert.equal(writes[1].loginWelcomeTitle, draftWelcome);
         assert.deepEqual(writes[1].globalTheme, appearanceWrites[0].globalTheme);
+    } finally { await page.close(); }
+});
+
+async function openAppearance(page) {
+    await page.goto(`${origin}/?mode=maintenance`);
+    await page.addStyleTag({ path: path.resolve('src/styles/appearance-preview.css') });
+    for (const name of ['系统工具', '站点设置', '界面外观']) {
+        await page.getByRole('button', { name, exact: true }).click();
+    }
+    await page.getByRole('button', { name: '预览模式' }).waitFor();
+}
+
+test('festival previews are local, switch real pages and restore the editor on Escape', async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 780 } });
+    try {
+        await openAppearance(page);
+        const original = await page.evaluate(() => localStorage.getItem('competition_hub_site_config'));
+        const trigger = page.getByRole('button', { name: '预览模式' });
+        await trigger.scrollIntoViewIfNeeded();
+        const scroll = await page.evaluate(() => window.scrollY);
+        await trigger.click();
+        const dialog = page.getByRole('dialog', { name: '外观预览' });
+        await dialog.waitFor();
+        assert.equal(await dialog.evaluate(el => el.scrollWidth === el.clientWidth), true);
+        await dialog.getByRole('button', { name: '节日', exact: true }).click();
+        for (const id of ['christmas', 'lunar_new_year', 'halloween', 'mid_autumn', 'dragon_boat', 'yuanxiao', 'qingming']) {
+            await page.locator(`[data-scene="immersive:${id}"] .layered-scene-layer--sky`).waitFor({ state: 'attached' });
+            await page.locator('[data-appearance-preview] > canvas').waitFor({ state: 'attached' });
+            assert.equal(await page.locator('[data-appearance-preview] > canvas').count(), 1);
+            await page.keyboard.press('ArrowRight');
+        }
+        await dialog.getByRole('button', { name: '深色' }).click();
+        await dialog.getByRole('button', { name: '纯背景' }).click();
+        for (const width of [320, 360, 390]) {
+            await page.setViewportSize({ width, height: 780 });
+            assert.equal(await dialog.evaluate(el => el.scrollWidth === el.clientWidth), true, `预览栏宽度 ${width}`);
+        }
+        await dialog.getByRole('button', { name: '收起预览栏' }).click();
+        assert.equal(await dialog.getByRole('button').count(), 1);
+        await page.keyboard.press('ArrowLeft');
+        await page.locator('[data-scene="immersive:qingming"]').waitFor({ state: 'attached' });
+        await dialog.getByRole('button', { name: '展开预览栏' }).click();
+        await dialog.getByRole('button', { name: '下一个节日' }).click();
+        await dialog.getByRole('button', { name: '登录页' }).click();
+        await page.locator('.dark[data-appearance-preview="login"] [inert] .login-auth-card').waitFor({ state: 'attached' });
+        await dialog.getByRole('button', { name: '工作台' }).click();
+        await page.locator('[data-appearance-preview="dashboard"] .dashboard-view--workbench[data-active="true"][inert] .contest-card').first().waitFor({ state: 'attached' });
+        assert.equal(await page.locator('.dashboard-navbar').getAttribute('data-immersive'), 'christmas');
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'detached' });
+        await page.waitForFunction(top => window.scrollY === top, scroll);
+        assert.equal(await trigger.evaluate(el => el === document.activeElement), true);
+        assert.equal(await page.locator('[data-appearance-preview],.login-auth-card,.immersive-wallpaper-layer').count(), 0);
+        assert.equal(await page.evaluate(() => localStorage.getItem('competition_hub_site_config')), original);
+        assert.deepEqual(await page.evaluate(() => window.__calls.filter(call =>
+            (call.url === '/config/site' && call.method === 'POST') || call.url.startsWith('/auth/setup-status'))), []);
+    } finally { await page.close(); }
+});
+
+test('preview applies only the last selection, keeps failed changes and respects reduced motion', async () => {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    try {
+        await openAppearance(page);
+        await page.evaluate(() => {
+            const original = window.__testApi;
+            let fail = true;
+            window.__testApi = async (method, url, body, token) => {
+                if (url === '/wallpapers' && method === 'GET') {
+                    return { wallpapers: [{ id: 7, title: '春日', content_hash: 'abc', source_type: 'bing' }] };
+                }
+                if (url === '/config/site' && method === 'POST' && fail) {
+                    fail = false;
+                    throw new Error('保存失败');
+                }
+                return original(method, url, body, token);
+            };
+        });
+        await page.getByRole('button', { name: '预览模式' }).click();
+        const dialog = page.getByRole('dialog', { name: '外观预览' });
+        const choose = name => dialog.getByRole('button', { name, exact: true }).click();
+        await choose('壁纸');
+        await choose('春日');
+        await choose('主色调');
+        await choose('梦幻紫');
+        await choose('节日');
+        await choose('中秋佳节');
+        await choose('深色');
+        await page.locator('[data-scene="immersive:mid_autumn"][data-scene-phase="static"]').waitFor({ state: 'attached' });
+        assert.equal(await page.locator('[data-appearance-preview] > canvas').count(), 0);
+        await choose('应用到全站');
+        await dialog.getByRole('alert').waitFor();
+        assert.equal(await dialog.getByRole('button', { name: '中秋佳节', exact: true }).getAttribute('aria-pressed'), 'true');
+        await choose('应用到全站');
+        await dialog.waitFor({ state: 'detached' });
+        const writes = await page.evaluate(() => window.__calls.filter(call =>
+            (call.url === '/config/site' || call.url.startsWith('/wallpapers')) && call.method !== 'GET'));
+        assert.equal(writes.length, 1);
+        const saved = writes[0].body.globalTheme;
+        assert.equal(saved.immersive, 'mid_autumn');
+        assert.equal(saved.effectMode, 'immersive');
+        assert.equal(saved.lightDark, 'dark');
+        assert.equal(saved.manualColor, 'blue');
+        assert.equal(saved.wallpaperId, null);
+        assert.equal(saved.systemEffects.dashboardCardReveal, true);
     } finally { await page.close(); }
 });
 

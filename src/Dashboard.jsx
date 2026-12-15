@@ -25,6 +25,7 @@ import {
 } from './constants/config';
 import { THEMES } from './constants/themes';
 import { IMMERSIVE_WALLPAPERS } from './constants/immersiveWallpapers';
+import LoginPage from './components/views/LoginPage';
 import { prefersReducedMotion } from './utils/motionPreferences';
 import { isCardExpired } from './utils/permissionTime';
 import { useAccountPreparation } from './hooks/useAccountPreparation';
@@ -92,7 +93,7 @@ export default function Dashboard({ auth, site, appearance }) {
     const { siteConfig, siteConfigLoadError, fetchSiteConfig, persistSiteConfig } = site;
     const {
         isDarkMode, uiThemeSettings, effectiveLightDark, saveUiThemeSettings, activeThemeColor,
-        activeImmersive, systemEffects, accentStyle, renderBackground
+        activeImmersive, systemEffects, accentStyle, renderBackground, savedSettings, showPreview, previewView, hasWallpaper
     } = appearance;
 
     const currentUserId = currentUser?.id;
@@ -649,7 +650,7 @@ export default function Dashboard({ auth, site, appearance }) {
         if (classOptions.length) return classOptions;
         return users
             .filter(user => user.role === 'teacher' && user.class_id)
-            .map(user => ({ id: user.class_id, name: user.class_name || user.username, teacherUsername: user.username }));
+            .map(user => ({ id: user.class_id, name: user.class_name || user.username, teacherUserId: user.id, teacherUsername: user.username, studentCount: user.studentCount }));
     }, [users, classOptions]);
 
     const filteredLinks = useMemo(() => {
@@ -819,15 +820,13 @@ export default function Dashboard({ auth, site, appearance }) {
         await Promise.all([fetchUsers(), fetchClasses()]);
     };
     const handleAdminDeleteUser = async (userIds) => {
-        const result = await api.delete('/users/batch', {
+        await api.delete('/users/batch', {
             body: JSON.stringify({ userIds }),
             fallback: '批量删除用户失败',
             timeoutMs: 60_000,
             retry: 0
         });
-        notify(`已删除 ${result.count ?? userIds.length} 个账号`, 'success');
         setDeletedAccountIds(previous => new Set([...previous, ...userIds]));
-        await Promise.all([fetchUsers(), fetchClasses()]);
     };
     const handleDeleteAccount = async (account) => {
         if (deletingAccountId != null || !account?.id || Number(account.id) === Number(currentUserId)) return;
@@ -1002,7 +1001,7 @@ export default function Dashboard({ auth, site, appearance }) {
 
 
     return (
-        <div className={`${isDarkMode ? 'dark' : ''} min-h-dvh w-full relative ${
+        <div data-appearance-preview={previewView} className={`${isDarkMode ? 'dark' : ''} min-h-dvh w-full relative ${
             systemEffects.dashboardCardReveal === false ? 'system-effects-no-card-reveal' : ''
         } ${uiThemeSettings.effectMode === 'default' ? 'system-background-default' : ''}`} style={accentStyle}>
 
@@ -1010,13 +1009,20 @@ export default function Dashboard({ auth, site, appearance }) {
             <div className="fixed left-1/2 top-4 z-[200] w-[min(92vw,560px)] -translate-x-1/2">
                 <LoadErrorNotice message={siteConfigLoadError} onRetry={fetchSiteConfig} />
             </div>
-            {renderBackground(activePage === 'settings')}
+            {renderBackground(settingsActive && !previewView)}
 
-            <div className="relative z-10 min-h-dvh flex flex-col">
+            {previewView === 'login' && (
+                <div inert aria-hidden="true" className={`relative z-10 ${systemEffects.loginEntrance === false ? 'system-effects-no-login-entrance' : ''}`}>
+                    <LoginPage preview siteConfig={siteConfig} isDarkMode={isDarkMode} activeThemeColor={activeThemeColor}
+                        immersiveMode={activeImmersive} wallpaperActive={hasWallpaper} systemEffects={systemEffects} />
+                </div>
+            )}
+
+            <div inert={Boolean(previewView)} className="dashboard-pages relative z-10 min-h-dvh flex flex-col">
                 <Navbar
                     isAdmin={isAdmin} canManageUsers={canManageUsers} user={currentUser} onLogout={handleLogout}
                     onOpenProfile={() => setIsProfileModalOpen(true)}
-                    activePage={activePage} setActivePage={navigatePage}
+                    activePage={previewView === 'dashboard' ? 'dashboard' : activePage} setActivePage={navigatePage}
                     siteConfig={siteConfig} searchTerm={searchTerm} setSearchTerm={setSearchTerm}
                     onAdd={() => { setEditingLink(null); setIsModalOpen(true); }}
                     onAddTaskApp={() => { setEditingLink(null); setTaskAppSoftwareUnique(''); setPlatformToEdit(''); setIsTaskAppModalOpen(true); }}
@@ -1087,6 +1093,10 @@ export default function Dashboard({ auth, site, appearance }) {
                                 {isAdmin && settingsPanel('logs', <SystemLogManager active={settingsActive && settingsTab === 'logs'} />)}
                                 {settingsPanel('users', (
                                     <UserManager
+                                        key={currentUserId}
+                                        isDarkMode={isDarkMode}
+                                        allLinks={links}
+                                        agentPlatforms={agentPlatforms}
                                         users={users}
                                         currentUser={currentUser}
                                         classes={availableClasses}
@@ -1106,7 +1116,7 @@ export default function Dashboard({ auth, site, appearance }) {
                                             setUsersGroup(String(nextGroup));
                                             setUsersPage(1);
                                         }}
-                                        onRoleSwitched={() => { fetchUsers(); fetchClasses(); }}
+                                        onRoleSwitched={() => Promise.all([fetchUsers(), fetchClasses()])}
                                         onAdd={() => setIsAddUserModalOpen(true)}
                                         onBatchDelete={handleAdminDeleteUser}
                                         onDeleteAccount={handleDeleteAccount}
@@ -1138,7 +1148,8 @@ export default function Dashboard({ auth, site, appearance }) {
                                     <SiteSettings
                                         config={siteConfig}
                                         onSaveContent={persistSiteConfig}
-                                        settings={uiThemeSettings}
+                                        settings={savedSettings}
+                                        onPreview={showPreview}
                                         effectiveLightDark={effectiveLightDark}
                                         onSaveAppearance={saveUiThemeSettings}
                                         token={token}
@@ -1150,7 +1161,7 @@ export default function Dashboard({ auth, site, appearance }) {
                             </section>
                         </div>
                     )}</div>
-                    <div className="dashboard-view dashboard-view--workbench" data-active={!settingsActive}
+                    <div className="dashboard-view dashboard-view--workbench" data-active={!settingsActive || previewView === 'dashboard'}
                         aria-hidden={settingsActive ? true : undefined} inert={settingsActive}>
                         <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-28 w-full relative z-10">
 

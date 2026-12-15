@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "./styles/cloudflare-components.css";
 @import "./styles/user-directory.css";
+@import "./styles/appearance-preview.css";
 
 /* Tailwind 4 默认按系统媒体查询处理 dark；MarchCenter 的主题由应用状态
    控制，因此继续以根节点 .dark 类作为唯一夜间模式开关。 */
@@ -2397,7 +2398,7 @@ body {
     isolation: isolate;
 }
 
-html:has(.dashboard-navbar) {
+html:has(.dashboard-navbar):not(:has([data-appearance-preview])) {
     scrollbar-gutter: stable;
 }
 
@@ -5088,6 +5089,20 @@ html:has(.dashboard-navbar) {
 }
 
 .layered-scene--waiting .layered-scene-layer { opacity: 0; }
+
+/* In portrait, keep the subject in the crop. Use the same focal point for
+   every layer so buildings, mountains and reflections still line up. */
+@media (max-aspect-ratio: 16/9) {
+  [data-scene="immersive:mid_autumn"] .layered-scene-layer { object-position: 88% 55%; }
+}
+@media (max-aspect-ratio: 5/4) {
+  [data-scene="immersive:christmas"] .layered-scene-layer { object-position: 89% 55%; }
+  [data-scene="immersive:lunar_new_year"] .layered-scene-layer { object-position: 86% 55%; }
+  [data-scene="immersive:halloween"] .layered-scene-layer { object-position: 87% 55%; }
+  [data-scene="immersive:mid_autumn"] .layered-scene-layer { object-position: 100% 55%; }
+  [data-scene="immersive:dragon_boat"] .layered-scene-layer { object-position: 79% 55%; }
+  [data-scene="immersive:qingming"] .layered-scene-layer { object-position: 66% 55%; }
+}
 
 .layered-scene--playing .layered-scene-layer {
   will-change: transform, opacity;

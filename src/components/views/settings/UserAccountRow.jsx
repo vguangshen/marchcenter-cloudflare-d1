@@ -30,28 +30,42 @@ export default function UserAccountRow({ user, currentUser, classes, onLocation,
     const isStudent = user.role === 'student' || user.role === 'user';
     const isSelf = Number(currentUser?.id) === Number(user.id);
     const canManage = !isSelf && (ROLE_RANK[currentUser?.role] ?? -1) > (ROLE_RANK[user.role] ?? 0);
-    const canAssignClass = isStudent && ['super_admin', 'admin'].includes(currentUser?.role) && classes.length > 0;
+    const canAssignClass = isStudent && ['super_admin', 'admin'].includes(currentUser?.role) && classes?.length > 0;
+    const selectable = selectMode && canManage && typeof onToggleSelect === 'function';
+    if (selectMode) {
+        const selected = selectable && selectedIds.has(user.id);
+        return selectable && (
+            <label className="bulk-user-row" data-selected={selected || undefined}>
+                <span className="user-select-box">
+                    <input type="checkbox" checked={selected} onChange={() => onToggleSelect(user)} aria-label={`选择 ${user.username}`} />
+                    <span className="user-select-box__mark">{selected && <Check size={13} strokeWidth={3} aria-hidden="true" />}</span>
+                </span>
+                <span className="bulk-user-name">
+                    <span aria-hidden="true" className={`grid h-8 w-8 shrink-0 place-items-center rounded-full bg-gradient-to-br text-xs font-bold text-white ${role.avatar}`}>
+                        {user.username?.slice(0, 2).toUpperCase() || '？'}
+                    </span>
+                    <span className="min-w-0">
+                        <strong>{user.username}</strong>
+                        <small>{user.email || '未绑定邮箱'}</small>
+                    </span>
+                </span>
+                <span className={`bulk-user-role role-badge role-badge-${user.role} rounded-md border px-1.5 py-0.5 text-[11px] font-bold ${role.badge}`}>{role.label}</span>
+                <span className="bulk-user-class">{user.class_name || (isStudent ? '未分配班级' : '—')}</span>
+                <span className="bulk-user-status" data-disabled={Boolean(user.is_disabled)}>{user.is_disabled ? '已禁用' : '已启用'}</span>
+            </label>
+        );
+    }
     const device = readDevice(user.device_info);
     const lastActive = user.last_active_time || user.last_login_time;
     const online = lastActive && Date.now() - new Date(lastActive).getTime() < 5 * 60 * 1000;
     const status = user.is_disabled ? '已禁用' : online ? '在线' : '离线';
     const lastLogin = parseServerTime(user.last_login_time);
     const registered = parseServerTime(user.created_at);
-    // Only the super administrator switches roles, and never another super administrator.
     const canSwitchRole = canManage && currentUser?.role === 'super_admin' && user.role !== 'super_admin' && onSwitchRole;
-
-    const selectable = selectMode && canManage && typeof onToggleSelect === 'function';
-    const selected = selectable && Boolean(selectedIds?.has(user.id));
 
     return (
         <>
-            <div className={`user-account-grid user-account-row relative px-3 py-4 transition-colors sm:px-4 ${selectMode ? 'user-account-row--selecting' : ''} ${selected ? 'user-account-row--selected' : ''}`}>
-                {selectable && (
-                    <label className="user-select-box" title={selected ? '取消勾选' : '勾选以批量删除'}>
-                        <input type="checkbox" className="peer sr-only" checked={selected} onChange={() => onToggleSelect(user.id)} aria-label={`选择 ${user.username}`} />
-                        <span className="user-select-box__mark" data-checked={selected || undefined}>{selected && <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden="true" />}</span>
-                    </label>
-                )}
+            <div className="user-account-grid user-account-row relative px-3 py-4 transition-colors sm:px-4">
                 <div className="user-account-identity flex min-w-0 items-start gap-2.5">
                     <span aria-hidden="true" className={`grid shrink-0 place-items-center rounded-full bg-gradient-to-br font-black text-white ${nested ? 'mt-0.5 h-8 w-8 text-xs' : 'h-9 w-9 text-sm'} ${role.avatar}`}>
                         {user.username?.slice(0, 2).toUpperCase() || '？'}

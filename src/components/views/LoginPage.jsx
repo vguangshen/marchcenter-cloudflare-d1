@@ -26,6 +26,7 @@ const LoginPage = ({
     wallpaperActive = false,
     isUnlocking = false,
     onUnlockTransitionEnd,
+    preview = false,
     systemEffects = DEFAULT_SYSTEM_EFFECTS
 }) => {
     const brandIntro = useBrandIntro();
@@ -88,13 +89,14 @@ const LoginPage = ({
 
     // 登录表单首帧渲染标记（非生产调试用，不阻塞渲染）。
     useLayoutEffect(() => {
+        if (preview) return undefined;
         mark('loginPageFirstRender');
         // 等首帧绘制与首批请求落定后输出汇总。
         const frame = window.requestAnimationFrame(() => {
             window.setTimeout(logStartupPerfSummary, 0);
         });
         return () => window.cancelAnimationFrame(frame);
-    }, []);
+    }, [preview]);
 
     // The docking transition commits the swap; if it never fires (transitions
     // disabled, tab throttled), continue anyway.
@@ -106,6 +108,7 @@ const LoginPage = ({
 
     useEffect(() => {
         const controller = new AbortController();
+        if (preview) return undefined;
         // 登录表单不等待 setup-status：请求在后台并行进行，
         // 结果只用于功能开关（验证码/注册/重置），失败时按已初始化回退。
         mark('setupStatusRequestStart');
@@ -135,7 +138,7 @@ const LoginPage = ({
                 measure('setupStatusRequest', 'setupStatusRequestStart', 'setupStatusRequestEnd');
             });
         return () => controller.abort();
-    }, []);
+    }, [preview]);
 
     useEffect(() => {
         if (!activeModal) return undefined;
@@ -330,6 +333,7 @@ const LoginPage = ({
     // --- 登录逻辑 ---
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (preview) return;
         const normalizedUsername = username.trim();
         const normalizedEmail = codeEmail.trim();
         const isCodeLogin = loginMethod === 'code';
@@ -649,7 +653,7 @@ const LoginPage = ({
                         />
                     </div>
                     <div className="login-navbar-login-actions flex shrink-0 items-center gap-2">
-                        <CdnIndicator />
+                        {!preview && <CdnIndicator />}
                         <button
                             type="button"
                             onClick={onThemeToggle}
