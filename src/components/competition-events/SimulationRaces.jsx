@@ -81,7 +81,7 @@ function Arena({ race, now, busy, enter, accept, error, showScores }) {
     </div>;
 }
 
-export default function SimulationRaces({ manage, onClose, onEnter, token }) {
+export default function SimulationRaces({ manage, onClose, onEnter, token, dashboardNow }) {
     const [scoreId, setScoreId] = useState(null);
     const [tasks, setTasks] = useState([]);
     const [previous, setPrevious] = useState([]);
@@ -111,17 +111,10 @@ export default function SimulationRaces({ manage, onClose, onEnter, token }) {
         }
     }, [token, id]);
     useEffect(() => {
-        const invalidate = () => { generation.current++; };
+        // Dashboard also advances this clock when the tab becomes visible.
         void refresh();
-        const visible = () => { if (!document.hidden) void refresh(); };
-        const timer = setInterval(visible, 30000);
-        document.addEventListener('visibilitychange', visible);
-        return () => {
-            invalidate();
-            clearInterval(timer);
-            document.removeEventListener('visibilitychange', visible);
-        };
-    }, [refresh, id]);
+        return () => { generation.current++; };
+    }, [refresh, dashboardNow]);
     useEffect(() => {
         if (!race) return;
         const timer = setInterval(() => {
