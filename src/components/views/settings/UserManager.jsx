@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { ChevronRight, Copy, ListChecks, Eye, EyeOff, FolderPlus, KeyRound, Search, SlidersHorizontal, Trash2, UserPlus, Users, X } from 'lucide-react';
 import SettingsPageHeader from './SettingsPageHeader';
 import { PRIMARY_BTN, GLASS_INPUT } from '../../../constants/config';
@@ -16,10 +16,16 @@ import CreateGroupDialog from './CreateGroupDialog';
 import BulkUserManager, { BulkSelectControls } from './BulkUserManager';
 import UserDirectoryFilters from './UserDirectoryFilters';
 import { useBulkSelection } from './useBulkSelection';
+import { useLayoutMotion } from '../../../hooks/useLayoutMotion';
 
 const EMPTY_IDS = new Set();
 const EMPTY_FILTERS = {};
-const CARET_SPACER = <span aria-hidden="true" className="user-class-caret user-class-caret--empty" />;
+// Blocks that slide to their new place when batch mode, filters, a class or a row's actions open or close.
+const MOTION_TARGETS = [
+    '.user-directory-toolbar > *', '.bulk-tray', '.bulk-tray > *', '.user-directory-list', '.user-account-head',
+    '.user-directory-list li', '.user-account-identity > *', '.user-student-list__head', '.user-directory-list > nav'
+].join(', ');
+const CARET_SPACER =<span aria-hidden="true" className="user-class-caret user-class-caret--empty" />;
 
 const SECONDARY_BUTTON = 'inline-flex min-h-9 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-40';
 
@@ -103,6 +109,8 @@ const UserManager = ({
     searchTerm = '', onSearchChange, onPageChange, group = 'all', onGroupChange, onRoleSwitched, onBatchDelete, allLinks, agentPlatforms, isDarkMode
 }) => {
     const cache = useUserDirectoryCache(currentUser);
+    const directoryRef = useRef(null);
+    useLayoutMotion(directoryRef, MOTION_TARGETS);
     const [locationUser, setLocationUser] = useState(null);
     const [roleSwitchUser, setRoleSwitchUser] = useState(null);
     const [groups, setGroups] = useState([]);
@@ -195,7 +203,7 @@ const UserManager = ({
     const caretColumn = visibleUsers.some(user => user.role === 'teacher' && user.studentCount != null);
 
     return (
-        <div className="user-directory animate-in fade-in duration-500" inert={Boolean(batch.action)}>
+        <div ref={directoryRef} className="user-directory animate-in fade-in duration-500" inert={Boolean(batch.action)}>
             <SettingsPageHeader icon={Users} title="用户管理"
                 description={<span role="status">{loading ? '正在读取账号…' : `${appliedSearch || filterCount ? '匹配' : '共'} ${total} 个账号`}</span>}
                 actions={<div className="flex flex-wrap items-center gap-2" inert={Boolean(batch.reading)}>
