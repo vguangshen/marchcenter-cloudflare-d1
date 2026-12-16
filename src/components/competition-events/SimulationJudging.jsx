@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { ClipboardCheck, X } from 'lucide-react';
+import { ClipboardCheck } from 'lucide-react';
 import { api } from '../../utils/api';
 import { dateLabel } from './competitionEventDisplay';
 import { confirmAction } from '../../utils/uiFeedback';
 
-function Sheet({ task, root, Overlay, close, refresh, offset }) {
+export default function SimulationJudging({ task, root, Overlay, close, refresh, offset }) {
     const [sheet, setSheet] = useState(null);
     const [values, setValues] = useState({});
     const [error, setError] = useState('');
@@ -66,30 +65,4 @@ function Sheet({ task, root, Overlay, close, refresh, offset }) {
         {!done && <footer className="sim-line"><button disabled={busy} onClick={exit}>稍后评分</button>
             <button className="primary" disabled={busy || !count || count !== sheet?.players.length} onClick={submit}>提交评分</button></footer>}
     </Overlay>;
-}
-
-export default function SimulationJudging({ tasks, root, Overlay, refresh, hidden, offset }) {
-    const [active, setActive] = useState(null);
-    const [dismissed, setDismissed] = useState([]);
-    const ready = t => t.opensAt <= Date.now() + offset;
-    const key = t => t.id + (ready(t) ? '-ready' : '-waiting');
-    const next = tasks.find(t => !dismissed.includes(key(t)));
-    function open(task) {
-        setDismissed(old => [...old, key(task)]);
-        setActive(task);
-    }
-    if (hidden) return null;
-    return <>
-        {tasks.length > 0 && <details className="sim-history"><summary><ClipboardCheck size={17}/>我的评分任务 · {tasks.length} 项</summary>
-            {tasks.map(t => <button key={t.id} onClick={() => open(t)}><b>{t.race} · {t.title}</b>
-                <span>{ready(t) ? '去评分 →' : dateLabel(t.opensAt) + ' 开放'}</span></button>)}</details>}
-        {active ? <Sheet root={root} Overlay={Overlay} task={tasks.find(t => t.id === active.id) || active} refresh={refresh}
-            offset={offset} close={() => { setActive(null); void refresh(); }}/> : next && createPortal(
-            <aside className="sim-invite" role="status">
-                <button aria-label="稍后处理评分邀请" onClick={() => setDismissed(tasks.map(key))}><X size={17}/></button>
-                <strong><ClipboardCheck size={19}/>模拟比赛评分邀请</strong>
-                <h3>{next.race}</h3><p>{next.title} · {ready(next) ? next.entered + ' 人待评分' : dateLabel(next.opensAt) + ' 开放'}</p>
-                <button onClick={() => open(next)}>{ready(next) ? '立即评分' : '查看评分安排'} →</button>
-            </aside>, document.body)}
-    </>;
 }

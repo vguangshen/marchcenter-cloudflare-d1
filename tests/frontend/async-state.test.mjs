@@ -2011,9 +2011,15 @@ test('simulation: invited student accepts, reads instructions and sees a locked 
         });
         await page.goto(origin + '/?mode=app&simulationTest=1');
         await page.addStyleTag({ path: path.resolve('src/components/competition-events/simulation.css') });
-        await page.getByRole('button', { name: /查看邀请/ }).click();
+        const dock = page.locator('.sim-dock');
+        const tab = dock.getByRole('button', { name: /打开模拟比赛通知/ });
+        assert.equal(await page.locator('.sim-banner').count(), 0);
+        await dock.getByLabel('收起比赛通知').click();
+        await tab.click();
+        await dock.getByRole('button', { name: '接受邀请', exact: true }).click();
+        await tab.click();
+        await dock.getByText('进入赛场').click();
         const modal = page.locator('.sim');
-        await modal.getByRole('button', { name: '接受邀请', exact: true }).click();
         await modal.getByText('进入模块').waitFor();
         assert.equal(await modal.getByRole('button', { name: '未开始' }).isDisabled(), true);
         assert.ok(await modal.locator('.sim-body').evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -2023,6 +2029,15 @@ test('simulation: invited student accepts, reads instructions and sees a locked 
         assert.equal(boxes[1].left - boxes[0].right, 40);
         await modal.getByText('进入模块').click();
         await modal.getByText('完成商品推广任务').waitFor();
+        const rules = modal.getByRole('list', { name: '比赛守则' });
+        assert.equal(await rules.getByRole('listitem').count(), 5);
+        await rules.getByText(/请一定在裁判宣布开始后再进行操作/).waitFor();
+        await page.setViewportSize({ width: 390, height: 820 });
+        await modal.getByRole('button', { name: '注意事项' }).click();
+        assert.equal(await page.evaluate(() => document.activeElement.textContent), '注意事项');
+        assert.ok(await modal.locator('.sim-body').evaluate(el => el.scrollWidth <= el.clientWidth));
+        await modal.getByRole('button', { name: '竞赛要求' }).click();
+        await page.setViewportSize({ width: 1280, height: 820 });
         const popup = page.context().waitForEvent('page', { timeout: 5000 });
         await modal.getByRole('button', { name: '开始', exact: true }).click();
         await (await popup).close();
@@ -2030,6 +2045,57 @@ test('simulation: invited student accepts, reads instructions and sees a locked 
             { competitionId: 11, competitionEventId: 'sim:1' });
         await modal.getByText('返回模块列表').click();
         await modal.getByText('进入模块').waitFor();
+    } finally { await page.close(); }
+});
+
+test('simulation: one notification panel restores both player and judge invitations after reload', async () => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5500);
+    try {
+        await page.addInitScript(() => {
+            const now = Date.now();
+            const modules = [{ id: 'a', title: '运营', startsAt: now - 1000, endsAt: now + 60000 }];
+            window.__simulationApi = () => ({ serverNow: Date.now(),
+                races: ['春季赛', '秋季赛'].map((title, id) => ({ title, id: 'race' + id, modules })),
+                judging: [{ id: 'judge', title: '评审', race: '邀请赛', entered: 2, opensAt: now - 1000 }]
+            });
+        });
+        await page.goto(origin + '/?mode=app&simulationTest=1');
+        const dock = page.locator('.sim-dock');
+        await dock.getByText('春季赛').waitFor();
+        assert.equal(await dock.locator('aside').count(), 1);
+        await dock.getByLabel('收起比赛通知').click();
+        await page.reload();
+        await dock.getByRole('button', { name: /打开模拟比赛通知，共 3 项/ }).click();
+        await dock.getByText('立即评分').waitFor();
+        assert.equal(await dock.getByText('接受邀请').count(), 2);
+    } finally { await page.close(); }
+});
+
+test('simulation: ignored reminder stays folded until a module opens on server time', async () => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    try {
+        await page.clock.install();
+        await page.addInitScript(() => {
+            const start = Date.now() + 3600000 + 30000;
+            window.__simulationApi = () => ({ serverNow: Date.now() + 3600000, races: [
+                { id: 'timer', title: '限时赛', acceptedAt: 1, modules: [
+                    { id: 'm1', title: '运营', startsAt: start, endsAt: start + 60000, competitionId: 11 }
+                ] }
+            ] });
+        });
+        await page.goto(origin + '/?mode=app&simulationTest=1');
+        await page.addStyleTag({ path: path.resolve('src/components/competition-events/simulation.css') });
+        const dock = page.locator('.sim-dock');
+        await dock.getByText('查看赛程').waitFor();
+        await page.clock.runFor(14000);
+        await dock.getByRole('button', { name: /打开模拟比赛通知/ }).waitFor();
+        await page.clock.fastForward(18000);
+        await dock.getByText('进入赛场').click();
+        await page.locator('.sim').getByText('进入模块').waitFor();
+        await page.getByLabel('关闭模拟比赛').click();
+        await dock.getByRole('button', { name: /打开模拟比赛通知/ }).waitFor();
     } finally { await page.close(); }
 });
 
@@ -2043,7 +2109,7 @@ test('simulation: product return restores the accepted race and opens the module
                 const serverNow = Date.now() + 3600000;
                 start ??= serverNow + 2200;
                 return { serverNow, races: [{ id: 'final', title: '跨产品联赛', acceptedAt: 1, modules: [
-                    { id: 'first', title: '实操模块', product: '实训平台', competitionId: 2, enteredAt: 1,
+                    { id: 'first', title: '实操模块', product: '财务数据分析', competitionId: 2, enteredAt: 1,
                         startsAt: start, endsAt: start + 60000, instructions: serverNow >= start ? '本场赛题说明' : '' },
                     { id: 'second', title: '理论模块', product: '理论平台', competitionId: 3,
                         startsAt: start + 60000, endsAt: start + 120000 }
@@ -2055,6 +2121,7 @@ test('simulation: product return restores the accepted race and opens the module
         await modal.getByText(/距下一场/).waitFor();
         await modal.getByText('进入模块').click();
         await modal.getByText('本场赛题说明').waitFor();
+        await modal.getByText(/文档上传时如有问题/).waitFor();
         await modal.getByRole('button', { name: '继续' }).waitFor();
         await modal.getByLabel('关闭模拟比赛').click();
         const params = new URL(page.url()).searchParams;

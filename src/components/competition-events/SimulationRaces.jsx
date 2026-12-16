@@ -1,4 +1,5 @@
 import { Spinner } from './CompetitionWait';
+import SimulationDock from './SimulationDock';
 import SimulationJudging from './SimulationJudging';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -8,6 +9,7 @@ import { api } from '../../utils/api';
 import { dateLabel } from './competitionEventDisplay';
 import SimulationBoard from './SimulationBoard';
 import SimulationManager from './SimulationManager';
+import rules from './simulationRules.json';
 
 const ROOT = '/competition-events/simulations';
 const icons = [Monitor, Layers3, Rocket, Trophy, Flag];
@@ -36,6 +38,34 @@ function countdown(ms) {
         .map(n => String(n).padStart(2, '0')).join(':');
 }
 
+// QT100103 module_task_detail has three variants of 注意事项.
+function ModuleGuide({ item }) {
+    const requirements = useRef(null);
+    const notices = useRef(null);
+    const variant = Object.keys(rules).find(name => item.title.includes(name) || item.product?.includes(name));
+    const lines = rules[variant] ?? rules['财务共享业务处理'];
+    function jump(ref) {
+        ref.current.focus({ preventScroll: true });
+        ref.current.scrollIntoView({ block: 'start' });
+    }
+    return <div className="sim-guide">
+        <nav aria-label="入场说明目录">
+            <button type="button" onClick={() => jump(requirements)}>竞赛要求</button>
+            <button type="button" onClick={() => jump(notices)}>注意事项</button>
+        </nav>
+        <div>
+            <h4 ref={requirements} tabIndex={-1}>竞赛要求</h4>
+            <p><b>竞赛时间（北京时间）</b>　{dateLabel(item.startsAt)} 至 {dateLabel(item.endsAt)}</p>
+            <p><b>任务说明</b></p>
+            <p>{item.instructions || '请按产品内的任务要求完成比赛。'}</p>
+            <h4 ref={notices} tabIndex={-1}>注意事项</h4>
+            <div role="list" aria-label="比赛守则">
+                {lines.map(line => <p role="listitem" key={line}>{line}</p>)}
+            </div>
+        </div>
+    </div>;
+}
+
 function Arena({ race, now, busy, enter, accept, error, showScores }) {
     const [detail, setDetail] = useState(null);
     const panel = useRef(null);
@@ -56,13 +86,13 @@ function Arena({ race, now, busy, enter, accept, error, showScores }) {
                 : Number.isFinite(next) ? '距下一场 ' + countdown(next - now) : '比赛已结束'}</strong>
         </div>
         {error && <p role="alert">{error}</p>}
-        {!race.acceptedAt && <div className="sim-line sim-invite"><b>接受邀请后，可在规定时间内进入各模块。</b>
+        {!race.acceptedAt && <div className="sim-line sim-accept"><b>接受邀请后，可在规定时间内进入各模块。</b>
             <button className="primary" disabled={busy || (!active.length && !Number.isFinite(next))} onClick={accept}>接受邀请</button></div>}
         {available(selected) ? <article className="sim-panel sim-detail">
             <div className="sim-line"><h3>{selected.title}</h3>
                 <button onClick={() => setDetail(null)}><ArrowLeft size={15} />返回模块列表</button></div>
-            <small>{selected.product} · {dateLabel(selected.startsAt)} 至 {dateLabel(selected.endsAt)}</small>
-            <h4>任务说明</h4><p>{selected.instructions || '请按产品内的任务要求完成比赛。'}</p>
+            {selected.product !== selected.title && <small>{selected.product}</small>}
+            <ModuleGuide item={selected}/>
             <footer className="sim-line"><b>距本模块结束 {countdown(selected.endsAt - now)}</b>
                 <button className="primary" aria-busy={busy} disabled={busy} onClick={() => enter(selected)}>
                     {busy ? <><Spinner/>正在进入…</> : <>{selected.enteredAt ? '继续' : '开始'}<ArrowRight size={16} /></>}</button></footer>
@@ -82,8 +112,9 @@ function Arena({ race, now, busy, enter, accept, error, showScores }) {
     </div>;
 }
 
-export default function SimulationRaces({ manage, onClose, onEnter, token, dashboardNow }) {
+export default function SimulationRaces({ userId, manage, onClose, onEnter, token, dashboardNow }) {
     const [scoreId, setScoreId] = useState(null);
+    const [judging, setJudging] = useState(null);
     const [tasks, setTasks] = useState([]);
     const [previous, setPrevious] = useState([]);
     const [races, setRaces] = useState([]);
@@ -118,16 +149,14 @@ export default function SimulationRaces({ manage, onClose, onEnter, token, dashb
         return invalidate;
     }, [refresh, dashboardNow]);
     useEffect(() => {
-        if (!race) return;
-        const timer = setInterval(() => {
-            const time = Date.now() + offset.current;
-            setNow(time);
-        }, 1000);
-        const boundary = Math.min(...race.modules.flatMap(m => [m.startsAt, m.endsAt]).filter(t => t > Date.now() + offset.current));
-        const delay = boundary - Date.now() - offset.current;
+        if (!races.length && !tasks.length) return;
+        const timer = setInterval(() => setNow(Date.now() + offset.current), 1000);
+        const time = Date.now() + offset.current;
+        const times = [...races.flatMap(r => r.modules.flatMap(m => [m.startsAt, m.endsAt])), ...tasks.map(t => t.opensAt)];
+        const delay = Math.min(...times.filter(t => t > time)) - time;
         const sync = delay < 2147483000 ? setTimeout(refresh, delay + 150) : null;
         return () => { clearInterval(timer); clearTimeout(sync); };
-    }, [race, refresh]);
+    }, [races, tasks, refresh]);
     function close() {
         if (busy) return;
         setId(null);
@@ -148,12 +177,12 @@ export default function SimulationRaces({ manage, onClose, onEnter, token, dashb
         finally { setBusy(false); }
     }
     return <>
-        <SimulationJudging tasks={tasks} root={ROOT} Overlay={Overlay} refresh={refresh} offset={offset.current} hidden={!!(manage || id || scoreId)}/>
-        {races.map(item => <button className="sim-banner" key={item.id} onClick={() => { setError(''); setId(item.id); }}>
-            <Flag size={19} /><span>{item.acceptedAt ? '模拟比赛' : '模拟比赛邀请'}</span>
-            <b>{item.title}</b><span>{item.modules.length} 个模块</span>
-            <strong>{item.acceptedAt ? '进入赛场' : '查看邀请'} →</strong>
-        </button>)}
+        <SimulationDock races={races} tasks={tasks} now={now} userId={userId} root={ROOT} refresh={refresh}
+            hidden={!!(manage || id || scoreId || judging)} openTask={setJudging}
+            openRace={raceId => { setError(''); setId(raceId); }}/>
+        {judging && !manage && !id && !scoreId && <SimulationJudging root={ROOT} Overlay={Overlay}
+            task={tasks.find(t => t.id === judging.id) || judging} refresh={refresh}
+            offset={offset.current} close={() => { setJudging(null); void refresh(); }}/>}
         {previous.length > 0 && <details className="sim-history">
             <summary><Trophy size={17}/>模拟比赛成绩 · 最近 {previous.length} 场</summary>
             {previous.map(item => <button key={item.id} onClick={() => setScoreId(item.id)}>

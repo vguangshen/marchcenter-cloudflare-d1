@@ -1209,7 +1209,7 @@ export default function Dashboard({ auth, site, appearance }) {
                                 )}
                             </header>
                             {authStatus === 'authenticated' && token && <Suspense fallback={null}>
-                                <SimulationRaces key={currentUserId} token={token} dashboardNow={dashboardNow}
+                                <SimulationRaces key={currentUserId} userId={currentUserId} token={token} dashboardNow={dashboardNow}
                                     manage={currentUserRole === 'super_admin' && simulationManager === currentUserId}
                                     onClose={() => setSimulationManager(null)}
                                     onEnter={module => handleOpenCompetition({ id: module.competitionId, title: module.title },
