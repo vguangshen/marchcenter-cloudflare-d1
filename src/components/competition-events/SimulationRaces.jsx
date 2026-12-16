@@ -112,8 +112,9 @@ export default function SimulationRaces({ manage, onClose, onEnter, token, dashb
     }, [token, id]);
     useEffect(() => {
         // Dashboard also advances this clock when the tab becomes visible.
+        const invalidate = () => { generation.current++; };
         void refresh();
-        return () => { generation.current++; };
+        return invalidate;
     }, [refresh, dashboardNow]);
     useEffect(() => {
         if (!race) return;
