@@ -7,6 +7,7 @@ import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { useModalSizeTransition } from '../../hooks/useModalSizeTransition';
 import ModulePermissionSelector, { BatchPermissionTimeEditor } from './ModulePermissionSelector';
 import { applySelectedTimeRules, clearSelectedTimeRules, getPermissionCounts, permissionRulesForSave } from '../../utils/permissionTime';
+import { adminGroupDefault, groupLabel } from '../views/settings/groupLabel';
 
 const ROLE_LABELS = { admin: '管理员', teacher: '教师', student: '学生' };
 const ROLE_OPTIONS = {
@@ -57,7 +58,7 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
     const groupName = choice => {
         if (choice === 'direct') return '超级管理员直属';
         const found = adminGroups.find(group => String(group.id) === choice);
-        return found?.kind === 'custom' ? found.name : `${found?.username || '管理员'} 的组`;
+        return found ? groupLabel(found) : adminGroupDefault();
     };
     const teacherGroupIsCustom = teacherGroup.startsWith('g');
 
@@ -278,7 +279,7 @@ const AddUserModal = ({ isOpen, onClose, onAdd, currentUser, classes = [], allLi
                                 value={selectedRole === 'teacher' ? teacherGroup : groupChoice} onChange={event => setGroupChoice(event.target.value)}>
                                 {selectedRole === 'student' && <option value="all">全部用户组</option>}
                                 <option value="direct">超级管理员直属</option>
-                                {adminGroups.map(group => <option key={group.id} value={String(group.id)}>{group.kind === 'custom' ? group.name : `${group.username} 的组`}{group.isDisabled ? '（已禁用）' : ''}</option>)}
+                                {adminGroups.map(group => <option key={group.id} value={String(group.id)}>{groupLabel(group)}{group.isDisabled ? '（已禁用）' : ''}</option>)}
                             </select>
                             {groupsError && (
                                 <div role="alert" className="mc-alert mc-alert--warning mt-2 items-center justify-between !p-2.5 text-[11px]">

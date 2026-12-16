@@ -414,29 +414,51 @@ test('a super administrator moves selected teachers to another group and skips o
     if (Number(student.class_id) !== 1) throw new Error('student-a left its class');
 });
 
-test('a super administrator renames a standalone group and its teachers stay in it', async t => {
+test('a super administrator renames standalone and administrator groups from the group picker', async t => {
     const { harness, page } = await openUserDirectory(t, null, async db => {
         await db.run("INSERT INTO user_groups (id, name, created_by) VALUES (7, 'Group B', 1), (8, 'Taken', 1)");
         await db.run('UPDATE classes SET group_id = 7 WHERE id = 1');
+        await db.seedUser({ id: 5, username: 'manager', role: 'admin' });
     });
     page.setDefaultTimeout(10000);
     const button = name => page.getByRole('button', { name, exact: true });
-    await button('用户组：全部账号，点击切换').click();
-    await page.getByRole('option', { name: /Group B/ }).click();
-    await button('重命名').click();
-    const dialog = page.getByRole('dialog', { name: '重命名用户组' });
-    const input = dialog.getByRole('textbox');
-    await input.fill('Taken');
-    await dialog.getByRole('button', { name: '保存', exact: true }).click();
+    const renameFromPicker = async label => {
+        await page.getByRole('button', { name: /^用户组：.*点击切换$/ }).click();
+        await page.getByRole('option', { name: new RegExp(label) }).getByRole('button', { name: `重命名 ${label}` }).click();
+        return page.getByRole('dialog', { name: '重命名用户组' });
+    };
+    const save = dialog => dialog.getByRole('button', { name: '保存', exact: true }).click();
+
+    // A standalone group: duplicate names are refused, its teachers stay in it.
+    let dialog = await renameFromPicker('Group B');
+    await dialog.getByRole('textbox').fill('Taken');
+    await save(dialog);
     await page.getByText('已存在同名用户组').first().waitFor();
-    await input.fill('民政二组');
-    await dialog.getByRole('button', { name: '保存', exact: true }).click();
+    await dialog.getByRole('textbox').fill('民政二组');
+    await save(dialog);
     await dialog.waitFor({ state: 'hidden' });
-    await button('用户组：民政二组，点击切换').waitFor();
-    const [group] = await harness.rows('SELECT name FROM user_groups WHERE id = 7');
-    assert.equal(group.name, '民政二组');
-    const [teacherClass] = await harness.rows('SELECT group_id FROM classes WHERE id = 1');
-    assert.equal(Number(teacherClass.group_id), 7);
+    assert.equal((await harness.rows('SELECT name FROM user_groups WHERE id = 7'))[0].name, '民政二组');
+    assert.equal(Number((await harness.rows('SELECT group_id FROM classes WHERE id = 1'))[0].group_id), 7);
+
+    // An administrator's group gets its own name without renaming the administrator.
+    dialog = await renameFromPicker('manager 的组');
+    await dialog.getByRole('textbox').fill('民政二组');
+    await save(dialog);
+    await page.getByText('已存在同名用户组').first().waitFor();
+    await dialog.getByRole('textbox').fill('教务组');
+    await save(dialog);
+    await dialog.waitFor({ state: 'hidden' });
+    const [admin] = await harness.rows('SELECT username, group_name FROM users WHERE id = 5');
+    assert.deepEqual({ ...admin }, { username: 'manager', group_name: '教务组' });
+
+    // Leaving it empty restores the default name.
+    dialog = await renameFromPicker('教务组');
+    await dialog.getByRole('textbox').fill('');
+    await save(dialog);
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal((await harness.rows('SELECT group_name FROM users WHERE id = 5'))[0].group_name, null);
+    await button('用户组：全部账号，点击切换').click();
+    await page.getByRole('option', { name: /manager 的组/ }).waitFor();
 });
 
 test('system tools keeps the navbar geometry stable on press and across page switches', async t => {

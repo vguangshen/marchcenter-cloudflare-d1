@@ -443,7 +443,8 @@ const USER_LIST_FIELDS = `u.id, u.username, u.email, u.role, u.is_disabled, u.cr
     u.device_info, u.class_id, c.name AS class_name, c.teacher_user_id AS class_teacher_id,
     c.created_by AS group_owner_id, c.group_id AS custom_group_id,
     (SELECT g.name FROM user_groups g WHERE g.id = c.group_id) AS custom_group_name,
-    (SELECT owner.username FROM users owner WHERE owner.id = c.created_by AND owner.role = 'admin') AS group_owner_name`;
+    (SELECT owner.username FROM users owner WHERE owner.id = c.created_by AND owner.role = 'admin') AS group_owner_name,
+    (SELECT owner.group_name FROM users owner WHERE owner.id = c.created_by AND owner.role = 'admin') AS admin_group_name`;
 const USER_LIST_FROM = 'FROM users u LEFT JOIN classes c ON c.id = u.class_id';
 const USER_ACTIVITY_ORDER = 'COALESCE(u.last_seen_at, u.last_login_at) DESC, u.id DESC';
 
@@ -623,7 +624,7 @@ router.get('/groups', authMiddleware, userManagerOnly, async (req, res) => {
         const counts = `SUM(CASE WHEN u.role = 'teacher' THEN 1 ELSE 0 END) AS teacherCount,
                         SUM(CASE WHEN u.role IN ('student', 'user') THEN 1 ELSE 0 END) AS studentCount`;
         const [[admins], [owned], [direct], [customGroups], [customCounts]] = await Promise.all([
-            pool.query(`SELECT id, username, email, is_disabled FROM users WHERE role = 'admin' ${superAdmin ? '' : 'AND id = ?'}
+            pool.query(`SELECT id, username, email, is_disabled, group_name FROM users WHERE role = 'admin' ${superAdmin ? '' : 'AND id = ?'}
                         ORDER BY username COLLATE NOCASE, id`, superAdmin ? [] : [actor.id]),
             pool.query(`SELECT owner_class.created_by AS ownerId, ${counts}
                         FROM users u JOIN classes owner_class ON owner_class.id = u.class_id
@@ -638,7 +639,7 @@ router.get('/groups', authMiddleware, userManagerOnly, async (req, res) => {
         const byCustom = new Map(customCounts.map(row => [Number(row.groupId), row]));
         const byOwner = new Map(owned.map(row => [Number(row.ownerId), row]));
         const groups = admins.map(admin => ({
-            id: Number(admin.id), username: admin.username, email: admin.email, isDisabled: Boolean(admin.is_disabled),
+            id: Number(admin.id), username: admin.username, name: admin.group_name || null, email: admin.email, isDisabled: Boolean(admin.is_disabled),
             teacherCount: Number(byOwner.get(Number(admin.id))?.teacherCount || 0),
             studentCount: Number(byOwner.get(Number(admin.id))?.studentCount || 0)
         }));
@@ -669,6 +670,7 @@ router.post('/groups', authMiddleware, adminOnly, async (req, res) => {
         const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
         if (!name) throw httpError('请输入用户组名称');
         if (name.length > 30) throw httpError('用户组名称不能超过 30 个字符');
+        if (await groupNameTaken(name)) throw httpError('已存在同名用户组', 409);
         let insertedId;
         try {
             await pool.query('INSERT INTO user_groups (name, created_by) VALUES (?, ?)', [name, req.user.id]);
@@ -684,23 +686,40 @@ router.post('/groups', authMiddleware, adminOnly, async (req, res) => {
     }
 });
 
-// Rename a standalone group (super administrator only). Teachers stay in it.
+/** Whether another standalone group or administrator group already uses this name. */
+async function groupNameTaken(name, { customId = null, adminId = null } = {}) {
+    const [[taken]] = await pool.query(
+        `SELECT 1 AS taken FROM user_groups WHERE name = ? COLLATE NOCASE AND id IS NOT ?
+         UNION ALL SELECT 1 FROM users WHERE role = 'admin' AND group_name = ? COLLATE NOCASE AND id IS NOT ? LIMIT 1`,
+        [name, customId, name, adminId]);
+    return Boolean(taken);
+}
+
+/**
+ * Rename a group (super administrator only). "g12" renames a standalone
+ * group; an administrator's id renames that administrator's group, and an
+ * empty name restores its default "<username> 的组". Members stay in place.
+ */
 router.patch('/groups/:id', authMiddleware, adminOnly, async (req, res) => {
     try {
         const groupId = customGroupRef(req.params.id);
-        if (!groupId) throw httpError('用户组参数无效');
+        const adminId = groupId ? null : Number(req.params.id);
+        if (!groupId && !isPositiveId(adminId)) throw httpError('用户组参数无效');
         const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
-        if (!name) throw httpError('请输入用户组名称');
+        if (!name && groupId) throw httpError('请输入用户组名称');
         if (name.length > 30) throw httpError('用户组名称不能超过 30 个字符');
+        if (name && await groupNameTaken(name, { customId: groupId, adminId })) throw httpError('已存在同名用户组', 409);
         let result;
         try {
-            result = await pool.query('UPDATE user_groups SET name = ? WHERE id = ?', [name, groupId]);
+            result = groupId
+                ? await pool.query('UPDATE user_groups SET name = ? WHERE id = ?', [name, groupId])
+                : await pool.query("UPDATE users SET group_name = ? WHERE id = ? AND role = 'admin'", [name || null, adminId]);
         } catch (error) {
             if (/UNIQUE/i.test(error.message || '')) throw httpError('已存在同名用户组', 409);
             throw error;
         }
         if (!result[0]?.affectedRows) throw httpError('用户组不存在', 404);
-        res.json({ success: true, group: { id: `g${groupId}`, kind: 'custom', name } });
+        res.json({ success: true, group: groupId ? { id: `g${groupId}`, kind: 'custom', name } : { id: adminId, name: name || null } });
     } catch (err) {
         if (!err.status) console.error(err);
         res.status(err.status || 500).json({ error: err.message || '重命名用户组失败' });

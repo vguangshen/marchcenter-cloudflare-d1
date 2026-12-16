@@ -11,7 +11,7 @@ const ROLE_OPTIONS = [
     { value: 'teacher', label: '教师', icon: Presentation, description: '拥有自己的班级，可创建学生并向下分配模块。' },
     { value: 'admin', label: '管理员', icon: ShieldCheck, description: '管理自己创建的教师和学生，按白名单使用模块。' }
 ];
-const groupLabel = group => group.kind === 'custom' ? group.name : `${group.username} 的组`;
+import { groupLabel } from './groupLabel';
 const classLabel = item => item.teacherUsername && item.teacherUsername !== item.name ? `${item.name}（${item.teacherUsername}）` : item.name;
 
 function BatchReview({ targets, role, destination, acknowledged, onAcknowledge, disabled }) {

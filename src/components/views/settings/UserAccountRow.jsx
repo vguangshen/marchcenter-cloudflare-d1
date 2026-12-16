@@ -3,6 +3,7 @@ import { Ban, CalendarPlus, Check, CheckCircle2, ChevronDown, Clock3, KeyRound, 
 import ClassPicker from './ClassPicker';
 import { formatDay, formatFullTime, formatRelativeTime, parseServerTime } from './userTime';
 import { canManageUser } from './userBatch';
+import { accountGroupLabel } from './groupLabel';
 
 const ROLE_META = {
     super_admin: { label: '超级管理员', avatar: 'from-amber-400 to-amber-600', badge: 'border-amber-200 bg-amber-50 text-amber-700' },
@@ -73,8 +74,8 @@ export default function UserAccountRow({ user, currentUser, classes, onLocation,
                             </span>
                             <span className={`role-badge role-badge-${user.role} whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[11px] font-bold leading-tight ${role.badge}`}>{role.label}</span>
                             {showGroup && user.role === 'teacher' && (user.custom_group_name || user.group_owner_name) && (
-                                <span className="user-group-chip" title={user.custom_group_name ? `属于用户组 ${user.custom_group_name}` : `属于管理员 ${user.group_owner_name} 的用户组`}>
-                                    <UsersRound className="h-3 w-3" aria-hidden="true" />{user.custom_group_name || `${user.group_owner_name} 的组`}
+                                <span className="user-group-chip" title={user.custom_group_name ? `属于用户组 ${user.custom_group_name}` : `属于管理员 ${user.group_owner_name} 的用户组「${accountGroupLabel(user)}」`}>
+                                    <UsersRound className="h-3 w-3" aria-hidden="true" />{accountGroupLabel(user)}
                                 </span>
                             )}
                         </div>

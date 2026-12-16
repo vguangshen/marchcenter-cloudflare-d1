@@ -435,3 +435,20 @@
     .bulk-action svg { display: none; }
     .bulk-summary { column-gap: .5rem; }
 }
+
+/* Rename button right after a group's name in the group picker. */
+.user-group-rename {
+    display: inline-grid;
+    place-items: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    margin: -0.25rem 0 -0.25rem 0.25rem;
+    vertical-align: middle;
+    border-radius: 0.4rem;
+    color: #94a3b8;
+    opacity: .7;
+    transition: opacity .15s, color .15s, background-color .15s;
+}
+.user-group-option.is-active .user-group-rename { opacity: 1; }
+.user-group-rename:hover { background: color-mix(in srgb, var(--color-indigo-500, #6366f1) 14%, transparent); color: var(--color-indigo-600, #4f46e5); opacity: 1; }
+.dark .user-group-rename:hover { color: var(--color-indigo-200, #c7d2fe); }

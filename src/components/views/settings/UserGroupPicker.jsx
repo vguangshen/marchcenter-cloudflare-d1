@@ -1,18 +1,12 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Crown, Folder, Layers, Search, ShieldCheck, UsersRound } from 'lucide-react';
+import { Check, ChevronDown, Crown, Folder, Layers, PencilLine, Search, ShieldCheck, UsersRound } from 'lucide-react';
 import WindowTransition from '../../feedback/WindowTransition';
+import { canRenameGroup, groupLabel } from './groupLabel';
 
 const PANEL_GAP = 6;
 const PANEL_MAX_HEIGHT = 360;
 const SEARCH_THRESHOLD = 6;
-
-function groupLabel(group) {
-    if (group.id === 'all') return '全部账号';
-    if (group.id === 'direct') return '超级管理员直属';
-    if (group.kind === 'custom') return group.name;
-    return `${group.username} 的组`;
-}
 
 function GroupIcon({ id }) {
     const Icon = id === 'all' ? Layers : id === 'direct' ? Crown : String(id).startsWith('g') ? Folder : UsersRound;
@@ -30,7 +24,7 @@ function counts(group) {
  * many groups never stretch the page. An administrator sees a summary of its
  * own group instead.
  */
-export default function UserGroupPicker({ groups, selected, onSelect, isSuperAdmin }) {
+export default function UserGroupPicker({ groups, selected, onSelect, isSuperAdmin, onRename }) {
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState('');
     const [active, setActive] = useState(0);
@@ -47,7 +41,7 @@ export default function UserGroupPicker({ groups, selected, onSelect, isSuperAdm
     const filtered = useMemo(() => {
         const text = query.trim().toLowerCase();
         if (!text) return options;
-        return options.filter(group => `${groupLabel(group)} ${group.email || ''}`.toLowerCase().includes(text));
+        return options.filter(group => `${groupLabel(group)} ${group.username || ''} ${group.email || ''}`.toLowerCase().includes(text));
     }, [options, query]);
 
     const close = useCallback((restoreFocus = true) => {
@@ -128,8 +122,14 @@ export default function UserGroupPicker({ groups, selected, onSelect, isSuperAdm
         close();
     };
 
+    const rename = group => {
+        close(false);
+        onRename(group);
+    };
+
     const onKeyDown = event => {
         if (event.key === 'Escape') { event.preventDefault(); close(); return; }
+        if (event.key === 'F2' && onRename && filtered[active] && canRenameGroup(filtered[active])) { event.preventDefault(); rename(filtered[active]); return; }
         if (event.key === 'Tab') { close(false); return; }
         if (!filtered.length) return;
         if (event.key === 'ArrowDown') { event.preventDefault(); setActive(index => (index + 1) % filtered.length); }
@@ -211,6 +211,13 @@ export default function UserGroupPicker({ groups, selected, onSelect, isSuperAdm
                                         <span className="min-w-0 flex-1">
                                             <span className="class-picker-option-name">
                                                 {groupLabel(group)}
+                                                {onRename && canRenameGroup(group) && (
+                                                    <button type="button" tabIndex={-1} className="user-group-rename"
+                                                        aria-label={`重命名 ${groupLabel(group)}`} title="重命名（F2）"
+                                                        onClick={event => { event.stopPropagation(); rename(group); }}>
+                                                        <PencilLine aria-hidden="true" className="h-3.5 w-3.5" />
+                                                    </button>
+                                                )}
                                                 {group.isDisabled && <span className="ml-1 text-[11px] font-bold text-red-500">已禁用</span>}
                                             </span>
                                             <span className="class-picker-option-meta">{counts(group)}</span>

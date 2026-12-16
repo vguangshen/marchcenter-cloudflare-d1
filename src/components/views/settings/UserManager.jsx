@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { ChevronRight, Copy, ListChecks, Eye, EyeOff, FolderPen, FolderPlus, KeyRound, Search, SlidersHorizontal, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { ChevronRight, Copy, ListChecks, Eye, EyeOff, FolderPlus, KeyRound, Search, SlidersHorizontal, Trash2, UserPlus, Users, X } from 'lucide-react';
 import SettingsPageHeader from './SettingsPageHeader';
 import { PRIMARY_BTN, GLASS_INPUT } from '../../../constants/config';
 import { api } from '../../../utils/api';
@@ -114,6 +114,8 @@ const UserManager = ({
     const [locationUser, setLocationUser] = useState(null);
     const [roleSwitchUser, setRoleSwitchUser] = useState(null);
     const [groups, setGroups] = useState([]);
+    // Bumped after a rename so a group list requested before it can't overwrite the new name.
+    const [groupsVersion, setGroupsVersion] = useState(0);
     const [creatingGroup, setCreatingGroup] = useState(false);
     const [renamingGroup, setRenamingGroup] = useState(null);
     const trayId = useId();
@@ -133,7 +135,7 @@ const UserManager = ({
             .then(data => setGroups(data.groups || []))
             .catch(() => {});
         return () => controller.abort();
-    }, [showsGroups, listRevision]);
+    }, [showsGroups, listRevision, groupsVersion]);
     const selectedCustomGroup = isSuperAdmin ? groups.find(item => item.kind === 'custom' && String(item.id) === String(group)) : null;
     const deleteCustomGroup = async () => {
         if (!selectedCustomGroup) return;
@@ -214,11 +216,6 @@ const UserManager = ({
                         </button>
                     )}
                     {selectedCustomGroup && (
-                        <button type="button" onClick={() => setRenamingGroup(selectedCustomGroup)} className="user-toolbar-btn border border-slate-200 bg-white text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600">
-                            <FolderPen className="h-4 w-4" aria-hidden="true" />重命名
-                        </button>
-                    )}
-                    {selectedCustomGroup && (
                         <button type="button" onClick={deleteCustomGroup} className="user-toolbar-btn border border-slate-200 bg-white text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600" title="只能删除没有教师的用户组">
                             <Trash2 className="h-4 w-4" aria-hidden="true" />删除此组
                         </button>
@@ -233,7 +230,8 @@ const UserManager = ({
                     <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-400" />
                     <input type="search" placeholder="搜索用户名、邮箱或 IP" className={`h-10 w-full rounded-xl pl-9 pr-3 text-sm ${GLASS_INPUT}`} value={searchTerm} onChange={e => onSearchChange(e.target.value)} />
                 </label>
-                {showsGroups && <UserGroupPicker groups={groups} selected={group} onSelect={onGroupChange} isSuperAdmin={isSuperAdmin} />}
+                {showsGroups && <UserGroupPicker groups={groups} selected={group} onSelect={onGroupChange} isSuperAdmin={isSuperAdmin}
+                    onRename={isSuperAdmin ? setRenamingGroup : undefined} />}
                 {onFiltersChange && <button type="button" className="user-toolbar-btn user-filter-trigger" aria-expanded={filtersOpen}
                     data-active={filterCount > 0 || undefined} onClick={() => setFiltersOpen(value => !value)}>
                     <SlidersHorizontal size={16} aria-hidden="true" />筛选{filterCount > 0 && <span>{filterCount}</span>}
@@ -290,6 +288,7 @@ const UserManager = ({
                 <CreateGroupDialog group={renamingGroup} onClose={() => setRenamingGroup(null)}
                     onRenamed={renamed => {
                         setGroups(items => items.map(item => item.id === renamed.id ? { ...item, name: renamed.name } : item));
+                        setGroupsVersion(version => version + 1);
                         // Teacher rows show the group name too; reload them.
                         onRoleSwitched?.();
                     }} />

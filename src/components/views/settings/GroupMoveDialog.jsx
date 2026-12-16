@@ -4,7 +4,7 @@ import { useModalAccessibility } from '../../../hooks/useModalAccessibility';
 import AccountReviewList from './AccountReviewList';
 import { actionTargets } from './userBatch';
 
-const groupLabel = group => group.id === 'direct' ? '超级管理员直属' : group.kind === 'custom' ? group.name : `${group.username} 的组`;
+import { groupLabel } from './groupLabel';
 
 /**
  * Move the selected teachers, with their classes and students, to one group.
