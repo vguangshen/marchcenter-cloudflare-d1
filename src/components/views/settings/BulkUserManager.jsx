@@ -1,8 +1,9 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Ban, Check, CheckCircle2, KeyRound, Minus, ShieldCheck, Trash2, UserCog, X } from 'lucide-react';
+import { Ban, Check, CheckCircle2, FolderInput, KeyRound, Minus, ShieldCheck, Trash2, UserCog, X } from 'lucide-react';
 import AccountReviewList from './AccountReviewList';
 import RoleSwitchDialog from './RoleSwitchDialog';
+import GroupMoveDialog from './GroupMoveDialog';
 import WindowTransition from '../../feedback/WindowTransition';
 import { useModalAccessibility } from '../../../hooks/useModalAccessibility';
 import { notify } from '../../../utils/uiFeedback';
@@ -15,6 +16,7 @@ const actions = {
     enable: { label: '启用', icon: CheckCircle2, note: '启用后，账号可重新登录并使用原有权限。' },
     disable: { label: '禁用', icon: Ban, note: '禁用后，用户将无法登录。已有权限会保留，之后可以重新启用。' },
     role: { label: '切换身份', icon: UserCog },
+    group: { label: '转移用户组', icon: FolderInput },
     reset: { label: '重置密码', icon: KeyRound, note: '将采用与单个账号相同的重置规则。旧登录按当前会话策略撤销，用户需在规定期限内修改密码。' },
     delete: { label: '删除', icon: Trash2, note: '将永久删除账号和关联数据，无法恢复。教师班级仍有学生时，请先转移或删除学生。' }
 };
@@ -116,7 +118,10 @@ export default function BulkUserManager({ list, currentUser, classes, groups,
     const close = () => { if (!busy) { setAction(''); setError(''); } };
     const submit = async payload => {
         if (busy) return;
-        const targets = actionTargets(selected, action, payload.role);
+        const targets = action === 'group'
+            ? actionTargets(selected, action, payload.groupKey, groups)
+            : actionTargets(selected, action, payload.role);
+        if (action === 'group') payload = payload.request;
         if (!targets.length) return;
         setError('');
         setProgress('正在提交…');
@@ -142,6 +147,7 @@ export default function BulkUserManager({ list, currentUser, classes, groups,
     };
     const dialogProps = { busy, progress, error, onClose: close };
     const disabledCount = selected.filter(user => user.is_disabled).length;
+    const teacherCount = selected.filter(user => user.role === 'teacher').length;
     return (
         <div id={id} className="bulk-tray">
             <div className="bulk-summary">
@@ -155,8 +161,9 @@ export default function BulkUserManager({ list, currentUser, classes, groups,
             </div>
             <div className="bulk-actions" role="group" aria-label="批量管理操作">
                 {Object.entries(actions).map(([key, { label, icon: Icon }]) => {
-                    if (key === 'role' && !superAdmin) return null;
-                    const disabled = Boolean(reading) || !selected.length || (key === 'disable' && disabledCount === selected.length) || (key === 'enable' && !disabledCount);
+                    if ((key === 'role' || key === 'group') && !superAdmin) return null;
+                    const disabled = Boolean(reading) || !selected.length || (key === 'disable' && disabledCount === selected.length) || (key === 'enable' && !disabledCount)
+                        || (key === 'group' && !teacherCount);
                     return <button key={key} type="button" className={`bulk-action bulk-action--${key}`} onClick={() => setAction(key)} disabled={disabled}>
                         <Icon size={15} aria-hidden="true" />{label}
                     </button>;
@@ -174,7 +181,10 @@ export default function BulkUserManager({ list, currentUser, classes, groups,
                 <WindowTransition>{action === 'role' && superAdmin && (
                     <RoleSwitchDialog users={selected} classes={classes} groups={groups} onBatchSubmit={submit} {...dialogProps} />
                 )}</WindowTransition>
-                <WindowTransition>{action && !['permissions', 'role', 'review'].includes(action) && (
+                <WindowTransition>{action === 'group' && superAdmin && (
+                    <GroupMoveDialog users={selected} groups={groups} onSubmit={submit} {...dialogProps} />
+                )}</WindowTransition>
+                <WindowTransition>{action && !['permissions', 'role', 'group', 'review'].includes(action) && (
                     <ConfirmBatch action={action} selected={selected} onSubmit={submit} {...dialogProps} />
                 )}</WindowTransition>
             </div>, document.body)}

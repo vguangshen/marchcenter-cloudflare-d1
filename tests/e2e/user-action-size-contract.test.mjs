@@ -392,6 +392,28 @@ test('an administrator can filter and adjust class access without changing hidde
     assert.equal(await button('管理 student-a').count(), 0);
 });
 
+test('a super administrator moves selected teachers to another group and skips other accounts', async t => {
+    const { harness, page } = await openUserDirectory(t, null, db => db.run(
+        "INSERT INTO user_groups (id, name, created_by) VALUES (7, 'Group B', 1)"));
+    page.setDefaultTimeout(10000);
+    const button = name => page.getByRole('button', { name, exact: true });
+    await button('展开 teacher-a 的学生，2 名学生').click();
+    await button('批量操作').click();
+    await page.getByRole('checkbox', { name: '选择 teacher-a', exact: true }).check();
+    await page.getByRole('checkbox', { name: '选择 student-a', exact: true }).check();
+    await page.getByText('已选 2 个账号', { exact: true }).waitFor();
+    await button('转移用户组').click();
+    const dialog = page.getByRole('dialog', { name: '批量转移用户组' });
+    await dialog.getByRole('combobox', { name: '目标用户组' }).selectOption({ label: 'Group B' });
+    await dialog.getByText('将转移 1 名教师及其 2 名学生，跳过 1 个非教师账号', { exact: true }).waitFor();
+    await dialog.getByRole('button', { name: '确认转移 (1)' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    const [moved] = await harness.rows('SELECT group_id FROM classes WHERE teacher_user_id = 2');
+    if (Number(moved.group_id) !== 7) throw new Error(`teacher-a class is in group ${moved.group_id}, expected 7`);
+    const [student] = await harness.rows('SELECT class_id FROM users WHERE id = 3');
+    if (Number(student.class_id) !== 1) throw new Error('student-a left its class');
+});
+
 test('system tools keeps the navbar geometry stable on press and across page switches', async t => {
     const { page } = await openUserDirectory(t);
     const snapshot = () => page.evaluate(() => [

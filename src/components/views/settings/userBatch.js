@@ -9,8 +9,21 @@ export function canManageUser(actor, user) {
 
 export const roleOf = user => user.role === 'user' ? 'student' : user.role;
 
-export function actionTargets(users, action, role) {
-    if (action === 'role') return users.filter(user => roleOf(user) !== role);
+/**
+ * The group a teacher belongs to, as the group picker names it: "g12" for a
+ * standalone group, the administrator's id for an administrator's group, or
+ * "direct" when the super administrator manages it directly.
+ */
+export function teacherGroupKey(user, groups = []) {
+    if (user.custom_group_id) return `g${user.custom_group_id}`;
+    const owner = String(user.group_owner_id ?? '');
+    return groups.some(group => group.kind !== 'custom' && group.id !== 'direct' && String(group.id) === owner) ? owner : 'direct';
+}
+
+// `option` is the new role for "role", or the destination group key for "group".
+export function actionTargets(users, action, option, groups) {
+    if (action === 'role') return users.filter(user => roleOf(user) !== option);
+    if (action === 'group') return users.filter(user => user.role === 'teacher' && (!option || teacherGroupKey(user, groups) !== option));
     if (action === 'disable') return users.filter(user => !user.is_disabled);
     if (action === 'enable') return users.filter(user => user.is_disabled);
     return users;
@@ -23,7 +36,9 @@ export async function performUserBatch({ targets, action, payload, onBatchDelete
     const completed = new Set();
     const failed = [];
     const options = { retry: 0, timeoutMs: 90_000, fallback: '批量操作失败' };
-    const size = action === 'role' ? 4 : 200;
+    // Moving a teacher to another group is a teacher-to-teacher switch on the same route.
+    const perAccount = action === 'role' || action === 'group';
+    const size = perAccount ? 4 : 200;
     let error = '';
     for (let index = 0; index < targets.length; index += size) {
         if (!isActive() || getTabToken() !== token) {
@@ -33,13 +48,13 @@ export async function performUserBatch({ targets, action, payload, onBatchDelete
         const part = targets.slice(index, index + size);
         const ids = part.map(user => user.id);
         progress(`已完成 ${completed.size} / ${targets.length} 个账号`);
-        if (action === 'role') {
+        if (perAccount) {
             const results = await Promise.allSettled(part.map(user => api.patch(`/users/${user.id}/role`, payload, options)));
             results.forEach((result, i) => {
                 if (result.status === 'fulfilled') completed.add(ids[i]);
                 else {
                     const reason = result.reason;
-                    failed.push(`${part[i].username}（${reason?.message || '身份切换失败'}）`);
+                    failed.push(`${part[i].username}（${reason?.message || (action === 'group' ? '转移失败' : '身份切换失败')}）`);
                     if (![400, 404, 409].includes(reason?.status)) error = '已暂停后续操作。';
                 }
             });

@@ -519,7 +519,7 @@ async function readUserPage(visibility, search, { pageSize, offset }, query, act
     }
     const from = `${USER_LIST_FROM} WHERE ${conditions.join(' AND ')}`;
     const fields = lightweight
-        ? 'u.id, u.username, u.email, u.role, u.is_disabled, u.class_id, c.name AS class_name, c.created_by AS group_owner_id' +
+        ? 'u.id, u.username, u.email, u.role, u.is_disabled, u.class_id, c.name AS class_name, c.created_by AS group_owner_id, c.group_id AS custom_group_id' +
             (selecting ? ', c.teacher_user_id AS teacherId' : '')
         : USER_LIST_FIELDS;
     // Activity can change between pages while an operator selects a large group.
