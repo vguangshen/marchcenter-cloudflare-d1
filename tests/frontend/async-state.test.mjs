@@ -2117,3 +2117,72 @@ test('simulation judging: bottom right invitation opens the score sheet and subm
         assert.deepEqual(await page.evaluate(() => window.ballot.scores), [{id:11,score:91.5},{id:13,score:0}]);
     } finally { await page.close(); }
 });
+
+test('simulation: two 50-point products with a Beijing start earlier today can continue', async () => {
+    const page = await browser.newPage({ viewport: { width: 1213, height: 788 }, timezoneId: 'Europe/London' });
+    page.setDefaultTimeout(5000);
+    try {
+        await page.clock.setFixedTime(new Date('2026-12-16T11:37:00Z'));
+        await page.addInitScript(() => {
+            const cards = ['网店运营', '数字营销推广'].map((title, i) => ({ id: i+1, title, category: '电商', ssoSelection: { mode: 'auto' } }));
+            window.__simulationApi = (_method, url) => {
+                if (url.endsWith('/cards')) return { cards };
+                if (url.includes('/players?')) return { players: [{id:3, username:'测试选手',role:'student'}] };
+                return { serverNow:Date.now(), races:[] };
+            };
+        });
+        await page.goto(origin + '/?mode=maintenance&simulationTest=1');
+        await page.addStyleTag({ path: path.resolve('src/components/competition-events/simulation.css') });
+        await page.getByRole('button', { name:'系统工具', exact:true }).press('ArrowDown');
+        await page.getByRole('button', { name:'模拟比赛', exact:true }).click();
+        const modal = page.locator('.sim');
+        const next = modal.getByRole('button', {name:/下一步/});
+        for (const title of ['网店运营','数字营销推广']) await modal.locator('.sim-products').getByText(title).click();
+        await modal.getByText(/请填写顶部的比赛名称/).waitFor();
+        await modal.getByLabel('比赛名称').fill('数字营销模拟赛');
+        assert.equal(await next.isEnabled(), true);
+        for (const module of await modal.locator('article').all()) {
+            await module.getByLabel('产品满分').fill('50');
+            await module.getByLabel('计入总分').fill('50');
+            await module.getByLabel('任务说明').fill('无');
+        }
+        assert.equal(await next.isEnabled(), true);
+        const second = modal.locator('article').nth(1);
+        const start = second.getByLabel('开始时间', {exact:true});
+        const end = second.getByLabel('结束时间', {exact:true});
+        const firstStart = modal.locator('article').first().getByLabel('开始时间', {exact:true});
+        const original = await firstStart.inputValue();
+        const shortcut = name => second.getByRole('button', {name,exact:true}).click();
+        await shortcut('开始时间设为现在');
+        assert.equal(await start.inputValue(), '2026-12-16T19:37');
+        await shortcut('结束时间设为现在');
+        assert.equal(await end.inputValue(), '2026-12-16T19:37');
+        assert.equal(await next.isEnabled(), false);
+        await shortcut('结束时间增加1小时');
+        assert.equal(await end.inputValue(), '2026-12-16T20:37');
+        assert.equal(await next.isEnabled(), true);
+        await shortcut('结束时间增加1小时');
+        assert.equal(await end.inputValue(), '2026-12-16T21:37');
+        await start.fill('2026-12-16T23:30');
+        await shortcut('开始时间增加1小时');
+        assert.equal(await start.inputValue(), '2026-12-17T00:30');
+        assert.equal(await firstStart.inputValue(), original);
+        await start.fill('');
+        await shortcut('开始时间增加1小时');
+        assert.equal(await start.inputValue(), '2026-12-16T20:37');
+        await end.fill('2026-12-15T22:00');
+        await modal.getByText(/模块 2 · 结束时间须晚于开始时间/).waitFor();
+        assert.equal(await next.isEnabled(), false);
+        await end.fill('2026-12-17T22:00');
+        assert.equal(await next.isEnabled(), true);
+        await start.fill('2026-12-16T06:56');
+        assert.equal(await next.isEnabled(), true, '06:56 Beijing start with tomorrow end');
+        await next.click();
+        await modal.getByText(/准备完成后立即开放/).waitFor();
+        await modal.getByRole('button', {name:/测试选手/}).click();
+        await page.evaluate(() => { window.__confirmAnswer = false; });
+        await modal.getByText('发布并邀请 1 人').click();
+        assert.equal(await page.evaluate(() => window.__confirmations.at(-1).title), '确认立即开放模块');
+        await modal.getByText(/总分 100/).waitFor();
+    } finally { await page.close(); }
+});

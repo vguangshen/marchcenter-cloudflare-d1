@@ -1,5 +1,5 @@
 import PlayerPicker from './PlayerPicker';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, Plus, Search, Trash2 } from 'lucide-react';
 import { confirmAction } from '../../utils/uiFeedback';
 import SimulationBoard from './SimulationBoard';
@@ -10,7 +10,45 @@ function localTime(timestamp) {
     return new Date(timestamp + 8 * 3600000).toISOString().slice(0, 16);
 }
 
-function ModuleEditor({ item, index, length, change, move, remove }) {
+function validationIssue(title, modules, now) {
+    if (modules.length < 2) return '请再选择 ' + (2 - modules.length) + ' 个产品';
+    if (!title.trim()) return '请填写顶部的比赛名称';
+    for (const [index, item] of modules.entries()) {
+        const prefix = '模块 ' + (index + 1) + ' · ';
+        if (!item.title.trim()) return prefix + '请填写模块名称';
+        if (item.card.ssoSelection.mode !== 'auto' && !item.ssoConfigId) return prefix + '请选择免密配置';
+        const start = beijingInstant(item.start);
+        const end = beijingInstant(item.end);
+        if (!Number.isFinite(start) || !Number.isFinite(end)) return prefix + '请填写完整的开始和结束时间';
+        if (end <= start) return prefix + '结束时间须晚于开始时间';
+        if (end <= now) return prefix + '结束时间已过，请延后结束时间';
+        if (end - start > 7 * 86400000) return prefix + '时长不能超过 7 天';
+        if (!Number.isInteger(+item.fullScore) || +item.fullScore < 1 || +item.fullScore > 100000) return prefix + '产品满分须为 1 至 100000 的整数';
+        if (!Number.isInteger(+item.points) || +item.points < 1 || +item.points > 10000) return prefix + '计入总分须为 1 至 10000 的整数';
+    }
+    return '';
+}
+
+function ModuleTime({ label, value, clockOffset, onChange }) {
+    const id = useId();
+    function shortcut(addHour) {
+        const current = Date.now() + clockOffset;
+        const selected = beijingInstant(value);
+        const base = Number.isFinite(selected) ? selected : current;
+        onChange(localTime(addHour ? base + 3600000 : current));
+    }
+    return <div className="sim-time-field">
+        <div className="sim-time-heading">
+            <label htmlFor={id}>{label}</label>
+            <button type="button" aria-label={label + '设为现在'} onClick={() => shortcut(false)}>现在</button>
+            <button type="button" aria-label={label + '增加1小时'} onClick={() => shortcut(true)}>+1小时</button>
+        </div>
+        <input id={id} type="datetime-local" value={value} onChange={e => onChange(e.target.value)}/>
+    </div>;
+}
+
+function ModuleEditor({ item, index, length, clockOffset, change, move, remove }) {
+    const now = Date.now() + clockOffset;
     const selection = item.card.ssoSelection;
     const method = selection.profile?.method || selection.profiles?.find(p => p.id === item.ssoConfigId)?.method;
     return <article className="sim-panel">
@@ -26,9 +64,11 @@ function ModuleEditor({ item, index, length, change, move, remove }) {
             <option value="">选择产品对应配置</option>{selection.profiles.map(p => <option key={p.id} value={p.id}>{p.name} · {p.method}</option>)}
         </select></label>}
         <div className="sim-times">
-            <label>开始时间<input type="datetime-local" value={item.start} onChange={e => change({ start: e.target.value })}/></label>
-            <label>结束时间<input type="datetime-local" value={item.end} onChange={e => change({ end: e.target.value })}/></label>
+            <ModuleTime label="开始时间" value={item.start} clockOffset={clockOffset} onChange={start => change({ start })}/>
+            <ModuleTime label="结束时间" value={item.end} clockOffset={clockOffset} onChange={end => change({ end })}/>
         </div>
+        {beijingInstant(item.start) <= now && beijingInstant(item.end) > now &&
+            <small>开始时间已到。发布时可确认在准备完成后立即开放，也可修改开始时间。</small>}
         <div className="sim-score-settings">
             <label>取分类型<select value={item.scoreKind} onChange={e => change({ scoreKind: e.target.value })}>
                 <option value="train">实操成绩</option>
@@ -46,6 +86,8 @@ function ModuleEditor({ item, index, length, change, move, remove }) {
 }
 
 export default function SimulationManager({ Overlay, root, onClose, token }) {
+    const [clockOffset, setClockOffset] = useState(0);
+    const now = Date.now() + clockOffset;
     const [scoreId, setScoreId] = useState(null);
     const [history, setHistory] = useState(null);
     const [cards, setCards] = useState([]);
@@ -66,7 +108,11 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
         const opts = { signal: controller.signal, retry: 0 };
         const fail = e => { if (!controller.signal.aborted) setError(e.message); };
         api.get('/competition-events/cards', opts).then(r => setCards(r.cards)).catch(fail);
-        api.get(manageUrl, opts).then(r => setHistory(r.races)).catch(fail);
+        api.get(manageUrl, opts).then(r => {
+            if (controller.signal.aborted) return;
+            if (Number.isFinite(r.serverNow)) setClockOffset(r.serverNow - Date.now());
+            setHistory(r.races);
+        }).catch(fail);
         return () => controller.abort();
     }, [manageUrl, revision]);
     function navigate(index) {
@@ -76,14 +122,13 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
         if (body.current) body.current.scrollTop = 0;
     }
     function add(card) {
-        const start = beijingInstant(modules.at(-1)?.end) || Math.ceil((Date.now() + 900000) / 900000) * 900000;
+        const start = beijingInstant(modules.at(-1)?.end) || Math.ceil((now + 900000) / 900000) * 900000;
         setModules([...modules, { card, title: card.title.slice(0, 80), instructions: '', scoreKind: 'train', fullScore: 100, points: 100, start: localTime(start), end: localTime(start + 3600000) }]);
     }
-    const ready = title.trim() && modules.length >= 2 && modules.every(item => item.title.trim()
-        && Number.isInteger(+item.fullScore) && +item.fullScore > 0 && +item.fullScore <= 100000
-        && Number.isInteger(+item.points) && +item.points > 0 && +item.points <= 10000
-        && beijingInstant(item.start) > Date.now() && beijingInstant(item.end) > beijingInstant(item.start)
-        && (item.card.ssoSelection.mode === 'auto' || item.ssoConfigId));
+    const issue = validationIssue(title, modules, now);
+    const ready = !issue;
+    const immediate = modules.filter(m => beijingInstant(m.start) <= now);
+
     async function run(action) {
         setMessage('');
         setError('');
@@ -112,9 +157,18 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
         setMessage('全部模块已就绪，邀请已发送至参赛账号首页。');
     }
     async function publish() {
+        const current = Date.now() + clockOffset;
+        const problem = validationIssue(title, modules, current);
+        if (problem) { navigate(0); throw new Error(problem); }
+        const due = modules.filter(m => beijingInstant(m.start) <= current);
+        if (due.length && !await confirmAction({
+            title: '确认立即开放模块',
+            message: due.map(m => '「' + m.title + '」').join('、') + '的开始时间已到。全部模块准备完成后将立即开放这些模块，结束时间保持不变。',
+            confirmText: '确认并发布'
+        })) return;
         const payload = { title, players: players.map(p => p.id),
             modules: modules.map(({ card, title, instructions, start, end, scoreKind, fullScore, points, ssoConfigId }) => ({
-                competitionId: card.id, title, instructions, scoreKind, fullScore: +fullScore, points: +points, startsAt: beijingInstant(start), endsAt: beijingInstant(end), ssoConfigId
+                competitionId: card.id, title, instructions, startNow: beijingInstant(start) <= current, scoreKind, fullScore: +fullScore, points: +points, startsAt: beijingInstant(start), endsAt: beijingInstant(end), ssoConfigId
             })) };
         const key = JSON.stringify(payload);
         if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() };
@@ -158,7 +212,7 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
                         </div>
                     </aside>
                     <div>{!modules.length && <div className="sim-empty"><h3>添加第一个模块</h3><p>选择 2 至 12 个产品，按比赛顺序编排。新增模块默认接续上一场，可单独调整时间。</p></div>}
-                        {modules.map((item, i) => <ModuleEditor key={item.card.id} item={item} index={i} length={modules.length}
+                        {modules.map((item, i) => <ModuleEditor key={item.card.id} item={item} clockOffset={clockOffset} index={i} length={modules.length}
                             change={patch => setModules(modules.map(m => m === item ? { ...m, ...patch } : m))}
                             remove={() => setModules(modules.filter(m => m !== item))}
                             move={delta => { const next = [...modules]; next.splice(i, 1); next.splice(i + delta, 0, item); setModules(next); }} />)}
@@ -167,7 +221,7 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
             </>}
             {step === 1 && <>
                 <div className="sim-heading"><h2>{title}</h2><small>{modules.length} 个模块 · 总分 {modules.reduce((sum, m) => sum + Number(m.points), 0)} · 北京时间</small></div>
-                {modules.map(m => <div className="sim-line" key={m.card.id}><b>{m.title} · {m.scoreKind === 'theory' ? '理论' : '实操'} {m.points} 分</b><small>{dateLabel(beijingInstant(m.start))} — {dateLabel(beijingInstant(m.end))}</small></div>)}
+                {modules.map(m => <div className="sim-line" key={m.card.id}><b>{m.title} · {m.scoreKind === 'theory' ? '理论' : '实操'} {m.points} 分</b><small>{beijingInstant(m.start) <= now ? '准备完成后立即开放' : dateLabel(beijingInstant(m.start))} — {dateLabel(beijingInstant(m.end))}</small></div>)}
                 <PlayerPicker root={root} selected={players} change={setPlayers}/>
             </>}
             {step === 2 && <>
@@ -199,8 +253,8 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
             </>}
         </div>
         <footer className="sim-line">
-            <small role="status">{busy || (step === 0 ? '已选 ' + modules.length + ' / 12 · 至少两个产品，请填写名称并选择未来时段'
-                : step === 1 ? '全部模块准备成功后，选手会在首页收到邀请。' : '入场进度仅代表已签发入口，不代表完成比赛。')}</small>
+            <small role="status">{busy || (step === 0 ? '已选 ' + modules.length + ' / 12 · ' + (issue || (immediate.length ? immediate.length + ' 个模块已到开始时间，发布前将请你确认' : '可以邀请选手了'))
+                : step === 1 ? (issue || '全部模块准备成功后，选手会在首页收到邀请。') : '入场进度仅代表已签发入口，不代表完成比赛。')}</small>
             {step === 0 && <button className="primary" disabled={!ready} onClick={() => navigate(1)}>下一步 · 邀请选手</button>}
             {step === 1 && <button className="primary" disabled={!!busy || !ready || !players.length} onClick={() => run(publish)}>发布并邀请 {players.length} 人</button>}
             {step === 2 && <button className="primary" disabled={!!busy} onClick={() => navigate(0)}>编排比赛</button>}

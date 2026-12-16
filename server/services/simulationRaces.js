@@ -59,8 +59,9 @@ export async function createRace(user, input) {
         const profile = selection?.mode === 'auto' ? selection.profile : selection?.profiles.find(x => x.id === item.ssoConfigId);
         check(profile, '请确认每个产品的免密配置');
         const { startsAt, endsAt, title: name, instructions = '' } = item;
-        check(Number.isSafeInteger(startsAt) && Number.isSafeInteger(endsAt) && startsAt > now && endsAt > startsAt
-            && endsAt - startsAt <= 7 * 86400000 && endsAt < 8640000000000000, '模块须预约未来时段，单个模块最长 7 天');
+        check(Number.isSafeInteger(startsAt) && Number.isSafeInteger(endsAt) && (startsAt > now || item.startNow === true)
+            && endsAt > Math.max(now, startsAt)
+            && endsAt - startsAt <= 7 * 86400000 && endsAt < 8640000000000000, '请确认立即开放或选择未来时段，结束时间须晚于当前时间，单个模块最长 7 天');
         check(typeof name === 'string' && name.trim() && name.length <= 80 && typeof instructions === 'string'
             && instructions.length <= 3000, '请填写模块名称，任务说明限 3000 字');
         const { scoreKind = 'train', fullScore = 100, points = 100 } = item;
@@ -71,7 +72,7 @@ export async function createRace(user, input) {
         queries.push([`INSERT INTO simulation_modules (id, race_id, position, competition_id, title, instructions,
             starts_at, ends_at, platform_sso_config_id, platform_sso_method, card_binding, score_kind, full_score, points)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [crypto.randomUUID(), id, index, card.id, name.trim(),
-            instructions.trim(), startsAt, endsAt, profile.id, profile.method, storedCardBinding(card), scoreKind, fullScore, points]]);
+            instructions.trim(), Math.max(now, startsAt), endsAt, profile.id, profile.method, storedCardBinding(card), scoreKind, fullScore, points]]);
     }
     await pool.batch(queries);
     return { id };

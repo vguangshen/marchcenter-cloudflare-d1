@@ -887,3 +887,28 @@ test('simulation judging: private invitations, locked ballots, score averaging a
     assert.equal((await board()).rows[0].rank, 1);
     assert.equal((await call('root', root + '/' + modules[0].id + '/scores', {})).status, 409);
 });
+
+test('simulation: confirmed immediate modules use server time and preserve the end, future modules stay locked', async () => {
+    const root = API + '/simulations';
+    const id = randomUUID();
+    const now = Date.now();
+    const body = { id, title: '立即开赛', players: [16], modules: [
+        { competitionId: await cardFor('net'), title: '首场', startsAt: now - 3600000, endsAt: now + 3600000 },
+        { competitionId: await cardFor('java'), title: '次场', startsAt: now + 3600000, endsAt: now + 7200000 }
+    ] };
+    assert.equal((await call('root', root, body)).status, 400);
+    body.modules[0].startNow = true;
+    body.modules[0].endsAt = now - 1;
+    assert.equal((await call('root', root, body)).status, 400);
+    body.modules[0].endsAt = now + 3600000;
+    const created = await call('root', root, body);
+    assert.equal(created.status, 201, created.text);
+    const [first, second] = (await call('root', root + '?manage=1')).data.races.find(r => r.id === id).modules;
+    assert.ok(first.startsAt >= now && first.startsAt <= Date.now());
+    assert.equal(first.endsAt, body.modules[0].endsAt);
+    assert.equal(second.startsAt, body.modules[1].startsAt);
+    for (const m of [first, second]) assert.equal((await call('root', root + '/' + m.id + '/prepare', {})).status, 200);
+    assert.equal((await call('student', root + '/' + id + '/accept', {})).status, 200);
+    assert.equal((await launch('student', first.competitionId, 'sim:' + first.id)).status, 200);
+    assert.equal((await launch('student', second.competitionId, 'sim:' + second.id)).status, 409);
+});
