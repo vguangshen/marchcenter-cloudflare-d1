@@ -16,7 +16,7 @@ const CONFIG_SECRET = 'e2e-config-secret-not-production';
 const execFileAsync = promisify(execFile);
 
 function xmlDecode(value) {
-    return String(value).replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    return String(value).replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16))).replace(/&lt;/g, '<').replace(/&gt;/g, '>')
         .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 }
 

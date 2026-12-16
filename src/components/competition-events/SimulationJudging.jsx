@@ -44,6 +44,7 @@ function Sheet({ task, root, Overlay, close, refresh, offset }) {
         <div className="sim-body sim-board">
             <section className="sim-rank-title">
                 <div><h3><ClipboardCheck size={18}/>评委评分 · {task.race}</h3><h2>{task.title}</h2>
+                    {task.displayName && <p className="sim-note">{task.displayName}</p>}
                     {sheet && <span>满分 {sheet.fullScore} 分 · 折算后计入 {sheet.points} 分</span>}</div>
                 {sheet && <div><b>{count} / {sheet.players.length}</b><div>已评分选手</div></div>}
             </section>

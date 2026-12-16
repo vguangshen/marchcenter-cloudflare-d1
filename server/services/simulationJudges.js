@@ -35,12 +35,17 @@ export async function assignJudges(user, id, input) {
     }, { leaseMs: 15000, waitMs: 1000 });
 }
 
+function judgeName(username, race) {
+    return 'PW-' + username + '-' + race;
+}
+
 export async function judgeInbox(user) {
     const [tasks] = await pool.query(`SELECT j.id, r.title AS race, m.title, min(m.ends_at,coalesce(r.closed_at,m.ends_at)) AS opensAt,
         (SELECT count(*) FROM simulation_entries e WHERE e.module_id=m.id) AS entered
         FROM simulation_judges j JOIN simulation_modules m ON m.id=j.module_id JOIN simulation_races r ON r.id=m.race_id
         WHERE j.user_id=? AND j.submitted_at IS NULL AND r.published_at IS NOT NULL ORDER BY opensAt,j.invited_at`, [user.id]);
-    return tasks.filter(t => t.entered || t.opensAt > Date.now());
+    return tasks.filter(t => t.entered || t.opensAt > Date.now())
+        .map(task => ({ ...task, displayName: judgeName(user.username, task.race) }));
 }
 
 export async function judgeSheet(user, id) {
@@ -53,7 +58,7 @@ export async function judgeSheet(user, id) {
     check(task.opensAt <= Date.now(), 409, '模块结束后开放评分');
     const [players] = await pool.query(`SELECT u.id,u.username FROM simulation_entries e JOIN users u ON u.id=e.user_id
         WHERE e.module_id=? ORDER BY u.username,u.id`, [task.module_id]);
-    return { ...task, players };
+    return { ...task, displayName: judgeName(user.username, task.race), players };
 }
 
 export async function submitJudging(user, id, input) {
@@ -78,13 +83,15 @@ export async function submitJudging(user, id, input) {
 
 // Keep product results intact. A panel changes the scoring source only for its own module.
 export async function applyJudging(raceId, modules, entries, manager) {
-    const [judges] = await pool.query(`SELECT j.*, u.username FROM simulation_judges j JOIN simulation_modules m ON m.id=j.module_id
+    const [judges] = await pool.query(`SELECT j.*, u.username, r.title AS race FROM simulation_judges j JOIN simulation_modules m ON m.id=j.module_id
+        JOIN simulation_races r ON r.id=m.race_id
         LEFT JOIN users u ON u.id=j.user_id WHERE m.race_id=?`, [raceId]);
     for (const module of modules) {
         const panel = judges.filter(j => j.module_id === module.id);
         if (!panel.length) continue;
         module.kind = 'judge';
-        if (manager) module.judges = panel.map(j => ({ id: j.user_id, username: j.username || '已注销', submittedAt: j.submitted_at }));
+        if (manager) module.judges = panel.map(j => ({ id: j.user_id, username: j.username || '已注销',
+            displayName: j.username ? judgeName(j.username, j.race) : null, submittedAt: j.submitted_at }));
         const ballots = panel.map(j => JSON.parse(j.marks));
         const last = Math.max(...panel.map(j => j.submitted_at || 0));
         for (const entry of entries) {

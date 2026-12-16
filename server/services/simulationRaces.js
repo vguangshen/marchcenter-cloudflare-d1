@@ -1,3 +1,4 @@
+import { competitionName, platformNames } from '../utils/competitionStudentAccounts.js';
 import pool from '../config/db.js';
 import { assertCompetitionAccess } from '../utils/accessControl.js';
 import { createRequestDeadline } from '../utils/requestDeadline.js';
@@ -40,16 +41,19 @@ export async function createRace(user, input) {
         return { id };
     }
     const roster = JSON.stringify(players);
-    const [[{ total }]] = await pool.query(`SELECT count(*) AS total FROM users WHERE is_disabled = 0
+    const [participants] = await pool.query(`SELECT id, username FROM users WHERE is_disabled = 0
         AND id IN (SELECT value FROM json_each(?))`, [roster]);
-    check(total === players.length, '部分账号已停用或不存在，请重新选择');
+    check(participants.length === players.length, '部分账号已停用或不存在，请重新选择');
+    const keys = participants.map(p => competitionName('XS', p.username, title, id).toLowerCase());
+    check(new Set(keys).size === keys.length, '部分选手的产品账号名称重复，请调整用户名');
     const { rows, profiles } = await readCompetitionCardCatalog();
     const select = competitionSsoSelector(user, profiles, rows);
     const now = Date.now();
     const seen = new Set();
     const queries = [
         ['INSERT INTO simulation_races (id, title, creator_id, created_at) VALUES (?, ?, ?, ?)', [id, title.trim(), user.id, now]],
-        ['INSERT INTO simulation_invites (race_id, user_id) SELECT ?, value FROM json_each(?)', [id, roster]]
+        [`INSERT INTO simulation_invites (race_id, user_id, platform_username)
+            SELECT ?, json_extract(value, '$.id'), json_extract(value, '$.username') FROM json_each(?)`, [id, JSON.stringify(participants)]]
     ];
     for (const [index, item] of modules.entries()) {
         const card = rows.find(row => row.id === item?.competitionId);
@@ -69,10 +73,12 @@ export async function createRace(user, input) {
             '该产品不支持所选成绩类型');
         check(Number.isInteger(fullScore) && fullScore >= 1 && fullScore <= 100000 && Number.isInteger(points)
             && points >= 1 && points <= 10000, '请填写有效的产品满分和模块分值');
+        const moduleId = crypto.randomUUID();
         queries.push([`INSERT INTO simulation_modules (id, race_id, position, competition_id, title, instructions,
-            starts_at, ends_at, platform_sso_config_id, platform_sso_method, card_binding, score_kind, full_score, points)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [crypto.randomUUID(), id, index, card.id, name.trim(),
-            instructions.trim(), Math.max(now, startsAt), endsAt, profile.id, profile.method, storedCardBinding(card), scoreKind, fullScore, points]]);
+            starts_at, ends_at, platform_sso_config_id, platform_sso_method, card_binding, score_kind, full_score, points, platform_names)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [moduleId, id, index, card.id, name.trim(),
+            instructions.trim(), Math.max(now, startsAt), endsAt, profile.id, profile.method, storedCardBinding(card), scoreKind, fullScore, points,
+            JSON.stringify(platformNames(user.username, title.trim(), moduleId))]]);
     }
     await pool.batch(queries);
     return { id };
@@ -85,6 +91,7 @@ export async function listRaces(user, manage) {
         r.closed_at AS closedAt, invite.accepted_at AS acceptedAt, m.id, m.title, m.competition_id AS competitionId,
         card.title AS product, m.score_kind AS scoreKind, m.full_score AS fullScore, m.points, m.starts_at AS startsAt, m.ends_at AS endsAt, m.ready_at AS readyAt,
         CASE WHEN ? OR (invite.accepted_at IS NOT NULL AND m.starts_at <= ?) THEN m.instructions ELSE '' END AS instructions,
+        ${manage ? "json_extract(m.platform_names, '$.className') AS platformClassName, json_extract(m.platform_names, '$.teacherUserName') AS teacherAccountName," : ''}
         entry.entered_at AS enteredAt
         FROM simulation_races r JOIN simulation_modules m ON m.race_id = r.id
         LEFT JOIN competitions card ON card.id = m.competition_id
@@ -127,8 +134,14 @@ export async function closeRace(user, id) {
     return { success: true };
 }
 
+export function simulationStudent(row, userId, username) {
+    if (!row.platform_names) return isolatedStudentName(row.id, userId);
+    check(username, '选手的比赛账号信息缺失', 409);
+    return competitionName('XS', username, row.race_title, row.id);
+}
+
 export async function moduleRow(id, { includeClosed = false } = {}) {
-    const [[row]] = await pool.query(`SELECT m.*, r.creator_id, r.published_at, r.closed_at, ${CARD_FIELDS},
+    const [[row]] = await pool.query(`SELECT m.*, r.title AS race_title, r.creator_id, r.published_at, r.closed_at, ${CARD_FIELDS},
         CASE WHEN json_valid(selected.config_data) THEN json_extract(selected.config_data, '$.method') END AS saved_platform_sso_method,
         CASE WHEN json_valid(selected.config_data) THEN json_extract(selected.config_data, '$.canaryOnly') END AS platform_sso_canary_only
         FROM simulation_modules m JOIN simulation_races r ON r.id = m.race_id
@@ -149,11 +162,11 @@ export async function prepareModule(user, id, signal) {
         if (row.ready_at) return { success: true };
         const started = Date.now();
         check(started < row.ends_at, '模块已结束，请重新安排比赛', 409);
-        const [players] = await pool.query(`SELECT u.id FROM simulation_invites i JOIN users u ON u.id = i.user_id
+        const [players] = await pool.query(`SELECT u.id, i.platform_username FROM simulation_invites i JOIN users u ON u.id = i.user_id
             WHERE i.race_id = ? ORDER BY u.id`, [row.race_id]);
         check(players.length, '没有可用的参赛账号', 409);
         const context = { ...eventContext(row, 'teacher', row.starts_at, row.ends_at), userId: user.id,
-            studentList: players.map(player => isolatedStudentName(id, player.id)) };
+            studentList: players.map(player => simulationStudent(row, player.id, player.platform_username)) };
         const { effectiveConfig, dependencies } = await resolveEventPlatform(row, context);
         const deadline = createRequestDeadline(90000, signal);
         try {
@@ -182,11 +195,11 @@ export async function launchSimulation(user, id, competitionId, { onStage, signa
         const now = Date.now();
         check(row.competition_id === competitionId && row.ready_at && row.published_at
             && now >= row.starts_at && now < row.ends_at, '当前不在模块开放时段', 409);
-        const [[invite]] = await pool.query(`SELECT i.accepted_at FROM simulation_invites i JOIN users u ON u.id = i.user_id
+        const [[invite]] = await pool.query(`SELECT i.accepted_at, i.platform_username FROM simulation_invites i JOIN users u ON u.id = i.user_id
             WHERE i.race_id = ? AND i.user_id = ? AND u.is_disabled = 0`, [row.race_id, user.id]);
         check(invite?.accepted_at, '请先接受本场比赛邀请', 403);
         await assertCompetitionAccess(user, competitionId, { acceptedSimulation: true });
-        return row;
+        return { ...row, platform_student_name: simulationStudent(row, user.id, invite.platform_username) };
     };
     check(isCompetitionEventId(id), '模块编号不正确');
     return withD1Lock('simulation-entry:' + id + ':' + user.id, async () => {

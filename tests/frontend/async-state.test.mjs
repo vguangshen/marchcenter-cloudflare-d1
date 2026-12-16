@@ -1944,7 +1944,7 @@ test('simulation: system tools assembles two modules, prepares them and shows in
                 if (url.endsWith('/prepare')) {
                     race.modules.find(m => url.endsWith('/' + m.id + '/prepare')).readyAt = 1;
                     if (race.modules.every(m => m.readyAt)) race.publishedAt = 1;
-                    return { success: true };
+                    return new Promise(resolve => { window.finishModule = () => resolve({ success: true }); });
                 }
                 if (method === 'POST') {
                     race = { ...body, modules: body.modules.map((m, i) => ({ ...m, id: i + 1 })), players: [{ username: '选手甲' }] };
@@ -1963,7 +1963,16 @@ test('simulation: system tools assembles two modules, prepares them and shows in
         await modal.getByText('下一步 · 邀请选手').click();
         await modal.getByRole('button', { name: /选手甲/ }).click();
         await modal.getByText('发布并邀请 1 人').click();
+        for (const [index, name] of ['网络营销', '数据分析'].entries()) {
+            const progress = modal.locator('footer .competition-wait');
+            await progress.getByText(name).waitFor();
+            assert.match(await progress.innerText(), new RegExp('模块 ' + (index + 1) + '/2'));
+            await modal.locator('.sim-line[aria-busy=true] .competition-spinner').waitFor();
+            await modal.locator('footer button[aria-busy=true] .competition-spinner').waitFor();
+            await page.evaluate(() => window.finishModule());
+        }
         await modal.getByText(/全部模块已就绪/).waitFor();
+        assert.equal(await modal.locator('.competition-spinner').count(), 0);
         assert.equal(await modal.getByText('等待开赛').count(), 1);
         await modal.getByText('成绩与排名').click();
         await modal.getByText('邀请评委').first().click();
@@ -2079,6 +2088,13 @@ test('simulation scores: participant reviews a finished race without management 
         const board = page.locator('.sim-board');
         await board.getByText('原始分 90').waitFor();
         await board.locator('.sim-self').getByText('86').waitFor();
+        const totals = board.locator('tbody tr td:last-child strong');
+        assert.deepEqual(await totals.allTextContents(), ['91', '86', '—']);
+        await board.getByRole('button', { name: '按总分升序排列' }).click();
+        assert.deepEqual(await totals.allTextContents(), ['86', '91', '—']);
+        assert.equal(await board.locator('.sim-self td:first-child').textContent(), '2');
+        await board.getByRole('button', { name: '按总分降序排列' }).click();
+        assert.deepEqual(await totals.allTextContents(), ['91', '86', '—']);
         await board.getByText('待评分', { exact: true }).waitFor();
         assert.equal(await board.getByText(/同步产品成绩|导出成绩/).count(), 0);
         await board.getByText('返回', { exact: true }).click();
@@ -2184,5 +2200,51 @@ test('simulation: two 50-point products with a Beijing start earlier today can c
         await modal.getByText('发布并邀请 1 人').click();
         assert.equal(await page.evaluate(() => window.__confirmations.at(-1).title), '确认立即开放模块');
         await modal.getByText(/总分 100/).waitFor();
+    } finally { await page.close(); }
+});
+
+test('competition loading: distinguish missing fields from slow product requests and recover after failure', async () => {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 850 }, reducedMotion: 'no-preference' });
+    page.setDefaultTimeout(5000);
+    try {
+        await page.clock.install();
+        await page.addInitScript(() => {
+            window.__testApiOverride = async (method, url) => {
+                if (url.endsWith('/cards')) return { cards: [{ id: 1, title: '数字营销推广', ssoSelection: {
+                    mode: 'auto', profile: { id: 1, name: '实训平台', method: 'net' }
+                } }] };
+                if (url.includes('/teachers?')) return new Promise(resolve => {
+                    window.finishTeachers = () => resolve({ teachers: [{ id: 10, username: 'teacher-a' }], totalPages: 1 });
+                });
+                if (method === 'POST') return new Promise((_, reject) => {
+                    window.failProduct = () => reject(new Error('系统连接超时'));
+                });
+                return { events: [] };
+            };
+        });
+        await page.goto(origin + '/?mode=competition-events');
+        await page.addStyleTag({ path: path.resolve('src/components/competition-events/competitionEvents.css') });
+        const panel = page.locator('.competition-event-modal');
+        const submit = panel.locator('button[form]');
+        await panel.getByRole('radio').check();
+        await submit.locator('.competition-spinner').waitFor();
+        await page.waitForFunction(() => !!window.finishTeachers);
+        await page.evaluate(() => window.finishTeachers());
+        await panel.getByRole('checkbox').check();
+        await panel.getByText('请填写班级名称', { exact: true }).waitFor();
+        assert.equal(await submit.locator('.competition-spinner').count(), 0);
+        await panel.getByPlaceholder('例如春季技能赛 A 班').fill('技能竞赛 A 班');
+        await submit.click();
+        const spinner = submit.locator('.competition-spinner');
+        await spinner.waitFor();
+        assert.equal(await spinner.evaluate(node => getComputedStyle(node).animationName), 'competition-rotate');
+        assert.equal(await submit.isDisabled(), true);
+        await panel.locator('footer').getByText('数字营销推广').waitFor();
+        await page.clock.fastForward(8100);
+        await panel.getByText(/仍在等待系统响应/).waitFor();
+        await page.evaluate(() => window.failProduct());
+        await panel.getByText(/系统连接超时/).first().waitFor();
+        await spinner.waitFor({state: 'detached'});
+        assert.equal(await submit.isEnabled(), true);
     } finally { await page.close(); }
 });

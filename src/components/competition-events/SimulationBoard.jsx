@@ -1,6 +1,6 @@
 import PlayerPicker from './PlayerPicker';
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Download, RefreshCw, Trophy } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, Download, RefreshCw, Trophy } from 'lucide-react';
 import { api } from '../../utils/api';
 import { dateLabel, tableCsv } from './competitionEventDisplay';
 
@@ -28,6 +28,7 @@ export default function SimulationBoard({ root, id, back }) {
     const [busy, setBusy] = useState('');
     const [error, setError] = useState('');
     const [result, setResult] = useState('');
+    const [ascending, setAscending] = useState(false);
     const [revision, setRevision] = useState(0);
     const url = root + '/' + id + '/scores';
     useEffect(() => {
@@ -76,6 +77,12 @@ export default function SimulationBoard({ root, id, back }) {
         <button className="primary" disabled={!!busy || (!selected.length && !panel.judges?.length)} onClick={savePanel}>
             {busy ? '正在保存…' : selected.length ? '采用评委评分并发送邀请' : '撤回邀请并恢复产品取分'}</button>
     </div>;
+    const rows = [...(board?.rows ?? [])].sort((a, b) => {
+        if (a.total == null || b.total == null) return Number(a.total == null) - Number(b.total == null);
+        return ascending ? a.total - b.total : b.total - a.total;
+    });
+    const sortLabel = ascending ? '按总分降序排列' : '按总分升序排列';
+    const Direction = ascending ? ArrowUp : ArrowDown;
     const ranked = board?.rows.filter(r => r.rank != null).length;
     const possible = board?.modules.reduce((n, m) => n + m.points, 0);
     const mine = board?.rows.find(r => r.self);
@@ -84,7 +91,7 @@ export default function SimulationBoard({ root, id, back }) {
             <button onClick={back}><ArrowLeft size={15}/>返回</button>
             <div className="sim-actions">
                 <button onClick={() => setRevision(v => v + 1)}><RefreshCw size={15}/>刷新榜单</button>
-                {board?.manager && <button disabled={!board.rows.length} onClick={() => exportScores(board)}><Download size={15}/>导出成绩</button>}
+                {board?.manager && <button disabled={!board.rows.length} onClick={() => exportScores({ ...board, rows })}><Download size={15}/>导出成绩</button>}
             </div>
         </div>
         {error && <p role="alert">{error}</p>}
@@ -108,9 +115,12 @@ export default function SimulationBoard({ root, id, back }) {
             </div>)}</div>
             {result && <p role="status">{result}</p>}
             <div className="sim-table"><table><thead><tr>
-                <th>排名</th><th>选手</th>{board.modules.map((m, i) => <th key={m.id}>{i + 1} · {m.title}</th>)}<th>总分</th>
+                <th>排名</th><th>选手</th>{board.modules.map((m, i) => <th key={m.id}>{i + 1} · {m.title}</th>)}<th aria-sort={ascending ? 'ascending' : 'descending'}>
+                    <button className="sim-sort" type="button" title={sortLabel} aria-label={sortLabel}
+                        onClick={() => setAscending(value => !value)}>总分<Direction size={16} aria-hidden="true"/></button>
+                </th>
             </tr></thead>
-            <tbody>{board.rows.map((r, i) => <tr key={i} className={r.self ? 'sim-self' : ''}>
+            <tbody>{rows.map((r, i) => <tr key={i} className={r.self ? 'sim-self' : ''}>
                 <td><b>{r.rank ?? '—'}</b></td><td>{r.name}{r.self ? '（我）' : ''}</td>
                 {r.cells.map((c, j) => <td key={j} title={c.checkedAt ? '上次查询 ' + dateLabel(c.checkedAt) : ''}>
                     {c.points == null ? <span className={'mark-' + c.status}>{labels[c.status]}</span> : <>

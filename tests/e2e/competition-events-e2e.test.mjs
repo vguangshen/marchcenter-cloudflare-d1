@@ -82,6 +82,10 @@ test('an administrator only opens competitions on cards a super administrator gr
     await openEvent('admin', card);
 });
 
+function expectedName(event, username, role = 'XS', title = '校内模拟赛') {
+    return [role, username, title, event.id.replaceAll('-', '').slice(0, 12)].join('-');
+}
+
 function eventInput(competitionId, teacherIds = [accounts.teacher.id], title = '校内模拟赛') {
     return { competitionId, teacherIds, title, className: CLASS_NAME, durationHours: 1, requestId: randomUUID() };
 }
@@ -159,12 +163,8 @@ test('competition events are limited to management roles and inactive or non-tea
     const superEvent = await openEvent('superAdmin', superCard, [accounts.teacher.id], '超级管理员发起');
     assert.equal(managed.teacherCount, 2);
     assert.equal(managed.className, CLASS_NAME);
-    const created = new Date(managed.createdAt);
-    const beijingTime = new Intl.DateTimeFormat('sv-SE', {
-        timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium'
-    }).format(created).replace(/\D/g, '');
-    assert.equal(managed.platformClassName, `MCBS${beijingTime}${String(created.getUTCMilliseconds()).padStart(3, '0')}`);
-    assert.equal(managed.teacherAccountName, managed.platformClassName);
+    assert.equal(managed.platformClassName, expectedName(managed, accounts.admin.username, 'BJ'));
+    assert.equal(managed.teacherAccountName, expectedName(managed, accounts.admin.username, 'JS'));
     assert.equal(managed.canEnterTeacher, true);
     assert.equal(managed.canRetry, false);
     assert.deepEqual(new Set(managed.teacherNames), new Set([accounts.teacher.username, accounts.otherTeacher.username]));
@@ -441,7 +441,7 @@ test('the publisher enters the dedicated Java teacher account and each invited t
     const studentTickets = launches.filter(item => ['trainingExamPaper', 'trainingExamPaperV2'].includes(item.operationName));
     assert.equal(studentTickets.length, 2);
     assert.deepEqual(studentTickets.map(ticket => ticket.body.u), [
-        `${accounts.teacher.username}-BS`, `${accounts.otherTeacher.username}-BS`
+        expectedName(event, accounts.teacher.username), expectedName(event, accounts.otherTeacher.username)
     ]);
     const synchronized = [...preparedStudents, ...launches.filter(item => item.operationName === 'getUserName')];
     assert.deepEqual(new Set(studentTickets.map(item => item.body.u)), new Set(synchronized.map(item => item.body.u)));
@@ -476,7 +476,7 @@ test('a SOAP contest creates a dedicated group and binds its teacher and roster 
     assert.equal(requests.filter(item => item.operationName === 'AddMegagameGroup').length, 1);
     const teacherCreate = requests.find(item => item.operationName === 'AddTeacher');
     assert.ok(teacherCreate.body.includes(`>${groupID}<`));
-    assert.ok(teacherCreate.body.includes(`>${event.teacherAccountName}<`));
+    assert.ok(harness.platform.state.teachers.has(event.teacherAccountName));
     const studentCreates = requests.filter(item => item.operationName === 'AddStudent');
     assert.ok(studentCreates.length);
     assert.ok(studentCreates.every(item => item.body.includes(`>${groupID}<`)));
@@ -485,7 +485,7 @@ test('a SOAP contest creates a dedicated group and binds its teacher and roster 
     assert.equal(new Set(passwords).size, 2);
     assert.ok(passwords.every(password => !password.startsWith('train_123')));
     assert.deepEqual(harness.platform.state.students, new Set([
-        `${accounts.teacher.username}-BS`, `${accounts.otherTeacher.username}-BS`
+        expectedName(event, accounts.teacher.username), expectedName(event, accounts.otherTeacher.username)
     ]));
     const teacherEntry = await launch('admin', card, event.id);
     const studentEntry = await launch('teacher', card, event.id);
@@ -533,7 +533,7 @@ test('an unconfirmed provider account blocks invitations and retry reuses the sa
         await harness.run('UPDATE users SET username = ? WHERE id = ?', accounts.teacher.username, accounts.teacher.id);
     }
     assert.ok([200, 201].includes(retry.status), retry.text);
-    assert.deepEqual(harness.platform.state.students, new Set([`${accounts.teacher.username}-BS`]));
+    assert.deepEqual(harness.platform.state.students, new Set([expectedName(failed, accounts.teacher.username)]));
     const [recovered] = await events('admin', '/manage');
     assert.equal(recovered.id, failed.id);
     assert.equal(recovered.status, 'open');
@@ -568,7 +568,7 @@ test('a shared platform reserves each named account for one active competition',
     assert.equal((await call('superAdmin', `${API}/${winner.id}/close`, {})).status, 200);
     const next = await openEvent('admin', card);
     assert.notEqual(next.id, winner.id);
-    assert.deepEqual(harness.platform.state.students, new Set([`${accounts.teacher.username}-BS`]));
+    assert.deepEqual(harness.platform.state.students, new Set([winner, next].map(e => expectedName(e, accounts.teacher.username))));
 });
 
 test('the Java student account keeps the exact McGo username spelling before the suffix', async () => {
@@ -579,9 +579,9 @@ test('the Java student account keeps the exact McGo username spelling before the
         const event = await openEvent('admin', card);
         const response = await launch('teacher', card, event.id);
         assert.equal(response.status, 200, response.text);
-        assert.deepEqual(harness.platform.state.students, new Set([`${username}-BS`]));
+        assert.deepEqual(harness.platform.state.students, new Set([expectedName(event, username)]));
         const ticket = harness.platform.state.requests.find(item => item.operationName === 'trainingExamPaper');
-        assert.equal(ticket.body.u, `${username}-BS`);
+        assert.equal(ticket.body.u, expectedName(event, username));
     } finally {
         await harness.run('UPDATE users SET username = ? WHERE id = ?', accounts.teacher.username, accounts.teacher.id);
     }
@@ -589,7 +589,7 @@ test('the Java student account keeps the exact McGo username spelling before the
 
 test('SOAP does not treat an existing platform account as a member of a new group', async () => {
     const card = await cardFor('net');
-    harness.platform.state.students.add(`${accounts.teacher.username}-BS`);
+    harness.platform.queueSoap('IsStuExisted', { code: 10000, succ: true, data: ['existing'] });
     const response = await call('admin', API, eventInput(card));
     assert.equal(response.status, 502, response.text);
     assert.match(response.data.error, /已有同名学生账号/);
@@ -742,6 +742,9 @@ test('simulation: super administrator publishes independent timed modules to acc
     assert.equal(created.status, 201, created.text);
     const manage = async () => (await call('root', root + '?manage=1')).data.races.find(x => x.id === id);
     const [first, second] = (await manage()).modules;
+    assert.match(first.platformClassName, /^BJ-/);
+    assert.equal(first.teacherAccountName, first.platformClassName.replace(/^BJ-/, 'JS-'));
+    assert.notEqual(first.platformClassName, second.platformClassName);
     assert.equal((await call('admin', root + '/' + first.id + '/prepare', {})).status, 403);
     harness.platform.queueSoap('AddTeacher', { code: 10000, succ: true, message: 'no account confirmed', data: [] });
     const prepareFirst = root + '/' + first.id + '/prepare';
@@ -759,6 +762,10 @@ test('simulation: super administrator publishes independent timed modules to acc
     assert.equal((await accept('peerTeacher')).status, 404);
     const invite = (await call('student', root)).data.races[0];
     assert.equal(invite.modules[0].instructions, '');
+    assert.equal(invite.modules[0].teacherAccountName, undefined);
+    assert.equal(invite.modules[0].platformClassName, undefined);
+    assert.ok(harness.platform.state.groups.has(first.platformClassName));
+    assert.ok(harness.platform.state.teachers.has(first.teacherAccountName));
     assert.equal(invite.players, undefined);
     assert.equal((await accept('student')).status, 200);
     assert.equal((await launch('student', net, 'sim:' + first.id)).status, 409);
@@ -809,7 +816,8 @@ test('simulation scores: scheduled settlement matches platform accounts and rank
         for (const m of modules) assert.equal((await launch(user, m.competitionId, 'sim:' + m.id)).status, 200);
     }
     assert.equal((await call('admin', refresh, {})).status, 403);
-    const name = uid => 'evs' + createHash('sha256').update(JSON.stringify([modules[0].id, uid])).digest('hex').slice(0, 22);
+    const name = uid => expectedName(modules[0], Object.values(accounts).find(a => a.id === uid).username, 'XS', '技能榜');
+    assert.ok(harness.platform.state.students.has(name(16)));
     const ok = value => ({ code: 10000, succ: true, message: 'ok', data: JSON.stringify(value) });
     const soap = ok([{ StudentID: name(16), Score: 0 }, { StudentID: 'other', Score: 99 },
         { StudentID: name(13), Score: 80 }, { StudentID: name(11).toUpperCase(), Score: 80 }]);
@@ -861,6 +869,7 @@ test('simulation judging: private invitations, locked ballots, score averaging a
     const inbox = async actor => (await call(actor, root)).data.judging;
     const path = async actor => root + '/' + (await inbox(actor))[0].id + '/judging';
     const teacher = await path('teacher');
+    assert.equal((await inbox('teacher'))[0].displayName, 'PW-event-teacher-评委赛');
     assert.deepEqual(await inbox('student'), []);
     assert.equal((await call('student', teacher)).status, 404);
     assert.equal((await call('teacher', teacher)).status, 409);

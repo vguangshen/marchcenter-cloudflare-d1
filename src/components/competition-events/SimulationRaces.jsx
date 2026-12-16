@@ -1,3 +1,4 @@
+import { Spinner } from './CompetitionWait';
 import SimulationJudging from './SimulationJudging';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -63,8 +64,8 @@ function Arena({ race, now, busy, enter, accept, error, showScores }) {
             <small>{selected.product} · {dateLabel(selected.startsAt)} 至 {dateLabel(selected.endsAt)}</small>
             <h4>任务说明</h4><p>{selected.instructions || '请按产品内的任务要求完成比赛。'}</p>
             <footer className="sim-line"><b>距本模块结束 {countdown(selected.endsAt - now)}</b>
-                <button className="primary" disabled={busy} onClick={() => enter(selected)}>
-                    {busy ? '正在进入…' : selected.enteredAt ? '继续' : '开始'}<ArrowRight size={16} /></button></footer>
+                <button className="primary" aria-busy={busy} disabled={busy} onClick={() => enter(selected)}>
+                    {busy ? <><Spinner/>正在进入…</> : <>{selected.enteredAt ? '继续' : '开始'}<ArrowRight size={16} /></>}</button></footer>
         </article> : <div className="sim-grid">
             {race.modules.map((m, index) => {
                 const Icon = icons[index % icons.length];

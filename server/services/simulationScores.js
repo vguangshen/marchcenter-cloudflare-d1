@@ -5,8 +5,8 @@ import { withD1Lock } from '../utils/d1Lock.js';
 import { createRequestDeadline } from '../utils/requestDeadline.js';
 import { officialDependencies } from '../utils/platformJumpDispatcher.js';
 import { readProductScores } from '../utils/officialCompat/simulationScoreAdapter.js';
-import { eventContext, isolatedStudentName, resolveEventPlatform } from './competitionEvents.js';
-import { moduleRow } from './simulationRaces.js';
+import { eventContext, resolveEventPlatform } from './competitionEvents.js';
+import { moduleRow, simulationStudent } from './simulationRaces.js';
 
 const DAY = 86400000;
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -82,7 +82,7 @@ async function sync(id, owner, externalSignal) {
         const now = Date.now();
         if (!row.published_at || now < row.starts_at) throw fail(409, '模块尚未开始');
         const end = Math.min(row.ends_at, row.closed_at ?? Infinity);
-        const [players] = await pool.query(`SELECT e.user_id FROM simulation_entries e JOIN simulation_invites i
+        const [players] = await pool.query(`SELECT e.user_id, i.platform_username FROM simulation_entries e JOIN simulation_invites i
             ON i.user_id = e.user_id AND i.race_id = ? WHERE e.module_id = ? AND i.accepted_at IS NOT NULL
             AND (e.checked_at IS NULL OR e.checked_at < ? OR (e.checked_at < ? AND ? >= ?))
             ${owner ? '' : "AND (e.score_status <> 'scored' OR e.scored_at < ?)"}
@@ -100,7 +100,7 @@ async function sync(id, owner, externalSignal) {
             });
             scores = await readProductScores(effectiveConfig, context, deps, {
                 kind: row.score_kind, fullScore: row.full_score,
-                names: players.map(p => isolatedStudentName(row.id, p.user_id))
+                names: players.map(p => simulationStudent(row, p.user_id, p.platform_username))
             });
         } catch {
             scores = players.map(() => ({ status: 'error' }));

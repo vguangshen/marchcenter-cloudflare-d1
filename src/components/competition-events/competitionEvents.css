@@ -262,3 +262,27 @@
 @media (prefers-reduced-motion: reduce) {
     .competition-notice { animation: none; }
 }
+
+.competition-spinner { flex: none; display: inline-block; vertical-align: middle; }
+@media (prefers-reduced-motion: no-preference) {
+    .competition-spinner { animation: competition-rotate .85s linear infinite; }
+}
+@keyframes competition-rotate { to { transform: rotate(360deg); } }
+.competition-event-empty .competition-spinner { margin-right: .5rem; color: var(--mc-color-accent); }
+.competition-event-modal .mc-modal__footer { align-items: center; }
+.competition-hint, .competition-wait {
+    flex: 1; min-width: 0; font-size: .8125rem; line-height: 1.5;
+    color: var(--mc-color-muted, var(--muted)); overflow-wrap: anywhere;
+}
+.competition-wait { display: grid; gap: 2px; }
+.competition-wait strong { display: flex; gap: .5rem; color: var(--mc-color-accent, var(--blue)); }
+.competition-wait strong span:first-child:not(:only-child) { flex: none; }
+.competition-wait strong span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.competition-event-modal button[aria-busy="true"], .sim button[aria-busy="true"] {
+    opacity: 1; cursor: progress;
+}
+.competition-event-status .competition-spinner { margin-right: .35rem; }
+@media (max-width: 767px) {
+    .competition-event-modal .mc-modal__footer { flex-wrap: wrap; gap: .5rem; }
+    .competition-event-modal .competition-hint, .competition-wait { flex-basis: 100%; }
+}

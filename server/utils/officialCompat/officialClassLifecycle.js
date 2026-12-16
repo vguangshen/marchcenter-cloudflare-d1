@@ -1,5 +1,5 @@
 import { createOfficialAdapter } from './adapterRegistry.js';
-import { isNamedCompetitionStudentAccount } from '../competitionStudentAccounts.js';
+import { isCompetitionName, isNamedCompetitionStudentAccount } from '../competitionStudentAccounts.js';
 import { OfficialJumpExecutionError } from './errors.js';
 import {
     mapMarchCenterToOfficialParameters,
@@ -39,9 +39,11 @@ export async function prepareOfficialCompetition(config, context, dependencies) 
     const { className, loginName, teacherUserName, studentList } = parameters;
     const participants = Array.isArray(studentList) ? studentList : [];
     const namedStudentAccounts = context.namedStudentAccounts === true;
-    const validStudentName = namedStudentAccounts ? isNamedCompetitionStudentAccount : name => PLATFORM_ACCOUNT.test(name);
+    const validStudentName = namedStudentAccounts ? isNamedCompetitionStudentAccount
+        : name => PLATFORM_ACCOUNT.test(name) || isCompetitionName(name, 'XS');
     if (context.loginRole !== 'teacher' || loginName !== teacherUserName || participants.length === 0
-        || [className, loginName].some(name => typeof name !== 'string' || !PLATFORM_ACCOUNT.test(name))
+        || [className, loginName].some((name, index) => typeof name !== 'string'
+            || !(PLATFORM_ACCOUNT.test(name) || isCompetitionName(name, index ? 'JS' : 'BJ')))
         || participants.some(name => typeof name !== 'string' || !validStudentName(name))
         || new Set([loginName, ...participants]).size !== participants.length + 1) {
         throw new OfficialJumpExecutionError('独立竞赛班级或账号配置无效', {

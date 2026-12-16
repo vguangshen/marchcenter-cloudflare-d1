@@ -5,6 +5,7 @@ import { useModalSizeTransition } from '../../hooks/useModalSizeTransition';
 import { api } from '../../utils/api';
 import LoadErrorNotice from '../feedback/LoadErrorNotice';
 import { SSO_METHOD_OPTIONS } from '../modals/competitionEditConfig';
+import { Spinner, ProductWait } from './CompetitionWait';
 import EventParticipants from './EventParticipants';
 import { beijingInstant, dateLabel, EVENT_LABELS } from './competitionEventDisplay';
 
@@ -34,7 +35,7 @@ function SearchBox({ label, value, onChange, inputRef }) {
     );
 }
 
-function TeacherPicker({ selected, onToggle, disabled }) {
+function TeacherPicker({ selected, onToggle, disabled, onLoading }) {
     const [query, setQuery] = useState('');
     const [request, setRequest] = useState(null);
     const [retry, setRetry] = useState(0);
@@ -69,6 +70,8 @@ function TeacherPicker({ selected, onToggle, disabled }) {
     }, [key, search]);
 
     const current = request?.key === key ? request : null;
+    const loading = !current;
+    useEffect(() => { onLoading(loading); }, [loading, onLoading]);
     const atLimit = selected.size >= MAX_TEACHERS;
     return (
         <section className="competition-event-picker" aria-label="选择参赛的 mcgo 教师">
@@ -79,7 +82,7 @@ function TeacherPicker({ selected, onToggle, disabled }) {
             </div>
             <SearchBox label="搜索教师账号" value={query} onChange={setQuery} />
             <div className="competition-event-picker__list" aria-busy={!current}>
-                {!current && <p role="status" className="competition-event-empty">正在读取教师账号…</p>}
+                {!current && <p role="status" className="competition-event-empty"><Spinner/>正在读取教师账号…</p>}
                 {current?.error && <LoadErrorNotice compact message={current.error} onRetry={() => setRetry(count => count + 1)} />}
                 {current?.teachers?.length === 0 && <p className="competition-event-empty">没有符合条件的教师账号。</p>}
                 {current?.teachers?.map(teacher => {
@@ -123,6 +126,7 @@ export default function CompetitionEventsManager({ onClose, onEnterTeacher }) {
     const [cardQuery, setCardQuery] = useState('');
     const [competitionId, setCompetitionId] = useState(null);
     const [ssoConfigId, setSsoConfigId] = useState(null);
+    const [loadingTeachers, setLoadingTeachers] = useState(true);
     const [teachers, setTeachers] = useState(() => new Map());
     const [title, setTitle] = useState('');
     const [className, setClassName] = useState('');
@@ -154,8 +158,15 @@ export default function CompetitionEventsManager({ onClose, onEnterTeacher }) {
         : ssoSelection?.profiles?.find(profile => profile.id === ssoConfigId);
     const startsAt = beijingInstant(startInput);
     const endsAt = beijingInstant(endInput);
-    const canPublish = Boolean(chosenCard && ssoProfile && teachers.size && className.trim()
-        && (!scheduled || (Number.isFinite(startsAt) && Number.isFinite(endsAt))));
+    const loadingChoices = !cardsResult || (!teachers.size && loadingTeachers);
+    const hint = !cardsResult ? '正在读取竞赛卡片…'
+        : cardsResult.error ? '卡片读取失败，请重试'
+        : !chosenCard ? '请选择竞赛卡片'
+        : !ssoProfile ? '请选择免密配置'
+        : !teachers.size ? (loadingTeachers ? '正在读取教师账号…' : '请选择参赛教师')
+        : !className.trim() ? '请填写班级名称'
+        : scheduled && (!Number.isFinite(startsAt) || !Number.isFinite(endsAt)) ? '请填写预约开始和截止时间' : '';
+    const canPublish = !hint;
     const query = new URLSearchParams(Object.entries({ ...history.filters, cursor: history.cursors.at(-1) })
         .filter(([, value]) => value)).toString();
     const filter = cardQuery.trim().toLocaleLowerCase();
@@ -351,7 +362,7 @@ export default function CompetitionEventsManager({ onClose, onEnterTeacher }) {
                                     </div>
                                     <SearchBox label="搜索卡片名称或分类" value={cardQuery} onChange={setCardQuery} inputRef={cardSearchRef} />
                                     <div className="competition-event-picker__list" aria-busy={!cardsResult}>
-                                        {!cardsResult && <p role="status" className="competition-event-empty">正在读取竞赛卡片…</p>}
+                                        {!cardsResult && <p role="status" className="competition-event-empty"><Spinner/>正在读取竞赛卡片…</p>}
                                         {cardsResult?.error && <LoadErrorNotice compact message={cardsResult.error}
                                             onRetry={() => { setCardsResult(null); setCardsRevision(count => count + 1); }} />}
                                         {cardsResult?.items && filteredCards.length === 0 &&
@@ -370,7 +381,7 @@ export default function CompetitionEventsManager({ onClose, onEnterTeacher }) {
                                         ))}
                                     </div>
                                 </section>
-                                <TeacherPicker selected={teachers} onToggle={toggleTeacher} disabled={pending} />
+                                <TeacherPicker selected={teachers} onLoading={setLoadingTeachers} onToggle={toggleTeacher} disabled={pending} />
                             </div>
                             {ssoSelection?.mode === 'auto' && ssoProfile && (
                                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm" aria-live="polite">
@@ -450,7 +461,7 @@ export default function CompetitionEventsManager({ onClose, onEnterTeacher }) {
                                                 onClick={() => { setDraftFilters(EMPTY_FILTERS); changeHistory(EMPTY_FILTERS, ['']); }}>重置筛选</button></div>
                                     </form>
                                 </details>
-                                {!eventsResult && <p className="competition-event-empty" role="status">正在读取竞赛记录…</p>}
+                                {!eventsResult && <p className="competition-event-empty" role="status"><Spinner/>正在读取竞赛记录…</p>}
                                 {eventsResult?.error && <LoadErrorNotice compact message={eventsResult.error}
                                     onRetry={() => { setEventsResult(null); setEventsRevision(count => count + 1); }} />}
                                 {eventsResult?.items && events.length === 0 && <p className="competition-event-empty">{query ? '本页没有匹配的竞赛。' : '还没有已开启的竞赛。'}</p>}
@@ -496,7 +507,7 @@ export default function CompetitionEventsManager({ onClose, onEnterTeacher }) {
                                                         </dl>
                                                     )}
                                                 </div>
-                                                <span className="competition-event-status" data-active={active}>{label}</span>
+                                                <span className="competition-event-status" data-active={active}>{event.status === 'preparing' && <Spinner/>}{label}</span>
                                             </div>
                                             <EventParticipants event={event} />
                                             {active && event.className && event.canEnterTeacher === false && (
@@ -511,8 +522,8 @@ export default function CompetitionEventsManager({ onClose, onEnterTeacher }) {
                                                     <div className="ml-auto flex flex-wrap justify-end gap-2">
                                                         {event.canRetry && (
                                                             <button type="button" className="mc-button mc-button--accent mc-button--compact"
-                                                                disabled={pending} onClick={() => retryPreparation(event)}>
-                                                                {isPreparing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
+                                                                aria-busy={isPreparing} disabled={pending} onClick={() => retryPreparation(event)}>
+                                                                {isPreparing ? <Spinner/> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
                                                                 {isPreparing ? '正在创建…' : '重试创建'}
                                                             </button>
                                                         )}
@@ -555,11 +566,13 @@ export default function CompetitionEventsManager({ onClose, onEnterTeacher }) {
                     </div>
                 </div>
                 <footer className="mc-modal__footer">
+                    {publishActive && (pending ? <ProductWait product={chosenCard?.title}/> :
+                        hint && <span className="competition-hint" role="status">{hint}</span>)}
                     <button type="button" className="mc-button mc-button--secondary" disabled={pending} onClick={close}>关闭</button>
                     {publishActive && (
-                        <button type="submit" form={formId} className="mc-button mc-button--accent" disabled={pending || !canPublish}>
-                            {pending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Check className="h-4 w-4" aria-hidden="true" />}
-                            {pending ? '正在创建班级与账号…' : scheduled ? '提前建班并通知教师' : '开启竞赛并通知教师'}
+                        <button type="submit" form={formId} className="mc-button mc-button--accent" aria-busy={pending || loadingChoices} disabled={pending || !canPublish}>
+                            {pending || loadingChoices ? <Spinner/> : <Check className="h-4 w-4" aria-hidden="true" />}
+                            {pending ? '正在创建…' : loadingChoices ? '加载中…' : scheduled ? '提前建班并通知教师' : '开启竞赛并通知教师'}
                         </button>
                     )}
                 </footer>

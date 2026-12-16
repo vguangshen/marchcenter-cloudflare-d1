@@ -1,3 +1,4 @@
+import { Spinner, ProductWait } from './CompetitionWait';
 import PlayerPicker from './PlayerPicker';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, Plus, Search, Trash2 } from 'lucide-react';
@@ -90,7 +91,8 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
     const now = Date.now() + clockOffset;
     const [scoreId, setScoreId] = useState(null);
     const [history, setHistory] = useState(null);
-    const [cards, setCards] = useState([]);
+    const [cards, setCards] = useState(null);
+    const [preparing, setPreparing] = useState(null);
     const [title, setTitle] = useState('');
     const [modules, setModules] = useState([]);
     const [players, setPlayers] = useState([]);
@@ -107,7 +109,9 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
         const controller = new AbortController();
         const opts = { signal: controller.signal, retry: 0 };
         const fail = e => { if (!controller.signal.aborted) setError(e.message); };
-        api.get('/competition-events/cards', opts).then(r => setCards(r.cards)).catch(fail);
+        api.get('/competition-events/cards', opts).then(r => {
+            if (!controller.signal.aborted) setCards(r.cards);
+        }).catch(e => { if (!controller.signal.aborted) setCards([]); fail(e); });
         api.get(manageUrl, opts).then(r => {
             if (controller.signal.aborted) return;
             if (Number.isFinite(r.serverNow)) setClockOffset(r.serverNow - Date.now());
@@ -129,13 +133,13 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
     const ready = !issue;
     const immediate = modules.filter(m => beijingInstant(m.start) <= now);
 
-    async function run(action) {
+    async function run(action, label = '正在保存…') {
         setMessage('');
         setError('');
-        setBusy('正在保存…');
+        setBusy(label);
         try { await action(); }
         catch (e) { setError(e.message); }
-        finally { setBusy(''); }
+        finally { setPreparing(null); setBusy(''); }
     }
     async function reload() {
         const result = await api.get(manageUrl, { retry: 0 });
@@ -146,13 +150,20 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
         for (const [i, m] of race.modules.entries()) {
             if (m.readyAt) continue;
             if (localStorage.getItem('authToken') !== token) throw new Error('登录账号已切换');
-            setBusy('准备模块 ' + (i + 1) + '/' + race.modules.length + ' · ' + m.title);
+            setPreparing({ id: m.id, raceId: race.id, product: m.title, progress: '模块 ' + (i + 1) + '/' + race.modules.length });
             try { await api.post(root + '/' + m.id + '/prepare', {}, { retry: 0, timeoutMs: 100000 }); }
             catch (e) {
+                setPreparing(null);
+                setBusy('正在更新记录…');
                 await reload();
                 throw new Error(m.title + ' 准备失败，可重试未完成模块。' + e.message);
             }
+            setHistory(list => list.map(r => r.id !== race.id ? r : {
+                ...r, modules: r.modules.map(item => item.id === m.id ? { ...item, readyAt: Date.now() } : item)
+            }));
         }
+        setPreparing(null);
+        setBusy('正在更新记录…');
         await reload();
         setMessage('全部模块已就绪，邀请已发送至参赛账号首页。');
     }
@@ -204,7 +215,8 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
                     <aside className="sim-panel"><h3>选择产品</h3>
                         <label className="sim-search"><Search size={16}/><input placeholder="搜索产品或分类" value={query} onChange={e => setQuery(e.target.value)}/></label>
                         <div className="sim-products">
-                            {cards.filter(c => (c.title + ' ' + c.category).toLowerCase().includes(query.trim().toLowerCase())).map(c => {
+                            {!cards && <p role="status" className="competition-event-empty"><Spinner/>正在加载产品…</p>}
+                            {cards?.filter(c => (c.title + ' ' + c.category).toLowerCase().includes(query.trim().toLowerCase())).map(c => {
                                 const added = modules.some(m => m.card.id === c.id);
                                 return <button key={c.id} disabled={added || modules.length >= 12} onClick={() => add(c)}>
                                     <span>{c.title}<small>{c.category}</small></span>{added ? <Check size={16}/> : <Plus size={16}/>}</button>;
@@ -225,22 +237,29 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
                 <PlayerPicker root={root} selected={players} change={setPlayers}/>
             </>}
             {step === 2 && <>
-                <div className="sim-heading"><h2>我的比赛</h2><button disabled={!!busy} onClick={() => run(reload)}>刷新记录</button></div>
+                <div className="sim-heading"><h2>我的比赛</h2><button disabled={!!busy} onClick={() => run(reload, '正在刷新记录…')}>{busy === '正在刷新记录…' && <Spinner/>}刷新记录</button></div>
                 {!history?.length && <div className="sim-empty">{history ? '还没有创建模拟比赛' : '正在读取…'}</div>}
                 {history?.map(r => {
                     const ended = r.closedAt || r.modules.every(m => m.endsAt <= Date.now());
                     return <article key={r.id} className="sim-panel">
                         <div className="sim-line"><h3>{r.title}</h3><b>{ended ? '已结束' : !r.publishedAt ? '待准备' :
                             r.modules.some(m => m.startsAt <= Date.now() && m.endsAt > Date.now()) ? '进行中' : '等待开赛'}</b></div>
-                        {r.modules.map(m => <div className="sim-line" key={m.id}><span>{m.readyAt ? '✓' : '○'} {m.title}</span>
+                        {r.modules.map(m => <div className="sim-line" key={m.id} aria-busy={preparing?.id === m.id}><span>{preparing?.id === m.id ? <Spinner/> : m.readyAt ? '✓' : '○'} {m.title}</span>
                             <small>{dateLabel(m.startsAt)} — {dateLabel(m.endsAt)}</small></div>)}
+                        {r.modules.some(m => m.platformClassName) && <details><summary>查看产品班级和教师账号</summary>
+                            {r.modules.filter(m => m.platformClassName).map(m => <div className="sim-note" key={m.id}>
+                                <b>{m.title} · {m.readyAt ? '已就绪' : '待准备'}</b>
+                                <p>平台班级　{m.platformClassName}</p>
+                                <p>教师账号　{m.teacherAccountName}</p>
+                            </div>)}
+                        </details>}
                         <details><summary>接受邀请 {r.players.filter(p => p.acceptedAt).length} / {r.players.length} 人 · 查看入场进度</summary>
                             {r.players.map(p => <div className="sim-line" key={p.username}><b>{p.username}</b>
                                 <span>{p.acceptedAt ? '已签发 ' + p.entered + ' 个模块入口' : r.publishedAt ? '待接受' : '待邀请'}</span></div>)}
                         </details>
                         {r.publishedAt && <button className="primary" disabled={!!busy} onClick={() => setScoreId(r.id)}>成绩与排名</button>}
                         {!ended && <div className="sim-actions">
-                            {!r.publishedAt && <button className="primary" disabled={!!busy} onClick={() => run(() => prepare(r))}>继续准备并邀请</button>}
+                            {!r.publishedAt && preparing?.raceId !== r.id && <button className="primary" disabled={!!busy} onClick={() => run(() => prepare(r))}>继续准备并邀请</button>}
                             <button disabled={!!busy} onClick={async () => {
                                 if (await confirmAction({ title: '关闭比赛', confirmText: '关闭比赛',
                                     message: '确定关闭「' + r.title + '」？关闭后将停止签发所有模块入口，已进入的产品不会强制退出。' })) {
@@ -253,11 +272,12 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
             </>}
         </div>
         <footer className="sim-line">
-            <small role="status">{busy || (step === 0 ? '已选 ' + modules.length + ' / 12 · ' + (issue || (immediate.length ? immediate.length + ' 个模块已到开始时间，发布前将请你确认' : '可以邀请选手了'))
-                : step === 1 ? (issue || '全部模块准备成功后，选手会在首页收到邀请。') : '入场进度仅代表已签发入口，不代表完成比赛。')}</small>
+            {preparing ? <ProductWait key={preparing.id} product={preparing.product} progress={preparing.progress}/> :
+            <small role="status">{busy ? <>{step !== 1 && <Spinner/>} {busy}</> : (step === 0 ? '已选 ' + modules.length + ' / 12 · ' + (issue || (immediate.length ? immediate.length + ' 个模块已到开始时间，发布前将请你确认' : '可以邀请选手了'))
+                : step === 1 ? (issue || '全部模块准备成功后，选手会在首页收到邀请。') : '入场进度仅代表已签发入口，不代表完成比赛。')}</small>}
             {step === 0 && <button className="primary" disabled={!ready} onClick={() => navigate(1)}>下一步 · 邀请选手</button>}
-            {step === 1 && <button className="primary" disabled={!!busy || !ready || !players.length} onClick={() => run(publish)}>发布并邀请 {players.length} 人</button>}
-            {step === 2 && <button className="primary" disabled={!!busy} onClick={() => navigate(0)}>编排比赛</button>}
+            {step === 1 && <button className="primary" disabled={!!busy || !ready || !players.length} aria-busy={!!busy} onClick={() => run(publish)}>{busy ? <><Spinner/>正在发布…</> : '发布并邀请 ' + players.length + ' 人'}</button>}
+            {step === 2 && <button className="primary" disabled={!!busy} aria-busy={!!preparing} onClick={() => navigate(0)}>{preparing ? <><Spinner/>正在准备…</> : '编排比赛'}</button>}
         </footer>
     </Overlay>;
 }
