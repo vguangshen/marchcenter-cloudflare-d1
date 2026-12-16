@@ -49,7 +49,7 @@ test('administrators see and manage only their own group, and the super administ
     assert.equal(allGroups.data.groups[0].id, 'direct');
     assert.ok(allGroups.data.groups[0].teacherCount >= 1);
     assert.deepEqual(allGroups.data.groups.find(group => group.id === admin.id), {
-        id: admin.id, username: 'group-admin', email: null, isDisabled: false, teacherCount: 1, studentCount: 1
+        id: admin.id, username: 'group-admin', name: null, email: null, isDisabled: false, teacherCount: 1, studentCount: 1
     });
 
     // The super administrator filters by group; teachers carry their group owner.
