@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { FolderPen, FolderPlus, Info, Loader2, X } from 'lucide-react';
 import { api } from '../../../utils/api';
 import { notify } from '../../../utils/uiFeedback';
@@ -17,7 +17,8 @@ export default function CreateGroupDialog({ group, onClose, onCreated, onRenamed
     const adminGroup = renaming && group.kind !== 'custom';
     const [name, setName] = useState(group?.name || '');
     const [saving, setSaving] = useState(false);
-    const dialogRef = useModalAccessibility(true, () => { if (!saving) onClose(); });
+    const nameRef = useRef(null);
+    const dialogRef = useModalAccessibility(true, () => { if (!saving) onClose(); }, { initialFocusRef: nameRef });
     const trimmed = name.trim();
     const unchanged = renaming && trimmed === (group.name || '');
     const missing = !trimmed && !adminGroup;
@@ -65,7 +66,7 @@ export default function CreateGroupDialog({ group, onClose, onCreated, onRenamed
                 <div className="space-y-3 px-6 py-5">
                     <label className="block">
                         <span className="mb-1.5 block text-xs font-bold text-slate-500">{renaming ? '新名称' : '用户组名称'}</span>
-                        <input autoFocus value={name} onChange={event => setName(event.target.value)} maxLength={30}
+                        <input ref={nameRef} value={name} onChange={event => setName(event.target.value)} maxLength={30}
                             onFocus={renaming ? event => event.target.select() : undefined}
                             placeholder={adminGroup ? adminGroupDefault(group.username) : '例如：2026 春季培训班'} className="mc-input w-full" />
                     </label>
