@@ -935,9 +935,9 @@ body {
 }
 
 .dark .settings-shell .role-badge-admin {
-    background-color: color-mix(in srgb, var(--color-indigo-900, #312e81) 62%, transparent) !important;
-    border-color: var(--color-indigo-500, #6366f1) !important;
-    color: var(--color-indigo-200, #c7d2fe) !important;
+    background-color: color-mix(in srgb, var(--color-purple-900, #59168b) 62%, transparent) !important;
+    border-color: var(--color-purple-500, #ad46ff) !important;
+    color: var(--color-purple-200, #e9d4ff) !important;
 }
 
 .dark .settings-shell .role-badge-teacher {

@@ -6,7 +6,7 @@ import { canManageUser } from './userBatch';
 
 const ROLE_META = {
     super_admin: { label: '超级管理员', avatar: 'from-amber-400 to-amber-600', badge: 'border-amber-200 bg-amber-50 text-amber-700' },
-    admin: { label: '管理员', avatar: 'from-indigo-400 to-violet-600', badge: 'border-indigo-200 bg-indigo-50 text-indigo-700' },
+    admin: { label: '管理员', avatar: 'from-indigo-400 to-violet-600', badge: 'border-purple-200 bg-purple-50 text-purple-700' },
     teacher: { label: '教师', avatar: 'from-sky-400 to-blue-600', badge: 'border-blue-200 bg-blue-50 text-blue-700' },
     student: { label: '学生', avatar: 'from-emerald-400 to-teal-600', badge: 'border-emerald-200 bg-emerald-50 text-emerald-700' }
 };
@@ -55,6 +55,8 @@ export default function UserAccountRow({ user, currentUser, classes, onLocation,
                 } : undefined}>
                 <div className="user-account-identity flex min-w-0 items-start gap-2.5">
                     {leading}
+                    {/* Rows that can't be checked keep the checkbox column so avatars stay aligned. */}
+                    {selectMode && !selectable && <span aria-hidden="true" className="user-select-box invisible" />}
                     {selectable && (
                         <span className="user-select-box">
                             <input type="checkbox" id={checkboxId} checked={selected} onChange={() => onToggleSelect(user)} aria-label={`选择 ${user.username}`} />

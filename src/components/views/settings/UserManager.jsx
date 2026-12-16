@@ -19,6 +19,7 @@ import { useBulkSelection } from './useBulkSelection';
 
 const EMPTY_IDS = new Set();
 const EMPTY_FILTERS = {};
+const CARET_SPACER = <span aria-hidden="true" className="user-class-caret user-class-caret--empty" />;
 
 const SECONDARY_BUTTON = 'inline-flex min-h-9 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-40';
 
@@ -57,7 +58,7 @@ function TeacherGroup({ cache, teacher, appliedSearch, revision, rowProps, delet
             className="user-class-caret">
             <ChevronRight aria-hidden="true" size={16} strokeWidth={2.5} />
         </button>
-    ) : <span aria-hidden="true" className="user-class-caret user-class-caret--empty" />;
+    ) : CARET_SPACER;
 
     return (
         <>
@@ -190,6 +191,8 @@ const UserManager = ({
         showGroup: isSuperAdmin && group === 'all'
     };
     const visibleUsers = users.filter(account => !deletedAccountIds.has(account.id));
+    // When any teacher row shows an expand caret, every top-level row keeps that column so avatars line up.
+    const caretColumn = visibleUsers.some(user => user.role === 'teacher' && user.studentCount != null);
 
     return (
         <div className="user-directory animate-in fade-in duration-500" inert={Boolean(batch.action)}>
@@ -245,7 +248,7 @@ const UserManager = ({
                                 rowProps={rowProps} deletedAccountIds={deletedAccountIds} onSelectClass={batch.selectAll} pending={pending}
                                 selectedStudents={batch.selectedClasses.get(user.id)?.length}
                                 registerStudents={batch.enabled ? batch.registerStudents : null} />
-                            : <UserAccountRow user={user} {...rowProps} />}
+                            : <UserAccountRow user={user} {...rowProps} leading={caretColumn ? CARET_SPACER : null} />}
                     </li>)}
                 </ul>
                 {!visibleUsers.length && !loadError && !loading && <div className="flex flex-col items-center gap-3 px-4 py-10 text-sm font-semibold text-slate-500">
