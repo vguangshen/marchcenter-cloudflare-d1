@@ -39,7 +39,10 @@ test('class members expand under their teacher and account actions fit a narrow 
 
     const expand = page.getByRole('button', { name: /展开 teacher-a 的学生/ });
     await expand.waitFor();
-    assert.equal((await expand.innerText()).trim(), '2 名学生');
+    const teacherRow = page.getByRole('listitem').filter({ has: expand });
+    await teacherRow.getByText('2 名学生', { exact: true }).first().waitFor();
+    // The "select class" action lives in the expanded list header, not on the collapsed row.
+    assert.equal(await teacherRow.getByRole('button', { name: /批量管理 teacher-a/ }).count(), 0);
     assert.equal(await page.getByText('Class A', { exact: true }).count(), 0);
     assert.equal(await page.getByText('student-a', { exact: true }).count(), 0);
     await expand.click();
@@ -237,6 +240,8 @@ test('bulk management selects a whole class across pages, applies changes and ke
     } finally { release(); }
     await button('退出批量').click();
     await button('收起 teacher-a 的学生，203 名学生').click();
+    // Selecting the class is offered in the expanded list header.
+    await button('展开 teacher-a 的学生，203 名学生').click();
     await button('批量管理 teacher-a 的学生').click();
     await page.getByText('已选 203 个账号', { exact: true }).waitFor();
     assert.equal(await checkbox('选择 teacher-a').isChecked(), false);

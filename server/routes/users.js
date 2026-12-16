@@ -451,16 +451,21 @@ const USER_ACTIVITY_ORDER = 'COALESCE(u.last_seen_at, u.last_login_at) DESC, u.i
 // A missing class or inaccessible owner leaves the student visible as an independent row.
 async function readUserGroups(visibility, search, { pageSize, offset }, actor) {
     const groups = `WITH visible AS (
-            SELECT u.id, u.role, u.class_id, CASE WHEN ${search.sql} THEN 1 ELSE 0 END AS matched
+            SELECT u.id, u.role, u.class_id, CASE WHEN ${search.sql} THEN 1 ELSE 0 END AS matched,
+                   CASE WHEN u.is_disabled THEN 1 ELSE 0 END AS disabled,
+                   -- Same rule as the row's status dot: active in the last 5 minutes and not disabled.
+                   CASE WHEN NOT u.is_disabled AND julianday(COALESCE(u.last_seen_at, u.last_login_at)) >= julianday('now') - 5.0 / 1440 THEN 1 ELSE 0 END AS online
             FROM users u WHERE ${visibility.sql}
         ), members AS (
-            SELECT account.id, COALESCE(teacher.id, account.id) AS rootId, account.matched
+            SELECT account.id, COALESCE(teacher.id, account.id) AS rootId, account.matched, account.disabled, account.online
             FROM visible account
             LEFT JOIN classes owned ON owned.id = account.class_id AND account.role IN ('student', 'user')
             LEFT JOIN visible teacher ON teacher.id = owned.teacher_user_id AND teacher.role = 'teacher'
         ), groups AS (
             SELECT rootId, COUNT(*) - 1 AS studentCount, SUM(matched) AS matches,
-                   SUM(CASE WHEN id <> rootId THEN matched ELSE 0 END) AS matchingStudentCount
+                   SUM(CASE WHEN id <> rootId THEN matched ELSE 0 END) AS matchingStudentCount,
+                   SUM(CASE WHEN id <> rootId THEN online ELSE 0 END) AS onlineStudentCount,
+                   SUM(CASE WHEN id <> rootId THEN disabled ELSE 0 END) AS disabledStudentCount
             FROM members GROUP BY rootId HAVING SUM(matched) > 0
         )`;
     const params = [...search.params, ...visibility.params];
@@ -471,6 +476,7 @@ async function readUserGroups(visibility, search, { pageSize, offset }, actor) {
                    COALESCE(SUM(CASE WHEN rootId = ? THEN matchingStudentCount ELSE matches END), 0) AS selectableTotal
          FROM groups`, [...params, actor.id]],
         [`${groups} SELECT ${USER_LIST_FIELDS}, g.studentCount, g.matchingStudentCount,
+                   g.onlineStudentCount, g.disabledStudentCount,
                    g.matches - g.matchingStudentCount AS selfMatched
          ${USER_LIST_FROM} JOIN groups g ON g.rootId = u.id
          ORDER BY CASE u.role WHEN 'super_admin' THEN 0 WHEN 'admin' THEN 1 WHEN 'teacher' THEN 2 ELSE 3 END,

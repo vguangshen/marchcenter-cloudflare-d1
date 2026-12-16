@@ -23,7 +23,7 @@ function readDevice(info) {
     return { name: [os, browser].filter(Boolean).join(' · ') || (ua ? '其他设备' : ''), resolution: data?.screenResolution };
 }
 
-export default function UserAccountRow({ user, currentUser, classes, onLocation, onReset, onCorrectEmail, onPermission, onToggleStatus, onClassChange, onDeleteAccount, onSwitchRole, showGroup = false, deletingAccountId, children, nested = false, selectMode = false, selectedIds, onToggleSelect }) {
+export default function UserAccountRow({ user, currentUser, classes, onLocation, onReset, onCorrectEmail, onPermission, onToggleStatus, onClassChange, onDeleteAccount, onSwitchRole, showGroup = false, deletingAccountId, children, leading = null, onRowClick, nested = false, selectMode = false, selectedIds, onToggleSelect }) {
     const [actionsOpen, setActionsOpen] = useState(false);
     const actionsId = useId();
     const role = ROLE_META[user.role] || ROLE_META.student;
@@ -44,8 +44,17 @@ export default function UserAccountRow({ user, currentUser, classes, onLocation,
 
     return (
         <>
-            <div data-selected={selected || undefined} className="user-account-grid user-account-row relative px-3 py-4 transition-colors sm:px-4">
+            <div data-selected={selected || undefined} data-row-toggle={onRowClick ? '' : undefined}
+                className="user-account-grid user-account-row relative px-3 py-4 transition-colors sm:px-4"
+                onClick={onRowClick ? event => {
+                    // Blank areas of the row toggle it; controls, portalled menus and text selection keep their own behaviour.
+                    if (!event.currentTarget.contains(event.target)) return;
+                    if (event.target.closest('button, a, input, label, select, textarea, [role="menu"], [role="dialog"]')) return;
+                    if (window.getSelection()?.toString()) return;
+                    onRowClick();
+                } : undefined}>
                 <div className="user-account-identity flex min-w-0 items-start gap-2.5">
+                    {leading}
                     {selectable && (
                         <span className="user-select-box">
                             <input type="checkbox" id={checkboxId} checked={selected} onChange={() => onToggleSelect(user)} aria-label={`选择 ${user.username}`} />

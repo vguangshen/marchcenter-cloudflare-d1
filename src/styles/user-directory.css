@@ -151,6 +151,60 @@
 }
 .dark .role-switch-note { background: rgb(30 41 59 / .6); color: #cbd5e1; }
 
+/* Teacher rows: tree caret before the avatar, summary line under the email. */
+.user-class-caret {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 1.75rem;
+    height: 1.75rem;
+    margin-top: 0.25rem;
+    margin-inline: -0.25rem -0.125rem;
+    border-radius: 0.5rem;
+    color: #64748b;
+    transition: background-color .15s, color .15s;
+}
+.user-class-caret svg { transition: transform .18s ease; }
+.user-class-caret[aria-expanded="true"] { color: var(--bulk-primary); }
+.user-class-caret[aria-expanded="true"] svg { transform: rotate(90deg); }
+.user-class-caret:hover, .user-account-row[data-row-toggle]:hover .user-class-caret { background: var(--bulk-selected); color: var(--bulk-primary); }
+.user-class-caret--empty { visibility: hidden; }
+.user-account-row[data-row-toggle] { cursor: pointer; }
+.user-class-summary {
+    margin-top: 0.375rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+    color: #64748b;
+}
+.user-class-summary > span { display: inline-flex; align-items: center; gap: 0.3rem; white-space: nowrap; }
+.user-class-summary__count { font-weight: 650; color: #334155; }
+.dark .user-class-summary__count { color: #cbd5e1; }
+.user-class-summary__selected {
+    border-radius: 999px;
+    background: var(--bulk-selected);
+    padding: 0 0.5rem;
+    font-weight: 650;
+    color: var(--bulk-primary);
+}
+.user-class-dot { display: inline-block; width: 0.375rem; height: 0.375rem; border-radius: 999px; }
+.user-student-list__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    border-bottom: 1px solid rgb(226 232 240 / .7);
+    padding: 0.25rem 1rem 0.25rem 1.25rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #64748b;
+}
+.dark .user-student-list__head { border-color: rgb(51 65 85 / .6); color: #94a3b8; }
+
 .user-student-list {
     margin-inline-start: 0.65rem;
     border-inline-start: 2px solid var(--color-indigo-200, #c7d2fe);

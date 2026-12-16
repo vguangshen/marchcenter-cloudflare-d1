@@ -45,30 +45,43 @@ function TeacherGroup({ cache, teacher, appliedSearch, revision, rowProps, delet
         return () => window.clearTimeout(timer);
     }, [cache, count, queryString, listRevision]);
     const prefetchNow = () => { if (count) prefetchUsers(cache, queryString, { urgent: true, revision: listRevision }); };
+    const toggle = () => setManualExpansion(!expanded);
+    const online = Number(teacher.onlineStudentCount) || 0;
+    const disabled = Number(teacher.disabledStudentCount) || 0;
+    const countLabel = matched ? `匹配 ${matched} / ${count} 名学生` : `${count} 名学生`;
+
+    const caret = count ? (
+        <button type="button" aria-expanded={expanded} aria-controls={groupId} onClick={toggle}
+            onPointerEnter={prefetchNow} onFocus={prefetchNow}
+            aria-label={`${expanded ? '收起' : '展开'} ${teacher.username} 的学生，${countLabel}`}
+            className="user-class-caret">
+            <ChevronRight aria-hidden="true" size={16} strokeWidth={2.5} />
+        </button>
+    ) : <span aria-hidden="true" className="user-class-caret user-class-caret--empty" />;
 
     return (
         <>
-            <UserAccountRow user={teacher} {...rowProps} selectMode={rowProps.selectMode && (teacher.selfMatched !== 0 || rowProps.selectedIds.has(teacher.id))}>
-                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                    {count ? (
-                        <button type="button" aria-expanded={expanded} aria-controls={groupId} onClick={() => setManualExpansion(!expanded)}
-                            onPointerEnter={prefetchNow} onFocus={prefetchNow}
-                            aria-label={`${expanded ? '收起' : '展开'} ${teacher.username} 的学生，${count} 名学生`}
-                            className="inline-flex min-h-8 items-center gap-1 whitespace-nowrap rounded-lg bg-indigo-50 px-2 font-bold text-indigo-700 transition-colors hover:bg-indigo-100 dark:text-indigo-300">
-                            <ChevronRight aria-hidden="true" className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-90' : ''}`} />
-                            {matched ? `匹配 ${matched} / ${count} 名学生` : `${count} 名学生`}
-                        </button>
-                    ) : <span className="text-slate-500">0 名学生</span>}
-                    {count > 0 && (
-                        <button type="button" className="user-class-bulk" aria-label={`${classSelected ? '取消选择' : '批量管理'} ${teacher.username} 的学生`}
-                            disabled={pending} onClick={() => { if (!classSelected) setManualExpansion(true); onSelectClass(teacher); }}>
-                            <ListChecks size={14} aria-hidden="true" />{matched ? '选匹配学生' : classSelected ? '取消全班' : '选全班'}
-                        </button>
-                    )}
-                </div>
+            <UserAccountRow user={teacher} {...rowProps} leading={caret}
+                onRowClick={count ? () => { prefetchNow(); toggle(); } : undefined}
+                selectMode={rowProps.selectMode && (teacher.selfMatched !== 0 || rowProps.selectedIds.has(teacher.id))}>
+                <p className="user-class-summary">
+                    {count ? <>
+                        <span className="user-class-summary__count"><Users size={13} aria-hidden="true" />{countLabel}</span>
+                        {!matched && online > 0 && <span><i aria-hidden="true" className="user-class-dot bg-emerald-600 dark:bg-emerald-400" />{online} 在线</span>}
+                        {!matched && disabled > 0 && <span><i aria-hidden="true" className="user-class-dot bg-red-600 dark:bg-red-400" />{disabled} 已禁用</span>}
+                        {selectedStudents > 0 && <span className="user-class-summary__selected">已选 {selectedStudents}</span>}
+                    </> : <span>暂无学生</span>}
+                </p>
             </UserAccountRow>
             <div id={groupId} hidden={!expanded} className="user-student-list border-t border-slate-100 dark:border-slate-800">
                 {expanded && <>
+                    <div className="user-student-list__head">
+                        <span>{countLabel}{!matched && online > 0 && ` · ${online} 在线`}</span>
+                        <button type="button" className="user-class-bulk" aria-label={`${classSelected ? '取消选择' : '批量管理'} ${teacher.username} 的学生`}
+                            disabled={pending} onClick={() => onSelectClass(teacher)}>
+                            <ListChecks size={14} aria-hidden="true" />{matched ? '选匹配学生' : classSelected ? '取消全班' : '选全班'}
+                        </button>
+                    </div>
                     {students.length > 0 && <ul aria-label={`${teacher.username} 的学生`} className="divide-y divide-slate-200/60 dark:divide-slate-700/60">
                         {students.map(student => <li key={student.id}><UserAccountRow user={student} nested {...rowProps} /></li>)}
                     </ul>}
