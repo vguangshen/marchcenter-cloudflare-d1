@@ -12,6 +12,8 @@ const operation = (operationName, path, parameters, evidenceLevel = 'official-ca
 const optional = name => ({ name, required: false, nullWire: 'bare-name' });
 
 export const JAVA_OPERATION_REGISTRY = Object.freeze({
+    getTrainingScore: operation('getTrainingScore', '/getTrainingScore', [optional('u'), optional('type')], 'official-static-derived'),
+    getStudentTheoreticalScore: operation('getStudentTheoreticalScore', '/getStudentTheoreticalScore', [optional('u')], 'official-static-derived'),
     tokenInfo: operation('tokenInfo', '/tokenInfo', []),
     getUserName: operation('getUserName', '/getUserName', [
         optional('teamName'), optional('classMode'), optional('u'),

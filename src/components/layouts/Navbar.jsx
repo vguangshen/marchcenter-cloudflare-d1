@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
     LogOut, Search, LayoutDashboard, Settings,
-    Pencil, Check, Megaphone, LayoutGrid, Rows3, Bot, LifeBuoy, ChevronDown, ChevronRight, SquarePlus, Trophy, Users, VenetianMask
+    Pencil, Check, Megaphone, LayoutGrid, Rows3, Bot, LifeBuoy, ChevronDown, ChevronRight, SquarePlus, Flag, Trophy, Users, VenetianMask
 } from 'lucide-react';
 import { DEFAULT_SITE_CONFIG, GLASS_INPUT } from '../../constants/config';
 import { THEMES } from '../../constants/themes';
@@ -52,7 +52,7 @@ function NavButton({
     );
 }
 
-function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, editing, onEdit, onAddContest, onAddAgent, onStartCompetition, onOpenUsers, onImpersonate }) {
+function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, editing, onEdit, onAddContest, onAddAgent, onStartCompetition, onSimulation, onOpenUsers, onImpersonate }) {
     const menuId = useId();
     const creationId = useId();
     const root = useRef(null);
@@ -75,7 +75,8 @@ function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, 
     const hasMenu = canEdit || Boolean(onStartCompetition) || Boolean(onOpenUsers) || Boolean(onImpersonate);
     // Rows after the first stack below the menu box as separate pills.
     const competitionRow = canEdit ? 1 : 0;
-    const usersRow = competitionRow + (onStartCompetition ? 1 : 0);
+    const simulationRow = competitionRow + (onStartCompetition ? 1 : 0);
+    const usersRow = simulationRow + (onSimulation ? 1 : 0);
     const impersonateRow = usersRow + (onOpenUsers ? 1 : 0);
     const extraRows = Math.max(impersonateRow + (onImpersonate ? 1 : 0) - 1, 0);
     const stackedRow = index => (index > 0
@@ -237,6 +238,13 @@ function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, 
                                 开启竞赛
                             </button>
                         )}
+                        {onSimulation && (
+                            <button type="button" className={'nav-tools__row nav-tools__competition' + stackedRow(simulationRow).className}
+                                style={stackedRow(simulationRow).style} onClick={() => finish(onSimulation)}>
+                                <span className="nav-tools__icon" aria-hidden="true"><Flag /></span>
+                                模拟比赛
+                            </button>
+                        )}
                         {onOpenUsers && (
                             <button ref={usersButton} type="button"
                                 className={`nav-tools__row nav-tools__competition${stackedRow(usersRow).className}`}
@@ -273,7 +281,7 @@ const Navbar = ({
     onEntryTransitionEnd,
     activeThemeColor = 'blue',
     ticketUnread = 0,
-    onOpenTickets, onStartCompetition, onOpenUsers, onImpersonate
+    onOpenTickets, onStartCompetition, onSimulation, onOpenUsers, onImpersonate
 }) => {
     const isChristmas = immersiveMode === 'christmas';
     const isLunar = immersiveMode === 'lunar_new_year';
@@ -468,7 +476,7 @@ const Navbar = ({
                             <SystemToolsMenu settingsActive={activePage === 'settings'} onSettings={() => setActivePage('settings')}
                                 onExitSettings={() => setActivePage('dashboard')} canEdit={isAdmin}
                                 editing={isCardEditMode} onEdit={() => setIsCardEditMode(value => !value)}
-                                onAddContest={onAdd} onAddAgent={onAddTaskApp} onStartCompetition={onStartCompetition} onOpenUsers={onOpenUsers} onImpersonate={onImpersonate} />
+                                onAddContest={onAdd} onAddAgent={onAddTaskApp} onStartCompetition={onStartCompetition} onSimulation={onSimulation} onOpenUsers={onOpenUsers} onImpersonate={onImpersonate} />
                         )}
 
                         {onOpenTickets && (

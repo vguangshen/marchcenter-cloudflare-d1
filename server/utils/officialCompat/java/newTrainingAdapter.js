@@ -1,5 +1,5 @@
 import { OfficialJavaResponseError } from '../errors.js';
-import { OFFICIAL_FAILURE, OFFICIAL_SUCCESS } from '../resultCodec.js';
+import { OFFICIAL_FAILURE, OFFICIAL_SUCCESS, isTokenExpiredResult } from '../resultCodec.js';
 import { createJavaHttpTransport } from './javaHttpTransport.js';
 import { parseJavaResult, requireJavaResultData } from './javaResultParser.js';
 import { javaUrlDecode, javaUrlEncode } from './formCodec.js';
@@ -144,6 +144,15 @@ export function createNewTrainingAdapter(options = {}) {
                 data += `&classMode=${parameters.classType}`;
             }
             return resultWithData(teacherResult, data);
+        },
+        async readStudentScore(loginName, kind, flag) {
+            const read = () => kind === 'theory'
+                ? invoke('getStudentTheoreticalScore', { u: loginName })
+                : invoke('getTrainingScore', { u: loginName, type: String(flag ?? 0) });
+            const result = await read();
+            if (!isTokenExpiredResult(result)) return result;
+            tokenClient.clear();
+            return read();
         },
         async deleteStudentAccount({ loginName }) {
             return invoke('delStudentDataQueue', { u: loginName });

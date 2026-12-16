@@ -11,7 +11,7 @@ import { validateOfficialTransportAddress } from './officialCompat/cardAddress.j
 // account lookup and other ordinary official API calls.
 export const DEFAULT_MODULE_INIT_TIMEOUT_MS = 120_000;
 
-function officialDependencies(config, context, dependencies) {
+export function officialDependencies(config, context, dependencies) {
     if (dependencies.officialDependencies) return dependencies.officialDependencies;
     return createOfficialDependencyFactory({
         ...(dependencies.official || {}),

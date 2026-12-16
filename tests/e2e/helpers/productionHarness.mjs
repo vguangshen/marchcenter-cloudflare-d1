@@ -321,6 +321,7 @@ export async function createProductionHarness(options = {}) {
                 DELETE FROM user_competition_time_rules;
                 DELETE FROM user_login_locations;
                 DELETE FROM module_init_confirmations;
+                DELETE FROM simulation_races;
                 DELETE FROM competitions;
                 DELETE FROM sso_configs;
                 UPDATE users SET last_seen_at = NULL, last_ip = NULL, user_agent = NULL;

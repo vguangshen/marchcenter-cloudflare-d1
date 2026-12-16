@@ -54,7 +54,7 @@ export function isTimeRuleActive(rule, now = new Date()) {
     return true;
 }
 
-export async function assertCompetitionAccess(user, competitionId, { assignedStudentEntry = false } = {}) {
+export async function assertCompetitionAccess(user, competitionId, { assignedStudentEntry = false, acceptedSimulation = false } = {}) {
     const [[competition]] = await pool.query(
         'SELECT id, unlock_time AS unlockTime, lock_time AS lockTime, sso_check_state AS checkState FROM competitions WHERE id = ? LIMIT 1',
         [competitionId]
@@ -77,7 +77,7 @@ export async function assertCompetitionAccess(user, competitionId, { assignedStu
     // use the whitelist a super administrator configured for them.
     if (role === ROLES.SUPER_ADMIN) return;
     const access = await getUserAccess(user.id);
-    const hasAssignment = role === ROLES.TEACHER && assignedStudentEntry;
+    const hasAssignment = acceptedSimulation || (role === ROLES.TEACHER && assignedStudentEntry);
     if (!hasAssignment && !access.configured) {
         const error = new Error('账号尚未配置竞赛访问权限');
         error.status = 403;

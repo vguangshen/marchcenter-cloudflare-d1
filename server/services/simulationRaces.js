@@ -1,0 +1,204 @@
+import pool from '../config/db.js';
+import { assertCompetitionAccess } from '../utils/accessControl.js';
+import { createRequestDeadline } from '../utils/requestDeadline.js';
+import { withD1Lock } from '../utils/d1Lock.js';
+import { executePlatformCompetitionEntry, preparePlatformCompetition } from '../utils/platformJumpDispatcher.js';
+import { isSuperAdmin } from '../utils/roleAccess.js';
+import { competitionSsoSelector } from './competitionSsoSelection.js';
+import {
+    CARD_FIELDS, CONFIG_JOIN, currentBinding, describePreparationFailure, eventContext, isolatedStudentName,
+    isCompetitionEventId, readCompetitionCardCatalog, resolveEventPlatform, storedCardBinding
+} from './competitionEvents.js';
+
+function check(condition, message, status = 400) {
+    if (!condition) throw Object.assign(new Error(message), { status });
+}
+
+function admin(user) {
+    check(isSuperAdmin(user), '仅超级管理员可管理模拟比赛', 403);
+}
+
+export async function findPlayers(user, query) {
+    admin(user);
+    check(typeof query === 'string' && query.length <= 100, '搜索内容过长');
+    const [players] = await pool.query(`SELECT id, username, role FROM users
+        WHERE id <> ? AND is_disabled = 0 AND instr(lower(username), lower(?)) > 0
+        ORDER BY username COLLATE NOCASE, id LIMIT 50`, [user.id, query.trim()]);
+    return { players };
+}
+
+export async function createRace(user, input) {
+    admin(user);
+    const { id, title, modules, players } = input ?? {};
+    check(isCompetitionEventId(id) && typeof title === 'string' && title.trim() && title.length <= 80, '请填写比赛名称');
+    check(Array.isArray(modules) && modules.length >= 2 && modules.length <= 12, '请选择 2 至 12 个不同产品');
+    check(Array.isArray(players) && players.length && players.length <= 100 && new Set(players).size === players.length
+        && players.every(n => Number.isSafeInteger(n) && n > 0 && n !== user.id), '请选择 1 至 100 名其他用户');
+    const [[existing]] = await pool.query('SELECT creator_id FROM simulation_races WHERE id = ?', [id]);
+    if (existing) {
+        check(existing.creator_id === user.id, '比赛编号冲突', 409);
+        return { id };
+    }
+    const roster = JSON.stringify(players);
+    const [[{ total }]] = await pool.query(`SELECT count(*) AS total FROM users WHERE is_disabled = 0
+        AND id IN (SELECT value FROM json_each(?))`, [roster]);
+    check(total === players.length, '部分账号已停用或不存在，请重新选择');
+    const { rows, profiles } = await readCompetitionCardCatalog();
+    const select = competitionSsoSelector(user, profiles, rows);
+    const now = Date.now();
+    const seen = new Set();
+    const queries = [
+        ['INSERT INTO simulation_races (id, title, creator_id, created_at) VALUES (?, ?, ?, ?)', [id, title.trim(), user.id, now]],
+        ['INSERT INTO simulation_invites (race_id, user_id) SELECT ?, value FROM json_each(?)', [id, roster]]
+    ];
+    for (const [index, item] of modules.entries()) {
+        const card = rows.find(row => row.id === item?.competitionId);
+        check(card && !seen.has(card.id), '产品不存在或已重复选择');
+        seen.add(card.id);
+        const selection = select(card);
+        const profile = selection?.mode === 'auto' ? selection.profile : selection?.profiles.find(x => x.id === item.ssoConfigId);
+        check(profile, '请确认每个产品的免密配置');
+        const { startsAt, endsAt, title: name, instructions = '' } = item;
+        check(Number.isSafeInteger(startsAt) && Number.isSafeInteger(endsAt) && startsAt > now && endsAt > startsAt
+            && endsAt - startsAt <= 7 * 86400000 && endsAt < 8640000000000000, '模块须预约未来时段，单个模块最长 7 天');
+        check(typeof name === 'string' && name.trim() && name.length <= 80 && typeof instructions === 'string'
+            && instructions.length <= 3000, '请填写模块名称，任务说明限 3000 字');
+        const { scoreKind = 'train', fullScore = 100, points = 100 } = item;
+        check(['train', 'theory'].includes(scoreKind) && !(profile.method === 'crossBorderCommerce' && scoreKind === 'theory'),
+            '该产品不支持所选成绩类型');
+        check(Number.isInteger(fullScore) && fullScore >= 1 && fullScore <= 100000 && Number.isInteger(points)
+            && points >= 1 && points <= 10000, '请填写有效的产品满分和模块分值');
+        queries.push([`INSERT INTO simulation_modules (id, race_id, position, competition_id, title, instructions,
+            starts_at, ends_at, platform_sso_config_id, platform_sso_method, card_binding, score_kind, full_score, points)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [crypto.randomUUID(), id, index, card.id, name.trim(),
+            instructions.trim(), startsAt, endsAt, profile.id, profile.method, storedCardBinding(card), scoreKind, fullScore, points]]);
+    }
+    await pool.batch(queries);
+    return { id };
+}
+
+export async function listRaces(user, manage) {
+    if (manage) admin(user);
+    const now = Date.now();
+    const [rows] = await pool.query(`SELECT r.id AS raceId, r.title AS raceTitle, r.published_at AS publishedAt,
+        r.closed_at AS closedAt, invite.accepted_at AS acceptedAt, m.id, m.title, m.competition_id AS competitionId,
+        card.title AS product, m.score_kind AS scoreKind, m.full_score AS fullScore, m.points, m.starts_at AS startsAt, m.ends_at AS endsAt, m.ready_at AS readyAt,
+        CASE WHEN ? OR (invite.accepted_at IS NOT NULL AND m.starts_at <= ?) THEN m.instructions ELSE '' END AS instructions,
+        entry.entered_at AS enteredAt
+        FROM simulation_races r JOIN simulation_modules m ON m.race_id = r.id
+        LEFT JOIN competitions card ON card.id = m.competition_id
+        LEFT JOIN simulation_invites invite ON invite.race_id = r.id AND invite.user_id = ?
+        LEFT JOIN simulation_entries entry ON entry.module_id = m.id AND entry.user_id = ?
+        WHERE ${manage ? 'r.creator_id = ?' : `invite.user_id = ? AND r.published_at IS NOT NULL AND r.closed_at IS NULL
+            AND EXISTS (SELECT 1 FROM simulation_modules live WHERE live.race_id = r.id AND live.ends_at > ?)`}
+        ORDER BY r.created_at DESC, m.position`, [manage, now, user.id, user.id, user.id, ...(manage ? [] : [now])]);
+    const races = new Map();
+    for (const { raceId, raceTitle, publishedAt, closedAt, acceptedAt, ...module } of rows) {
+        if (!races.has(raceId)) races.set(raceId, { id: raceId, title: raceTitle, publishedAt, closedAt, acceptedAt, modules: [] });
+        races.get(raceId).modules.push(module);
+    }
+    if (manage) {
+        const [players] = await pool.query(`SELECT i.race_id, u.username, i.accepted_at AS acceptedAt, count(e.module_id) AS entered
+            FROM simulation_invites i JOIN simulation_races r ON r.id = i.race_id JOIN users u ON u.id = i.user_id
+            LEFT JOIN simulation_modules m ON m.race_id = r.id LEFT JOIN simulation_entries e ON e.module_id = m.id AND e.user_id = i.user_id
+            WHERE r.creator_id = ? GROUP BY i.race_id, i.user_id ORDER BY u.username`, [user.id]);
+        for (const race of races.values()) race.players = [];
+        for (const { race_id, ...player } of players) races.get(race_id)?.players.push(player);
+    }
+    return { races: [...races.values()], serverNow: now };
+}
+
+export async function acceptRace(user, id) {
+    const now = Date.now();
+    const [result] = await pool.query(`UPDATE simulation_invites SET accepted_at = COALESCE(accepted_at, ?)
+        WHERE user_id = ? AND race_id = ? AND EXISTS (SELECT 1 FROM simulation_races r JOIN simulation_modules m
+        ON m.race_id = r.id WHERE r.id = ? AND r.published_at IS NOT NULL AND r.closed_at IS NULL AND m.ends_at > ?)`,
+    [now, user.id, id, id, now]);
+    check(result.affectedRows, '邀请不存在或比赛已结束', 404);
+    return { success: true };
+}
+
+export async function closeRace(user, id) {
+    admin(user);
+    const [result] = await pool.query('UPDATE simulation_races SET closed_at = ? WHERE creator_id = ? AND id = ? AND closed_at IS NULL',
+        [Date.now(), user.id, id]);
+    check(result.affectedRows, '比赛已关闭或不存在', 404);
+    return { success: true };
+}
+
+export async function moduleRow(id, { includeClosed = false } = {}) {
+    const [[row]] = await pool.query(`SELECT m.*, r.creator_id, r.published_at, r.closed_at, ${CARD_FIELDS},
+        CASE WHEN json_valid(selected.config_data) THEN json_extract(selected.config_data, '$.method') END AS saved_platform_sso_method,
+        CASE WHEN json_valid(selected.config_data) THEN json_extract(selected.config_data, '$.canaryOnly') END AS platform_sso_canary_only
+        FROM simulation_modules m JOIN simulation_races r ON r.id = m.race_id
+        JOIN competitions card ON card.id = m.competition_id ${CONFIG_JOIN}
+        LEFT JOIN sso_configs selected ON selected.id = m.platform_sso_config_id
+        WHERE m.id = ? AND (? OR r.closed_at IS NULL)`, [id, includeClosed]);
+    check(row && currentBinding(row), '比赛已关闭或产品配置已变更', 409);
+    return row;
+}
+
+// Prepare independently so a failed provider never forces another module to be rebuilt.
+export async function prepareModule(user, id, signal) {
+    admin(user);
+    check(isCompetitionEventId(id), '模块编号不正确');
+    return withD1Lock('simulation:' + id, async () => {
+        const row = await moduleRow(id);
+        check(row.creator_id === user.id, '仅发起人可准备模块', 403);
+        if (row.ready_at) return { success: true };
+        const started = Date.now();
+        check(started < row.ends_at, '模块已结束，请重新安排比赛', 409);
+        const [players] = await pool.query(`SELECT u.id FROM simulation_invites i JOIN users u ON u.id = i.user_id
+            WHERE i.race_id = ? ORDER BY u.id`, [row.race_id]);
+        check(players.length, '没有可用的参赛账号', 409);
+        const context = { ...eventContext(row, 'teacher', row.starts_at, row.ends_at), userId: user.id,
+            studentList: players.map(player => isolatedStudentName(id, player.id)) };
+        const { effectiveConfig, dependencies } = await resolveEventPlatform(row, context);
+        const deadline = createRequestDeadline(90000, signal);
+        try {
+            await preparePlatformCompetition(effectiveConfig, context, { ...dependencies, official: { signal: deadline.signal } });
+            deadline.signal.throwIfAborted();
+        } catch (error) {
+            if (deadline.signal.aborted) throw Object.assign(new Error('准备模块超时或已取消，请重试'), { status: 504 });
+            throw Object.assign(new Error(describePreparationFailure(row, error, started)), { status: 502 });
+        } finally {
+            deadline.dispose();
+        }
+        await moduleRow(id);
+        await pool.batch([
+            ['UPDATE simulation_modules SET ready_at = ? WHERE id = ?', [Date.now(), id]],
+            [`UPDATE simulation_races SET published_at = ? WHERE id = ? AND closed_at IS NULL
+                AND NOT EXISTS (SELECT 1 FROM simulation_modules WHERE race_id = ? AND ready_at IS NULL)`,
+            [Date.now(), row.race_id, row.race_id]]
+        ]);
+        return { success: true };
+    }, { signal, leaseMs: 120000, waitMs: 3000 });
+}
+
+export async function launchSimulation(user, id, competitionId, { onStage, signal, dashboard }) {
+    const read = async () => {
+        const row = await moduleRow(id);
+        const now = Date.now();
+        check(row.competition_id === competitionId && row.ready_at && row.published_at
+            && now >= row.starts_at && now < row.ends_at, '当前不在模块开放时段', 409);
+        const [[invite]] = await pool.query(`SELECT i.accepted_at FROM simulation_invites i JOIN users u ON u.id = i.user_id
+            WHERE i.race_id = ? AND i.user_id = ? AND u.is_disabled = 0`, [row.race_id, user.id]);
+        check(invite?.accepted_at, '请先接受本场比赛邀请', 403);
+        await assertCompetitionAccess(user, competitionId, { acceptedSimulation: true });
+        return row;
+    };
+    check(isCompetitionEventId(id), '模块编号不正确');
+    return withD1Lock('simulation-entry:' + id + ':' + user.id, async () => {
+        const row = await read();
+        dashboard.searchParams.set('simulation', row.race_id);
+        const context = { ...eventContext(row, 'student', row.starts_at, row.ends_at, user),
+            onStage, accountWasReady: row.platform_sso_method !== 'java', soapReturnUrl: dashboard.href };
+        const { effectiveConfig, dependencies } = await resolveEventPlatform(row, context);
+        const redirectUrl = await executePlatformCompetitionEntry(effectiveConfig, context, { ...dependencies, official: { signal } });
+        signal?.throwIfAborted();
+        await read();
+        await pool.query('INSERT OR IGNORE INTO simulation_entries (module_id, user_id, entered_at) VALUES (?, ?, ?)',
+            [id, user.id, Date.now()]);
+        return { success: true, redirectUrl, postForm: null, adapter: effectiveConfig.method };
+    }, { signal, leaseMs: 120000, waitMs: 3000 });
+}

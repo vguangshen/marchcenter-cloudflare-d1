@@ -76,7 +76,8 @@ const BACKUP_TABLES = [
     'support_tickets', 'support_ticket_messages', 'support_ticket_attachments',
     'support_chat_conversations', 'support_chat_messages', 'support_chat_attachments', 'support_chat_options',
     'support_chat_knowledge', 'support_chat_knowledge_revision',
-    'competition_events', 'competition_event_teachers'
+    'competition_events', 'competition_event_teachers',
+    'simulation_races', 'simulation_modules', 'simulation_invites', 'simulation_entries', 'simulation_judges'
 ];
 
 // D1 rejects any single SQL statement over 100,000 bytes; stay well below it.

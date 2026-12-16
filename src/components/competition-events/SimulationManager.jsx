@@ -1,0 +1,209 @@
+import PlayerPicker from './PlayerPicker';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, Check, Plus, Search, Trash2 } from 'lucide-react';
+import { confirmAction } from '../../utils/uiFeedback';
+import SimulationBoard from './SimulationBoard';
+import { api } from '../../utils/api';
+import { beijingInstant, dateLabel } from './competitionEventDisplay';
+
+function localTime(timestamp) {
+    return new Date(timestamp + 8 * 3600000).toISOString().slice(0, 16);
+}
+
+function ModuleEditor({ item, index, length, change, move, remove }) {
+    const selection = item.card.ssoSelection;
+    const method = selection.profile?.method || selection.profiles?.find(p => p.id === item.ssoConfigId)?.method;
+    return <article className="sim-panel">
+        <div className="sim-line"><h3><span className="sim-number">{index + 1}</span>{item.card.title}</h3>
+            <div className="sim-actions">
+                <button aria-label="上移模块" disabled={!index} onClick={() => move(-1)}><ArrowUp size={16}/></button>
+                <button aria-label="下移模块" disabled={index === length - 1} onClick={() => move(1)}><ArrowDown size={16}/></button>
+                <button aria-label="移除模块" onClick={remove}><Trash2 size={16}/></button>
+            </div>
+        </div>
+        <label>模块名称<input value={item.title} maxLength={80} onChange={e => change({ title: e.target.value })}/></label>
+        {selection.mode === 'manual' && <label>免密配置<select value={item.ssoConfigId || ''} onChange={e => change({ ssoConfigId: Number(e.target.value), scoreKind: 'train' })}>
+            <option value="">选择产品对应配置</option>{selection.profiles.map(p => <option key={p.id} value={p.id}>{p.name} · {p.method}</option>)}
+        </select></label>}
+        <div className="sim-times">
+            <label>开始时间<input type="datetime-local" value={item.start} onChange={e => change({ start: e.target.value })}/></label>
+            <label>结束时间<input type="datetime-local" value={item.end} onChange={e => change({ end: e.target.value })}/></label>
+        </div>
+        <div className="sim-score-settings">
+            <label>取分类型<select value={item.scoreKind} onChange={e => change({ scoreKind: e.target.value })}>
+                <option value="train">实操成绩</option>
+                {method !== 'crossBorderCommerce' && <option value="theory">理论成绩</option>}
+            </select></label>
+            <label>产品满分<input type="number" min="1" max="100000" value={item.fullScore}
+                onChange={e => change({ fullScore: e.target.value })}/></label>
+            <label>计入总分<input type="number" min="1" max="10000" value={item.points}
+                onChange={e => change({ points: e.target.value })}/></label>
+        </div>
+        <small>按比例折算，例如产品满分 100，计入 40 分，原始成绩 80 计 32 分。</small>
+        <label>任务说明<textarea rows={2} placeholder="开赛后选手可见，可填写任务目标、操作要求和提交方式" maxLength={3000}
+            value={item.instructions} onChange={e => change({ instructions: e.target.value })}/></label>
+    </article>;
+}
+
+export default function SimulationManager({ Overlay, root, onClose, token }) {
+    const [scoreId, setScoreId] = useState(null);
+    const [history, setHistory] = useState(null);
+    const [cards, setCards] = useState([]);
+    const [title, setTitle] = useState('');
+    const [modules, setModules] = useState([]);
+    const [players, setPlayers] = useState([]);
+    const [query, setQuery] = useState('');
+    const [step, setStep] = useState(0);
+    const [busy, setBusy] = useState('');
+    const [error, setError] = useState('');
+    const [message, setMessage] = useState('');
+    const [revision, setRevision] = useState(0);
+    const request = useRef(null);
+    const body = useRef(null);
+    const manageUrl = root + '?manage=1';
+    useEffect(() => {
+        const controller = new AbortController();
+        const opts = { signal: controller.signal, retry: 0 };
+        const fail = e => { if (!controller.signal.aborted) setError(e.message); };
+        api.get('/competition-events/cards', opts).then(r => setCards(r.cards)).catch(fail);
+        api.get(manageUrl, opts).then(r => setHistory(r.races)).catch(fail);
+        return () => controller.abort();
+    }, [manageUrl, revision]);
+    function navigate(index) {
+        setStep(index);
+        setMessage('');
+        setError('');
+        if (body.current) body.current.scrollTop = 0;
+    }
+    function add(card) {
+        const start = beijingInstant(modules.at(-1)?.end) || Math.ceil((Date.now() + 900000) / 900000) * 900000;
+        setModules([...modules, { card, title: card.title.slice(0, 80), instructions: '', scoreKind: 'train', fullScore: 100, points: 100, start: localTime(start), end: localTime(start + 3600000) }]);
+    }
+    const ready = title.trim() && modules.length >= 2 && modules.every(item => item.title.trim()
+        && Number.isInteger(+item.fullScore) && +item.fullScore > 0 && +item.fullScore <= 100000
+        && Number.isInteger(+item.points) && +item.points > 0 && +item.points <= 10000
+        && beijingInstant(item.start) > Date.now() && beijingInstant(item.end) > beijingInstant(item.start)
+        && (item.card.ssoSelection.mode === 'auto' || item.ssoConfigId));
+    async function run(action) {
+        setMessage('');
+        setError('');
+        setBusy('正在保存…');
+        try { await action(); }
+        catch (e) { setError(e.message); }
+        finally { setBusy(''); }
+    }
+    async function reload() {
+        const result = await api.get(manageUrl, { retry: 0 });
+        setHistory(result.races);
+        return result.races;
+    }
+    async function prepare(race) {
+        for (const [i, m] of race.modules.entries()) {
+            if (m.readyAt) continue;
+            if (localStorage.getItem('authToken') !== token) throw new Error('登录账号已切换');
+            setBusy('准备模块 ' + (i + 1) + '/' + race.modules.length + ' · ' + m.title);
+            try { await api.post(root + '/' + m.id + '/prepare', {}, { retry: 0, timeoutMs: 100000 }); }
+            catch (e) {
+                await reload();
+                throw new Error(m.title + ' 准备失败，可重试未完成模块。' + e.message);
+            }
+        }
+        await reload();
+        setMessage('全部模块已就绪，邀请已发送至参赛账号首页。');
+    }
+    async function publish() {
+        const payload = { title, players: players.map(p => p.id),
+            modules: modules.map(({ card, title, instructions, start, end, scoreKind, fullScore, points, ssoConfigId }) => ({
+                competitionId: card.id, title, instructions, scoreKind, fullScore: +fullScore, points: +points, startsAt: beijingInstant(start), endsAt: beijingInstant(end), ssoConfigId
+            })) };
+        const key = JSON.stringify(payload);
+        if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() };
+        const { id } = await api.post(root, { ...payload, id: request.current.id }, { retry: 0 });
+        const race = (await reload()).find(r => r.id === id);
+        if (!race) throw new Error('请刷新比赛记录后重试');
+        navigate(2);
+        setTitle(''); setModules([]); setPlayers([]); request.current = null;
+        await prepare(race);
+    }
+    const close = async () => {
+        if (busy) return;
+        if ((title.trim() || modules.length || players.length) && !await confirmAction({
+            title: '放弃比赛编排', message: '关闭后，尚未发布的模块和邀请名单将丢失。', confirmText: '放弃编排'
+        })) return;
+        onClose();
+    };
+    if (scoreId) return <Overlay title="成绩与排名" close={() => setScoreId(null)}>
+        <SimulationBoard root={root} id={scoreId} back={() => setScoreId(null)} />
+    </Overlay>;
+    return <Overlay title="模拟比赛管理" close={close}>
+        <div className="sim-nav">
+            {['编排模块', '邀请选手', '比赛记录'].map((label, i) => <button key={label} disabled={!!busy || (i === 1 && !ready)}
+                aria-pressed={step === i} onClick={() => { navigate(i); if (i === 2) setRevision(v => v + 1); }}>{label}</button>)}
+        </div>
+        <div className="sim-body" ref={body}>
+            {error && <p role="alert">{error} <button onClick={() => { setError(''); setRevision(v => v + 1); }}>刷新</button></p>}
+            {message && <p role="status">{message}</p>}
+            {step === 0 && <>
+                <div className="sim-heading"><h2>编排模拟比赛</h2><small>北京时间 · 每个模块独立计时，最长 7 天</small></div>
+                <label>比赛名称<input placeholder="例如：电子商务综合技能模拟赛" value={title} maxLength={80} onChange={e => setTitle(e.target.value)}/></label>
+                <div className="sim-layout">
+                    <aside className="sim-panel"><h3>选择产品</h3>
+                        <label className="sim-search"><Search size={16}/><input placeholder="搜索产品或分类" value={query} onChange={e => setQuery(e.target.value)}/></label>
+                        <div className="sim-products">
+                            {cards.filter(c => (c.title + ' ' + c.category).toLowerCase().includes(query.trim().toLowerCase())).map(c => {
+                                const added = modules.some(m => m.card.id === c.id);
+                                return <button key={c.id} disabled={added || modules.length >= 12} onClick={() => add(c)}>
+                                    <span>{c.title}<small>{c.category}</small></span>{added ? <Check size={16}/> : <Plus size={16}/>}</button>;
+                            })}
+                        </div>
+                    </aside>
+                    <div>{!modules.length && <div className="sim-empty"><h3>添加第一个模块</h3><p>选择 2 至 12 个产品，按比赛顺序编排。新增模块默认接续上一场，可单独调整时间。</p></div>}
+                        {modules.map((item, i) => <ModuleEditor key={item.card.id} item={item} index={i} length={modules.length}
+                            change={patch => setModules(modules.map(m => m === item ? { ...m, ...patch } : m))}
+                            remove={() => setModules(modules.filter(m => m !== item))}
+                            move={delta => { const next = [...modules]; next.splice(i, 1); next.splice(i + delta, 0, item); setModules(next); }} />)}
+                    </div>
+                </div>
+            </>}
+            {step === 1 && <>
+                <div className="sim-heading"><h2>{title}</h2><small>{modules.length} 个模块 · 总分 {modules.reduce((sum, m) => sum + Number(m.points), 0)} · 北京时间</small></div>
+                {modules.map(m => <div className="sim-line" key={m.card.id}><b>{m.title} · {m.scoreKind === 'theory' ? '理论' : '实操'} {m.points} 分</b><small>{dateLabel(beijingInstant(m.start))} — {dateLabel(beijingInstant(m.end))}</small></div>)}
+                <PlayerPicker root={root} selected={players} change={setPlayers}/>
+            </>}
+            {step === 2 && <>
+                <div className="sim-heading"><h2>我的比赛</h2><button disabled={!!busy} onClick={() => run(reload)}>刷新记录</button></div>
+                {!history?.length && <div className="sim-empty">{history ? '还没有创建模拟比赛' : '正在读取…'}</div>}
+                {history?.map(r => {
+                    const ended = r.closedAt || r.modules.every(m => m.endsAt <= Date.now());
+                    return <article key={r.id} className="sim-panel">
+                        <div className="sim-line"><h3>{r.title}</h3><b>{ended ? '已结束' : !r.publishedAt ? '待准备' :
+                            r.modules.some(m => m.startsAt <= Date.now() && m.endsAt > Date.now()) ? '进行中' : '等待开赛'}</b></div>
+                        {r.modules.map(m => <div className="sim-line" key={m.id}><span>{m.readyAt ? '✓' : '○'} {m.title}</span>
+                            <small>{dateLabel(m.startsAt)} — {dateLabel(m.endsAt)}</small></div>)}
+                        <details><summary>接受邀请 {r.players.filter(p => p.acceptedAt).length} / {r.players.length} 人 · 查看入场进度</summary>
+                            {r.players.map(p => <div className="sim-line" key={p.username}><b>{p.username}</b>
+                                <span>{p.acceptedAt ? '已签发 ' + p.entered + ' 个模块入口' : r.publishedAt ? '待接受' : '待邀请'}</span></div>)}
+                        </details>
+                        {r.publishedAt && <button className="primary" disabled={!!busy} onClick={() => setScoreId(r.id)}>成绩与排名</button>}
+                        {!ended && <div className="sim-actions">
+                            {!r.publishedAt && <button className="primary" disabled={!!busy} onClick={() => run(() => prepare(r))}>继续准备并邀请</button>}
+                            <button disabled={!!busy} onClick={async () => {
+                                if (await confirmAction({ title: '关闭比赛', confirmText: '关闭比赛',
+                                    message: '确定关闭「' + r.title + '」？关闭后将停止签发所有模块入口，已进入的产品不会强制退出。' })) {
+                                    run(async () => { await api.post(root + '/' + r.id + '/close', {}, { retry: 0 }); await reload(); });
+                                }
+                            }}>关闭比赛</button>
+                        </div>}
+                    </article>;
+                })}
+            </>}
+        </div>
+        <footer className="sim-line">
+            <small role="status">{busy || (step === 0 ? '已选 ' + modules.length + ' / 12 · 至少两个产品，请填写名称并选择未来时段'
+                : step === 1 ? '全部模块准备成功后，选手会在首页收到邀请。' : '入场进度仅代表已签发入口，不代表完成比赛。')}</small>
+            {step === 0 && <button className="primary" disabled={!ready} onClick={() => navigate(1)}>下一步 · 邀请选手</button>}
+            {step === 1 && <button className="primary" disabled={!!busy || !ready || !players.length} onClick={() => run(publish)}>发布并邀请 {players.length} 人</button>}
+            {step === 2 && <button className="primary" disabled={!!busy} onClick={() => navigate(0)}>编排比赛</button>}
+        </footer>
+    </Overlay>;
+}

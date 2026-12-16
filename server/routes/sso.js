@@ -1,3 +1,4 @@
+import { launchSimulation } from '../services/simulationRaces.js';
 import express from '../compat/express.js';
 import pool from '../config/db.js';
 import { authMiddleware } from '../middleware/auth.js';
@@ -145,6 +146,9 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
     const { configId, method, competitionId, competitionEventId, context = {}, dryRun = false } = body || {};
     if (competitionEventId !== undefined) {
         if (dryRun) throw Object.assign(new Error('竞赛入口参数无效'), { status: 400 });
+        if (typeof competitionEventId === 'string' && competitionEventId.startsWith('sim:')) {
+            return launchSimulation(req.user, competitionEventId.slice(4), competitionId, { onStage, signal, dashboard: dashboardUrl(req) });
+        }
         return launchCompetitionEvent(req.user, competitionEventId, competitionId, { onStage, signal, soapReturnUrl: dashboardUrl(req).href });
     }
     if (competitionId && body.recheckAccount === true) forceAccountSync = true;

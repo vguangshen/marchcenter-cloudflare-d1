@@ -721,3 +721,169 @@ test('competition history pages past the first twenty records and filters by cla
     assert.equal((await call('admin', `${API}/manage?cursor=bogus`)).status, 400);
     assert.deepEqual((await call('otherAdmin', `${API}/manage`)).data.events, [], 'another administrator sees none of it');
 });
+
+test('simulation: super administrator publishes independent timed modules to accepted accounts only', async () => {
+    const root = API + '/simulations';
+    const net = await cardFor('net');
+    const java = await cardFor('java');
+    const id = randomUUID();
+    const startsAt = Date.now() + 3600000;
+    const body = { id, title: '双模块联赛', players: [11, 13, 16], modules: [net, java].map((competitionId, index) => ({
+        competitionId, title: '模块' + index, instructions: '开赛后发布', startsAt, endsAt: startsAt + 3600000
+    })) };
+    for (const actor of ['teacher', 'admin', 'student']) {
+        assert.equal((await call(actor, root, body)).status, 403);
+        assert.equal((await call(actor, root + '?manage=1')).status, 403);
+        assert.equal((await call(actor, root + '/players')).status, 403);
+    }
+    assert.equal((await call('root', root, { ...body, modules: [body.modules[0], body.modules[0]] })).status, 400);
+    assert.equal((await call('root', root, { ...body, players: [15] })).status, 400);
+    const created = await call('root', root, body);
+    assert.equal(created.status, 201, created.text);
+    const manage = async () => (await call('root', root + '?manage=1')).data.races.find(x => x.id === id);
+    const [first, second] = (await manage()).modules;
+    assert.equal((await call('admin', root + '/' + first.id + '/prepare', {})).status, 403);
+    harness.platform.queueSoap('AddTeacher', { code: 10000, succ: true, message: 'no account confirmed', data: [] });
+    const prepareFirst = root + '/' + first.id + '/prepare';
+    assert.equal((await call('root', prepareFirst, {})).status, 502);
+    assert.equal((await manage()).publishedAt, null);
+    for (const m of [first, second]) {
+        assert.deepEqual((await call('student', root)).data.races, []);
+        const result = await call('root', root + '/' + m.id + '/prepare', {});
+        assert.equal(result.status, 200, result.text);
+    }
+    const count = harness.platform.state.requests.length;
+    assert.equal((await call('root', prepareFirst, {})).status, 200);
+    assert.equal(harness.platform.state.requests.length, count);
+    const accept = actor => call(actor, root + '/' + id + '/accept', {});
+    assert.equal((await accept('peerTeacher')).status, 404);
+    const invite = (await call('student', root)).data.races[0];
+    assert.equal(invite.modules[0].instructions, '');
+    assert.equal(invite.players, undefined);
+    assert.equal((await accept('student')).status, 200);
+    assert.equal((await launch('student', net, 'sim:' + first.id)).status, 409);
+    await harness.run('UPDATE simulation_modules SET starts_at = ? WHERE id = ?', Date.now() - 1000, first.id);
+    assert.equal((await launch('admin', net, 'sim:' + first.id)).status, 403);
+    assert.equal((await launch('student', java, 'sim:' + first.id)).status, 409);
+    assert.equal((await launch('student', java, 'sim:' + second.id)).status, 409);
+    await harness.run('INSERT INTO user_competition_time_rules (user_id, competition_id, lock_time) VALUES (?, ?, ?)',
+        accounts.student.id, net, '2020-01-01T00:00:00Z');
+    assert.equal((await launch('student', net, 'sim:' + first.id)).status, 403);
+    await harness.run('DELETE FROM user_competition_time_rules WHERE user_id = ?', accounts.student.id);
+    const entry = await launch('student', net, 'sim:' + first.id);
+    assert.equal(entry.status, 200, entry.text);
+    assert.equal(new URL(entry.data.redirectUrl).searchParams.get('returnUrl'), 'http://marchcenter.local/?simulation=' + id);
+    assert.equal((await manage()).players.find(p => p.username === accounts.student.username).entered, 1);
+    await harness.run('UPDATE simulation_modules SET starts_at = ? WHERE id = ?', Date.now() - 1000, second.id);
+    await accept('admin');
+    const other = await launch('admin', java, 'sim:' + second.id);
+    assert.equal(other.status, 200, other.text);
+    assert.equal(new URL(other.data.redirectUrl).pathname, '/DS50108/open/enterIndex');
+    await harness.run('UPDATE simulation_modules SET ends_at = ? WHERE id = ?', Date.now() - 10, first.id);
+    assert.equal((await launch('student', net, 'sim:' + first.id)).status, 409);
+    assert.equal((await call('root', root + '/' + id + '/close', {})).status, 200);
+    assert.equal((await launch('admin', java, 'sim:' + second.id)).status, 409);
+    assert.equal((await launch('student', net, 'sim:' + first.id)).status, 409);
+    assert.deepEqual((await call('student', root)).data.races, []);
+});
+
+test('simulation scores: scheduled settlement matches platform accounts and ranks weighted Java and SOAP scores', async () => {
+    const root = API + '/simulations';
+    const id = randomUUID();
+    const net = await cardFor('net');
+    const java = await cardFor('java');
+    const startsAt = Date.now() + 60000;
+    const create = await call('root', root, { id, title: '技能榜', players: [11, 13, 16],
+        modules: [net, java].map((competitionId, i) => ({ competitionId, title: '模块' + i, startsAt,
+            endsAt: startsAt + 60000, fullScore: i ? 50 : 100, points: i ? 40 : 60 })) });
+    assert.equal(create.status, 201, create.text);
+    const modules = (await call('root', root + '?manage=1')).data.races[0].modules;
+    for (const m of modules) assert.equal((await call('root', root + '/' + m.id + '/prepare', {})).status, 200);
+    const board = root + '/' + id + '/scores';
+    const refresh = root + '/' + modules[0].id + '/scores';
+    assert.equal((await call('peerTeacher', board)).status, 404);
+    assert.equal((await call('root', refresh, {})).status, 409);
+    await harness.run('UPDATE simulation_modules SET starts_at = ? WHERE race_id = ?', Date.now() - 60000, id);
+    for (const user of ['admin', 'teacher', 'student']) {
+        await call(user, root + '/' + id + '/accept', {});
+        for (const m of modules) assert.equal((await launch(user, m.competitionId, 'sim:' + m.id)).status, 200);
+    }
+    assert.equal((await call('admin', refresh, {})).status, 403);
+    const name = uid => 'evs' + createHash('sha256').update(JSON.stringify([modules[0].id, uid])).digest('hex').slice(0, 22);
+    const ok = value => ({ code: 10000, succ: true, message: 'ok', data: JSON.stringify(value) });
+    const soap = ok([{ StudentID: name(16), Score: 0 }, { StudentID: 'other', Score: 99 },
+        { StudentID: name(13), Score: 80 }, { StudentID: name(11).toUpperCase(), Score: 80 }]);
+    harness.platform.queueSoap('GetStuTrainScore', soap);
+    assert.equal((await call('root', refresh, {})).data.scored, 3);
+    assert.equal((await call('root', board)).data.rows[0].rank, null);
+    await harness.run('UPDATE simulation_modules SET ends_at = ? WHERE race_id = ?', Date.now() - 1000, id);
+    harness.platform.queueSoap('GetStuTrainScore', soap);
+    harness.platform.queueJava('getTrainingScore', [40, 40, 25].map(score => ok({ score: String(score), finish: '1' })));
+    const worker = await harness.miniflare.getWorker();
+    await worker.scheduled({ cron: '*/10 * * * *', scheduledTime: new Date() });
+    const result = await call('root', board);
+    assert.equal(result.status, 200, result.text);
+    assert.deepEqual(result.data.rows.map(r => [r.rank, r.total]), [[1, 80], [1, 80], [3, 20]], result.text);
+    const mine = await call('student', board);
+    assert.equal(mine.data.rows.find(r => r.self).total, 20);
+    assert.ok(!mine.text.includes(accounts.admin.username));
+    assert.equal((await call('student', root)).data.history[0].id, id);
+    await harness.run('UPDATE simulation_entries SET checked_at=NULL WHERE module_id=?', modules[0].id);
+    harness.platform.queueSoap('GetStuTrainScore', { code: 10010, succ: false, message: 'unavailable' });
+    assert.equal((await call('root', refresh, {})).data.scored, 0);
+    const after = (await call('root', board)).data.rows;
+    assert.ok(after.every(r => r.rank === null && r.cells[0].status === 'error' && r.cells[0].raw !== null));
+    await harness.run('UPDATE simulation_entries SET checked_at=NULL WHERE module_id=?', modules[0].id);
+    await harness.run('UPDATE competitions SET url = ? WHERE id = ?', 'http://localhost:9289/changed', net);
+    const requests = harness.platform.state.requests.length;
+    await worker.scheduled({ cron: '*/10 * * * *', scheduledTime: new Date() });
+    assert.equal(harness.platform.state.requests.length, requests);
+    const blocked = (await call('root', board)).data.rows;
+    assert.ok(blocked.every(r => r.cells[0].status === 'binding' && r.cells[0].checkedAt && r.cells[1].status === 'scored'));
+});
+
+test('simulation judging: private invitations, locked ballots, score averaging and rank', async () => {
+    const root = API + '/simulations';
+    const id = randomUUID();
+    const startsAt = Date.now() + 60000;
+    const cards = [await cardFor('net'), await cardFor('java')];
+    const create = await call('root', root, { id, title: '评委赛', players: [16],
+        modules: cards.map((competitionId, i) => ({ competitionId, title: '模块' + i, startsAt,
+            endsAt: startsAt + 60000, fullScore: 100, points: 50 })) });
+    assert.equal(create.status, 201, create.text);
+    const modules = (await call('root', root + '?manage=1')).data.races[0].modules;
+    for (const m of modules) await call('root', root + '/' + m.id + '/prepare', {});
+    const assign = (judges, actor = 'root') => call(actor, root + '/' + modules[0].id + '/judges', { judges });
+    assert.equal((await assign([13], 'admin')).status, 403);
+    for (const invalid of [[16],[15],[13,13],[99999]]) assert.equal((await assign(invalid)).status, 400);
+    const invited = await assign([13,11]);
+    assert.equal(invited.status, 200, invited.text);
+    const inbox = async actor => (await call(actor, root)).data.judging;
+    const path = async actor => root + '/' + (await inbox(actor))[0].id + '/judging';
+    const teacher = await path('teacher');
+    assert.deepEqual(await inbox('student'), []);
+    assert.equal((await call('student', teacher)).status, 404);
+    assert.equal((await call('teacher', teacher)).status, 409);
+    await call('student', root + '/' + id + '/accept', {});
+    await harness.run('UPDATE simulation_modules SET starts_at=? WHERE race_id=?', Date.now()-60000, id);
+    for (const m of modules) assert.equal((await launch('student', m.competitionId, 'sim:' + m.id)).status, 200);
+    await harness.run('UPDATE simulation_modules SET ends_at=? WHERE race_id=?', Date.now()-1000, id);
+    await harness.run("UPDATE simulation_entries SET score_milli=80000,score_status='scored',scored_at=? WHERE module_id=?", Date.now(), modules[1].id);
+    assert.equal((await call('teacher', teacher)).data.players[0].username, accounts.student.username);
+    const ballot = score => ({ scores: [{ id: 16, score }] });
+    for (const invalid of [null, -1, 101, 1.1234, '80']) assert.equal((await call('teacher', teacher, ballot(invalid))).status, 400);
+    assert.equal((await call('teacher', teacher, ballot(0))).status, 200);
+    assert.equal((await call('teacher', teacher, ballot(80))).status, 409);
+    assert.deepEqual(await inbox('teacher'), []);
+    const board = async () => (await call('student', root + '/' + id + '/scores')).data;
+    assert.equal((await board()).rows[0].rank, null);
+    assert.equal((await board()).modules[0].judges, undefined);
+    assert.equal((await assign([])).status, 409);
+    const old = await path('admin');
+    assert.equal((await assign([13,17])).status, 200);
+    assert.equal((await call('admin', old, ballot(50))).status, 404);
+    assert.equal((await call('peerTeacher', await path('peerTeacher'), ballot(90))).status, 200);
+    assert.equal((await board()).rows[0].total, 62.5);
+    assert.equal((await board()).rows[0].rank, 1);
+    assert.equal((await call('root', root + '/' + modules[0].id + '/scores', {})).status, 409);
+});

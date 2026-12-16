@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./components/competition-events/simulation.css";
 @import "./styles/cloudflare-components.css";
 @import "./styles/user-directory.css";
 @import "./styles/appearance-preview.css";

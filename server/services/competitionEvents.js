@@ -634,3 +634,7 @@ export async function closeCompetitionEvent(user, eventId, now = Date.now()) {
     if (!result.affectedRows) return null;
     return (await readManagedCompetitionEvents(user, { eventId, now }))[0];
 }
+
+// Shared platform binding and isolated identities for multi-product simulations.
+export { CARD_FIELDS, CONFIG_JOIN, currentBinding, describePreparationFailure, eventContext,
+    isolatedStudentName, readCompetitionCardCatalog, resolveEventPlatform, storedCardBinding };

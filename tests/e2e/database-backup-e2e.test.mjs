@@ -10,6 +10,13 @@ test('web SQL backup restores platform catalogs, scores and class state into a m
     try {
         const configId = await harness.seedConfig({ method: 'paasV2' });
         const competitionId = await harness.seedCompetition({ configId, method: 'paasV2' });
+        await harness.run("INSERT INTO simulation_races (id, title, creator_id, created_at) VALUES ('final', '模拟赛', 1, 100)");
+        await harness.run(`INSERT INTO simulation_modules
+            (id, race_id, position, competition_id, title, instructions, starts_at, ends_at, platform_sso_method, card_binding)
+            VALUES ('first', 'final', 0, ?, '第一模块', '任务说明', 200, 500, 'java', 'fixture')`, competitionId);
+        await harness.run("INSERT INTO simulation_invites (race_id, user_id, accepted_at) VALUES ('final', 1, 150)");
+        await harness.run("INSERT INTO simulation_entries (module_id, user_id, entered_at, score_milli, score_status) VALUES ('first', 1, 250, 90125, 'scored')");
+        await harness.run("INSERT INTO simulation_judges(id,module_id,user_id,invited_at,submitted_at,marks) VALUES ('j1','first',1,300,520,?)", JSON.stringify({1:92500}));
         // Wrangler rejects files containing this phrase, even inside string data.
         const catalog = JSON.stringify([{ title: "Today's task: BEGIN TRANSACTION; COMMIT;", plugFlag: 'fixture-task' }]);
         await harness.run("INSERT INTO paas_v2_platforms (id, software_unique, code, name) VALUES (99, 'backup-test', 'T1', 'Backup test')");
@@ -37,6 +44,11 @@ test('web SQL backup restores platform catalogs, scores and class state into a m
         assert.equal(restored.prepare('SELECT competition_id FROM user_class_removals WHERE user_id = 1').get()?.competition_id, competitionId);
         assert.equal(restored.prepare('SELECT initialized_by_user_id FROM system_initialization WHERE singleton_id = 1').get()?.initialized_by_user_id, 1);
         assert.equal(restored.prepare('SELECT id FROM paas_v2_platforms WHERE id = 1').get(), undefined);
+        assert.equal(restored.prepare("SELECT marks FROM simulation_judges WHERE id='j1'").get().marks, JSON.stringify({1:92500}));
+        const simulation = restored.prepare(`SELECT r.title, i.accepted_at, e.entered_at, e.score_milli, e.score_status FROM simulation_races r
+            JOIN simulation_modules m ON m.race_id = r.id JOIN simulation_invites i ON i.race_id = r.id
+            JOIN simulation_entries e ON e.user_id = i.user_id AND e.module_id = m.id`).get();
+        assert.deepEqual({ ...simulation }, { title: '模拟赛', accepted_at: 150, entered_at: 250, score_milli: 90125, score_status: 'scored' });
         assert.deepEqual(restored.prepare('PRAGMA foreign_key_check').all(), []);
     } finally {
         restored.close();

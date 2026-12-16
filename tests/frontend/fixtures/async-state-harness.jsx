@@ -77,6 +77,9 @@ window.__profileUser = {
 };
 window.__testApi = async (method, url, body, requestToken) => {
     window.__calls.push({ method, url, body });
+    if (url.startsWith('/competition-events/simulations') || (scenario.has('simulationTest') && url === '/competition-events/cards')) {
+        return window.__simulationApi?.(method, url, body) ?? { races: [], serverNow: Date.now() };
+    }
     if (method === 'POST' && url === '/sso/class/remove') return { deleted: true, className: '演示班' };
     if (mode === 'add-user' && method === 'GET' && url === '/users/groups') {
         if (window.__failGroups) throw new Error('网络连接中断');

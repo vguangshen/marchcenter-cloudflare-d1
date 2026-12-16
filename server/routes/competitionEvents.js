@@ -1,3 +1,6 @@
+import { assignJudges, judgeInbox, judgeSheet, submitJudging } from '../services/simulationJudges.js';
+import { scoreHistory, scoreBoard, refreshScores } from '../services/simulationScores.js';
+import { acceptRace, closeRace, createRace, findPlayers, listRaces, prepareModule } from '../services/simulationRaces.js';
 import express from '../compat/express.js';
 import { authMiddleware } from '../middleware/auth.js';
 import {
@@ -123,6 +126,42 @@ router.use((req, res, next) => {
     next();
 });
 router.use(authMiddleware);
+
+router.get('/simulations', endpoint('读取模拟比赛失败', async (req, res) => {
+    const manage = req.query.manage === '1';
+    const [current, history, judging] = await Promise.all([listRaces(req.user, manage), manage ? null : scoreHistory(req.user), manage ? null : judgeInbox(req.user)]);
+    res.json({ ...current, judging: judging || [], history: history?.races || [] });
+}));
+router.post('/simulations/:id/judges', endpoint('邀请评委失败', async (req, res) => {
+    res.json(await assignJudges(req.user, eventId(req), req.body));
+}));
+router.get('/simulations/:id/judging', endpoint('读取评分表失败', async (req, res) => {
+    res.json(await judgeSheet(req.user, eventId(req)));
+}));
+router.post('/simulations/:id/judging', endpoint('提交评分失败', async (req, res) => {
+    res.json(await submitJudging(req.user, eventId(req), req.body));
+}));
+router.get('/simulations/:id/scores', endpoint('读取成绩失败', async (req, res) => {
+    res.json(await scoreBoard(req.user, eventId(req)));
+}));
+router.post('/simulations/:id/scores', endpoint('刷新成绩失败', async (req, res) => {
+    res.json(await refreshScores(req.user, eventId(req), req.raw?.signal));
+}));
+router.get('/simulations/players', endpoint('读取邀请名单失败', async (req, res) => {
+    res.json(await findPlayers(req.user, req.query.q ?? ''));
+}));
+router.post('/simulations', endpoint('创建模拟比赛失败', async (req, res) => {
+    res.status(201).json(await createRace(req.user, req.body));
+}));
+router.post('/simulations/:id/prepare', endpoint('准备比赛模块失败', async (req, res) => {
+    res.json(await prepareModule(req.user, eventId(req), req.raw?.signal));
+}));
+router.post('/simulations/:id/accept', endpoint('接受邀请失败', async (req, res) => {
+    res.json(await acceptRace(req.user, eventId(req)));
+}));
+router.post('/simulations/:id/close', endpoint('关闭比赛失败', async (req, res) => {
+    res.json(await closeRace(req.user, eventId(req)));
+}));
 
 router.get('/cards', managerOnly, endpoint('读取竞赛卡片失败', async (req, res) => {
     res.json({ cards: await readCompetitionEventCards(req.user) });

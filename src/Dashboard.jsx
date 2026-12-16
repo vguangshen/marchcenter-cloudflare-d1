@@ -67,6 +67,7 @@ const AccountManagementApiManager = lazy(SETTINGS_TAB_MODULES['account-api']);
 const EmailServiceManager = lazy(SETTINGS_TAB_MODULES.email);
 const SupportChatManager = lazy(SETTINGS_TAB_MODULES.support);
 const SystemLogManager = lazy(SETTINGS_TAB_MODULES.logs);
+const SimulationRaces = lazy(() => import('./components/competition-events/SimulationRaces'));
 const CompetitionEventsManager = lazy(() => import('./components/competition-events/CompetitionEventsManager'));
 const TeacherCompetitionNotice = lazy(() => import('./components/competition-events/TeacherCompetitionNotice'));
 
@@ -261,6 +262,7 @@ export default function Dashboard({ auth, site, appearance }) {
 
     // Modals
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [simulationManager, setSimulationManager] = useState(null);
     const [isCompetitionEventsOpen, setIsCompetitionEventsOpen] = useState(false);
     const [isImpersonateOpen, setIsImpersonateOpen] = useState(false);
     const [isTaskAppModalOpen, setIsTaskAppModalOpen] = useState(false);
@@ -1048,6 +1050,7 @@ export default function Dashboard({ auth, site, appearance }) {
                     activeThemeColor={activeThemeColor}
                     ticketUnread={ticketUnread}
                     onOpenTickets={() => setIsTicketCenterOpen(true)}
+                    onSimulation={currentUserRole === 'super_admin' ? () => setSimulationManager(currentUserId) : undefined}
                     onStartCompetition={canManageCompetitionEvents ? () => setIsCompetitionEventsOpen(true) : undefined}
                     onOpenUsers={() => { setSettingsTab('users'); navigatePage('settings'); }}
                     onImpersonate={isAdmin && !isImpersonating ? () => setIsImpersonateOpen(true) : undefined}
@@ -1205,6 +1208,13 @@ export default function Dashboard({ auth, site, appearance }) {
                                     </p>
                                 )}
                             </header>
+                            {authStatus === 'authenticated' && token && <Suspense fallback={null}>
+                                <SimulationRaces key={currentUserId} token={token}
+                                    manage={currentUserRole === 'super_admin' && simulationManager === currentUserId}
+                                    onClose={() => setSimulationManager(null)}
+                                    onEnter={module => handleOpenCompetition({ id: module.competitionId, title: module.title },
+                                        'student', null, { competitionEventId: 'sim:' + module.id })} />
+                            </Suspense>}
                             <div className="relative grid min-h-[360px] pb-20">
                                 {(linksPhase === 'loading' || linksPhase === 'revealing') && (
                                     <div className={`competition-loader-layer col-start-1 row-start-1 flex min-h-[360px] flex-col items-center justify-center px-6 text-center ${linksPhase === 'revealing' ? 'competition-loader-layer-exit' : ''}`}>

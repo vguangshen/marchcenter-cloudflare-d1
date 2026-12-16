@@ -23,6 +23,10 @@ export function participantCsv(rows) {
     const table = [['教师账号', '状态', '通知已读时间（北京时间）', '入口签发时间（北京时间）'],
         ...rows.map(row => [row.username, PROGRESS_LABELS[row.status], row.seenAt && dateLabel(row.seenAt),
             row.enteredAt && dateLabel(row.enteredAt)])];
+    return tableCsv(table);
+}
+
+export function tableCsv(table) {
     const cell = value => {
         const raw = String(value ?? '');
         // Quoting separates cells; a leading apostrophe keeps Excel formula-like names literal.
