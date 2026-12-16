@@ -493,6 +493,9 @@ test('a SOAP contest creates a dedicated group and binds its teacher and roster 
     assert.equal(studentEntry.status, 200, studentEntry.text);
     assert.ok(new URL(teacherEntry.data.redirectUrl).searchParams.has('needTheoryScore'));
     assert.ok(!new URL(studentEntry.data.redirectUrl).searchParams.has('needTheoryScore'));
+    for (const entry of [teacherEntry, studentEntry]) {
+        assert.equal(new URL(entry.data.redirectUrl).searchParams.get('returnUrl'), 'http://marchcenter.local/');
+    }
     assert.notEqual(teacherEntry.data.redirectUrl, studentEntry.data.redirectUrl);
     assert.deepEqual(await harness.rows('SELECT * FROM user_platform_account_status'), []);
 });

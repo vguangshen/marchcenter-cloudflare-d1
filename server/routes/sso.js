@@ -122,10 +122,14 @@ async function prepareExpertStudentTarget(target, competitionId, effectiveConfig
     return true;
 }
 
-function buildAgentTaskReturnUrl(req, cardId, configuredReturnUrl) {
+function dashboardUrl(req) {
     const source = req.headers?.origin;
     const origins = allowedOrigins(getRuntime().env);
-    const dashboard = new URL('/', source && origins.has(source) && /^https?:\/\//i.test(source) ? source : req.url);
+    return new URL('/', source && origins.has(source) && /^https?:\/\//i.test(source) ? source : req.url);
+}
+
+function buildAgentTaskReturnUrl(req, cardId, configuredReturnUrl) {
+    const dashboard = dashboardUrl(req);
     if (typeof configuredReturnUrl === 'string' && URL.canParse(configuredReturnUrl, dashboard)) {
         const configured = new URL(configuredReturnUrl, dashboard);
         if (configured.origin === dashboard.origin && !configured.username && !configured.password
@@ -141,7 +145,7 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
     const { configId, method, competitionId, competitionEventId, context = {}, dryRun = false } = body || {};
     if (competitionEventId !== undefined) {
         if (dryRun) throw Object.assign(new Error('竞赛入口参数无效'), { status: 400 });
-        return launchCompetitionEvent(req.user, competitionEventId, competitionId, { onStage, signal });
+        return launchCompetitionEvent(req.user, competitionEventId, competitionId, { onStage, signal, soapReturnUrl: dashboardUrl(req).href });
     }
     if (competitionId && body.recheckAccount === true) forceAccountSync = true;
     const emittedStages = new Set();
@@ -155,7 +159,7 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
     let trustedConfig = { configId, method };
     // Super administrators may still specify ordinary accounts for official canary checks.
     const requestedContext = isSuperAdmin(req.user) ? context : { studentIndex: context?.studentIndex };
-    let trustedContext = { ...requestedContext, user: req.user, onStage: reportStage };
+    const trustedContext = { ...requestedContext, user: req.user, onStage: reportStage, soapReturnUrl: dashboardUrl(req).href };
     let accountWasReady = false;
     let batchStudents;
     let restoreCard = null;
@@ -1132,6 +1136,7 @@ router.post('/student-accounts/:competitionId', authMiddleware, async (req, res)
 
         const redirectUrl = await executePlatformJump(effectiveConfig, {
             ...context,
+            soapReturnUrl: dashboardUrl(req).href,
             studentIndex
         }, officialDependencyOverrides());
         await pool.query("UPDATE user_competition_student_accounts SET status = 'ready' WHERE id = ?", [reservationId]);

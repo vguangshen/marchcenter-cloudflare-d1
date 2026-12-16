@@ -48,5 +48,6 @@ export function buildSoapJumpUrl(url, ticket, type = 'itmc', options = {}) {
     const teacherSuffix = options?.includeNeedTheoryScore === true
         ? '&needTheoryScore=1'
         : '';
-    return `${base}/Login.aspx?type=${ticketType}&data=${data}${teacherSuffix}`;
+    const returnSuffix = options?.returnUrl ? `&returnUrl=${encodeURIComponent(options.returnUrl)}` : '';
+    return `${base}/Login.aspx?type=${ticketType}&data=${data}${teacherSuffix}${returnSuffix}`;
 }

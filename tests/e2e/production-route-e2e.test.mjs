@@ -996,6 +996,16 @@ test('three JAVA 10011 failures return route error without readiness or another 
     assert.deepEqual(await statusRows(), []);
 });
 
+test('SOAP returns to the allowed MCGo dashboard regardless of caller-supplied URLs', async () => {
+    const { competitionId } = await routeConfig(officialConfig('net'));
+    const response = await harness.api('/api/sso/execute', {
+        headers: { Origin: 'https://mcgo.app' },
+        body: { competitionId, context: { soapReturnUrl: 'https://example.invalid/', returnUrl: '/settings' } }
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(new URL(response.data.redirectUrl).searchParams.getAll('returnUrl'), ['https://mcgo.app/']);
+});
+
 for (const method of ['net', 'marketing', 'commerce']) {
     test(`official ${method} second entry uses the local ready-account fast path`, async () => {
         const { competitionId } = await routeConfig(officialConfig(method));
@@ -1010,12 +1020,12 @@ for (const method of ['net', 'marketing', 'commerce']) {
         const first = await execute(competitionId);
         assert.equal(first.status, 200);
         assert.deepEqual(operationNames(), ['IsGroupExisted', 'AddTrainGroup', 'IsStuExisted', 'AddStudent']);
-        assert.match(first.data.redirectUrl, /\/Login\.aspx\?type=itmc&data=[A-F0-9]+$/);
+        assert.match(first.data.redirectUrl, /\/Login\.aspx\?type=itmc&data=[A-F0-9]+&returnUrl=http%3A%2F%2Fmarchcenter\.local%2F$/);
         harness.platform.state.requests.length = 0;
         const second = await execute(competitionId);
         assert.equal(second.data.accountWasReady, true);
         assert.deepEqual(operationNames(), []);
-        assert.match(second.data.redirectUrl, /\/Login\.aspx\?type=itmc&data=[A-F0-9]+$/);
+        assert.match(second.data.redirectUrl, /\/Login\.aspx\?type=itmc&data=[A-F0-9]+&returnUrl=http%3A%2F%2Fmarchcenter\.local%2F$/);
         assert.equal((await statusRows()).length, 1);
 
         harness.platform.state.requests.length = 0;
@@ -1076,7 +1086,7 @@ for (const [method, addGroupOperation] of [
         assert.deepEqual(operationNames(), [
             'IsGroupExisted', addGroupOperation, 'IsStuExisted', 'AddStudent'
         ]);
-        assert.match(response.data.redirectUrl, /\/Login\.aspx\?type=itmc&data=[A-F0-9]+$/);
+        assert.match(response.data.redirectUrl, /\/Login\.aspx\?type=itmc&data=[A-F0-9]+&returnUrl=http%3A%2F%2Fmarchcenter\.local%2F$/);
     });
 }
 
@@ -1118,7 +1128,7 @@ test('official SOAP teacher route and classType 1/2/3 use exact operations', asy
             ]);
             assert.match(
                 response.data.redirectUrl,
-                /\/Login\.aspx\?type=itmc&data=[^&]+&needTheoryScore=1$/
+                /\/Login\.aspx\?type=itmc&data=[^&]+&needTheoryScore=1&returnUrl=http%3A%2F%2Fmarchcenter\.local%2F$/
             );
         });
     }

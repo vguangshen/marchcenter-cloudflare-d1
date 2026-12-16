@@ -401,7 +401,7 @@ function eventContext(row, role, startTime, endTime, user) {
     };
 }
 
-export async function launchCompetitionEvent(user, eventId, competitionId, { onStage, signal } = {}) {
+export async function launchCompetitionEvent(user, eventId, competitionId, { onStage, signal, soapReturnUrl } = {}) {
     if (!isCompetitionEventId(eventId) || !Number.isSafeInteger(competitionId) || competitionId < 1) {
         throw competitionError(400, '竞赛入口参数无效');
     }
@@ -414,6 +414,7 @@ export async function launchCompetitionEvent(user, eventId, competitionId, { onS
         const context = {
             ...eventContext(row, row.entry_role, row.opened_at, row.expires_at, user),
             onStage,
+            soapReturnUrl,
             accountWasReady: row.entry_role === 'teacher' || isolatedMethod(row) !== 'java'
         };
         const { effectiveConfig, dependencies } = await resolveEventPlatform(row, context);

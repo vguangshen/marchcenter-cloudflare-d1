@@ -148,6 +148,10 @@ export async function executeOfficialJump(config, context = {}, dependencies, { 
     const parameters = method === 'java' && context.accountWasReady === true && context.forceProvision !== true
         ? Object.freeze({ ...mappedParameters, accountWasReady: true })
         : mappedParameters;
+    const soapUrl = ticket => buildSoapJumpUrl(baseUrl, ticket, 'itmc', {
+        includeNeedTheoryScore: commonMethod === 'commonReturnTeacherBaseInfo',
+        returnUrl: context.soapReturnUrl
+    });
     const metadata = {
         adapter: 'official-compat', method, serviceName,
         instanceVariant: instance.id, instanceLabel: instance.label,
@@ -167,9 +171,7 @@ export async function executeOfficialJump(config, context = {}, dependencies, { 
                 nickName: ''
             }, 'itmc');
             await reportStage('prepare_entry', '账号已就绪，正在通过快速通道准备入口…');
-            return buildSoapJumpUrl(baseUrl, ticket, 'itmc', {
-                includeNeedTheoryScore: commonMethod === 'commonReturnTeacherBaseInfo'
-            });
+            return soapUrl(ticket);
         }
         const credentials = await dependencies.credentialsProvider.getCredentials({ method, config });
         const entrance = dependencies.trainingEntrance || createTrainingEntrance();
@@ -201,9 +203,7 @@ export async function executeOfficialJump(config, context = {}, dependencies, { 
             ? (commonMethod === 'commonReturnTeacherBaseInfo'
                 ? buildJavaTeacherJumpUrl(baseUrl, resultData)
                 : buildJavaJumpUrl(baseUrl, resultData))
-            : buildSoapJumpUrl(baseUrl, resultData, 'itmc', {
-                includeNeedTheoryScore: commonMethod === 'commonReturnTeacherBaseInfo'
-            });
+            : soapUrl(resultData);
         await reportStage('prepare_entry', '账号与班级已就绪，正在准备入口…');
         return redirectUrl;
     } catch (cause) {
