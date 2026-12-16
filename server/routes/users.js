@@ -684,6 +684,29 @@ router.post('/groups', authMiddleware, adminOnly, async (req, res) => {
     }
 });
 
+// Rename a standalone group (super administrator only). Teachers stay in it.
+router.patch('/groups/:id', authMiddleware, adminOnly, async (req, res) => {
+    try {
+        const groupId = customGroupRef(req.params.id);
+        if (!groupId) throw httpError('用户组参数无效');
+        const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+        if (!name) throw httpError('请输入用户组名称');
+        if (name.length > 30) throw httpError('用户组名称不能超过 30 个字符');
+        let result;
+        try {
+            result = await pool.query('UPDATE user_groups SET name = ? WHERE id = ?', [name, groupId]);
+        } catch (error) {
+            if (/UNIQUE/i.test(error.message || '')) throw httpError('已存在同名用户组', 409);
+            throw error;
+        }
+        if (!result[0]?.affectedRows) throw httpError('用户组不存在', 404);
+        res.json({ success: true, group: { id: `g${groupId}`, kind: 'custom', name } });
+    } catch (err) {
+        if (!err.status) console.error(err);
+        res.status(err.status || 500).json({ error: err.message || '重命名用户组失败' });
+    }
+});
+
 // Delete an empty standalone group (super administrator only).
 router.delete('/groups/:id', authMiddleware, adminOnly, async (req, res) => {
     try {

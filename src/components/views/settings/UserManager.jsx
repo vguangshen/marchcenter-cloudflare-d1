@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { ChevronRight, Copy, ListChecks, Eye, EyeOff, FolderPlus, KeyRound, Search, SlidersHorizontal, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { ChevronRight, Copy, ListChecks, Eye, EyeOff, FolderPen, FolderPlus, KeyRound, Search, SlidersHorizontal, Trash2, UserPlus, Users, X } from 'lucide-react';
 import SettingsPageHeader from './SettingsPageHeader';
 import { PRIMARY_BTN, GLASS_INPUT } from '../../../constants/config';
 import { api } from '../../../utils/api';
@@ -115,6 +115,7 @@ const UserManager = ({
     const [roleSwitchUser, setRoleSwitchUser] = useState(null);
     const [groups, setGroups] = useState([]);
     const [creatingGroup, setCreatingGroup] = useState(false);
+    const [renamingGroup, setRenamingGroup] = useState(null);
     const trayId = useId();
     const [filtersOpen, setFiltersOpen] = useState(false);
     const filterCount = Object.values(filters).filter(Boolean).length;
@@ -213,6 +214,11 @@ const UserManager = ({
                         </button>
                     )}
                     {selectedCustomGroup && (
+                        <button type="button" onClick={() => setRenamingGroup(selectedCustomGroup)} className="user-toolbar-btn border border-slate-200 bg-white text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600">
+                            <FolderPen className="h-4 w-4" aria-hidden="true" />重命名
+                        </button>
+                    )}
+                    {selectedCustomGroup && (
                         <button type="button" onClick={deleteCustomGroup} className="user-toolbar-btn border border-slate-200 bg-white text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600" title="只能删除没有教师的用户组">
                             <Trash2 className="h-4 w-4" aria-hidden="true" />删除此组
                         </button>
@@ -278,6 +284,14 @@ const UserManager = ({
                     onCreated={created => {
                         setGroups(items => [...items, created]);
                         onGroupChange?.(String(created.id));
+                    }} />
+            )}</WindowTransition>
+            <WindowTransition>{renamingGroup && (
+                <CreateGroupDialog group={renamingGroup} onClose={() => setRenamingGroup(null)}
+                    onRenamed={renamed => {
+                        setGroups(items => items.map(item => item.id === renamed.id ? { ...item, name: renamed.name } : item));
+                        // Teacher rows show the group name too; reload them.
+                        onRoleSwitched?.();
                     }} />
             )}</WindowTransition>
             <WindowTransition>{locationUser && (

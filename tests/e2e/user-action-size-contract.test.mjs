@@ -414,6 +414,31 @@ test('a super administrator moves selected teachers to another group and skips o
     if (Number(student.class_id) !== 1) throw new Error('student-a left its class');
 });
 
+test('a super administrator renames a standalone group and its teachers stay in it', async t => {
+    const { harness, page } = await openUserDirectory(t, null, async db => {
+        await db.run("INSERT INTO user_groups (id, name, created_by) VALUES (7, 'Group B', 1), (8, 'Taken', 1)");
+        await db.run('UPDATE classes SET group_id = 7 WHERE id = 1');
+    });
+    page.setDefaultTimeout(10000);
+    const button = name => page.getByRole('button', { name, exact: true });
+    await button('用户组：全部账号，点击切换').click();
+    await page.getByRole('option', { name: /Group B/ }).click();
+    await button('重命名').click();
+    const dialog = page.getByRole('dialog', { name: '重命名用户组' });
+    const input = dialog.getByRole('textbox');
+    await input.fill('Taken');
+    await dialog.getByRole('button', { name: '保存', exact: true }).click();
+    await page.getByText('已存在同名用户组').first().waitFor();
+    await input.fill('民政二组');
+    await dialog.getByRole('button', { name: '保存', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await button('用户组：民政二组，点击切换').waitFor();
+    const [group] = await harness.rows('SELECT name FROM user_groups WHERE id = 7');
+    assert.equal(group.name, '民政二组');
+    const [teacherClass] = await harness.rows('SELECT group_id FROM classes WHERE id = 1');
+    assert.equal(Number(teacherClass.group_id), 7);
+});
+
 test('system tools keeps the navbar geometry stable on press and across page switches', async t => {
     const { page } = await openUserDirectory(t);
     const snapshot = () => page.evaluate(() => [
