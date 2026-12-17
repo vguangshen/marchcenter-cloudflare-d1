@@ -498,9 +498,9 @@ const Navbar = ({
                         </button>
                     </div>
                 </div>
-                <div className={`relative mt-3 md:hidden ${workbenchActive ? '' : 'invisible'}`}
+                <div className={`pointer-events-auto relative mt-3 md:hidden ${workbenchActive ? '' : 'invisible'}`}
                     aria-hidden={workbenchActive ? undefined : true} inert={!workbenchActive}>
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <Search className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-400" />
                     <input
                         type="search"
                         aria-label={searchPlaceholder}

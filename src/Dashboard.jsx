@@ -413,8 +413,10 @@ export default function Dashboard({ auth, site, appearance }) {
     useModalSizeTransition(settingsSectionRef, settingsContentRef, { open: settingsMounted });
 
     // Visited tabs stay mounted (hidden) so switching back keeps their data and
-    // edits. Once the browser is idle the remaining tabs download and mount
-    // hidden as well, so the first visit to each is ready too.
+    // edits. Once the browser is idle the remaining tabs download, and on larger
+    // screens mount hidden as well, so the first visit to each is ready too.
+    // Phones only download them: mounting every tab at once (wallpapers,
+    // previews, editors) can exhaust mobile Safari's memory and reload the page.
     useEffect(() => {
         if (!settingsMounted) {
             setSettingsPanels(current => (current.size ? new Set() : current));
@@ -427,6 +429,7 @@ export default function Dashboard({ auth, site, appearance }) {
         const ids = settingsTabIds.split(',');
         const warm = () => {
             void Promise.allSettled(ids.map(id => SETTINGS_TAB_MODULES[id]?.()));
+            if (window.matchMedia?.('(max-width: 767px)').matches) return;
             setSettingsPanels(current => new Set([...current, ...ids]));
         };
         if (typeof window.requestIdleCallback === 'function') {
@@ -1181,7 +1184,7 @@ export default function Dashboard({ auth, site, appearance }) {
                     )}</div>
                     <div className="dashboard-view dashboard-view--workbench" data-active={!settingsActive || previewView === 'dashboard'}
                         aria-hidden={settingsActive ? true : undefined} inert={settingsActive}>
-                        <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-28 w-full relative z-10">
+                        <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-40 pb-28 md:py-28 w-full relative z-10">
 
                             <AnnouncementBanner
                                 announcement={activeAnnouncement}
