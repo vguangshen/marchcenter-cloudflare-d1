@@ -274,7 +274,7 @@ const Navbar = ({
     isAdmin, canManageUsers, user, onLogout, onOpenProfile, activePage, setActivePage,
     siteConfig, searchTerm, setSearchTerm, onAdd, onAddTaskApp, immersiveMode,
     isCardEditMode, setIsCardEditMode,
-    showCategoryArrange, categoryArrangeEnabled, onToggleCategoryArrange,
+    showCategoryArrange, categoryArrangeReady = true, categoryArrangeEnabled, onToggleCategoryArrange,
     // Announcement state controls the compact inbox entry.
     hasActiveAnnouncement, isAnnouncementVisible, onToggleAnnouncement,
     enteringFromLogin = false,
@@ -449,7 +449,7 @@ const Navbar = ({
                     >
                         {showCategoryArrange && (
                             <NavButton
-                                visible={workbenchActive}
+                                visible={workbenchActive && categoryArrangeReady}
                                 onClick={onToggleCategoryArrange}
                                 pressed={categoryArrangeEnabled}
                                 title={categoryArrangeEnabled ? '取消分类排列' : '按分类排列'}

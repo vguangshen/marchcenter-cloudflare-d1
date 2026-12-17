@@ -16,7 +16,8 @@ const styles = await readFile(new URL('../../src/index.css', import.meta.url), '
 test('category arrangement defaults flat and groups every card count only after the user enables it', () => {
     assert.match(app, /const \[categoryArrangeEnabled, setCategoryArrangeEnabled\] = useState\(false\)/);
     // Arranging only reorders competition cards, so agent tasks never count toward it.
-    assert.match(app, /const showCategoryArrange = useMemo\(\s*\(\) => links\.filter\(link => link\.ssoMethod !== 'paasV2'\)\.length > 1/);
+    assert.match(app, /const canArrangeCategories = useMemo\(\s*\(\) => links\.filter\(link => link\.ssoMethod !== 'paasV2'\)\.length > 1/);
+    assert.match(app, /const showCategoryArrange = linksLoadedForSession \? canArrangeCategories : categoryArrangeHint;/);
     assert.match(app, /if \(!categoryArrangeEnabled\) return competitionLinks\.map/);
     assert.match(app, /groupedLinks\.flatMap/);
     assert.doesNotMatch(app, /marchcenter_category_arrange/);

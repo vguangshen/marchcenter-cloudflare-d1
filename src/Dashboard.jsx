@@ -43,6 +43,7 @@ import {
 // 后台、节日特效和大型弹窗仅在真正使用时下载，避免占用登录页首包。
 // Each settings tab is its own chunk; opening System Management fetches them all
 // in the background so switching tabs never waits for a download.
+const CATEGORY_ARRANGE_HINT_KEY = 'mcgo:category-arrange-shown';
 const SETTINGS_TAB_MODULES = {
     api: () => import('./components/views/settings/ApiEngine'),
     sso: () => import('./components/views/settings/SsoManager'),
@@ -696,8 +697,18 @@ export default function Dashboard({ auth, site, appearance }) {
     }, [competitionLinks]);
 
     // Arranging only reorders competition cards; agent tasks have their own modules.
-    const showCategoryArrange = useMemo(
+    const canArrangeCategories = useMemo(
         () => links.filter(link => link.ssoMethod !== 'paasV2').length > 1, [links]);
+    // Until the cards load, keep the button's slot (hidden) if it showed last
+    // time, so the navbar search does not slide sideways when it appears.
+    const [categoryArrangeHint] = useState(() => {
+        try { return localStorage.getItem(CATEGORY_ARRANGE_HINT_KEY) === '1'; } catch { return false; }
+    });
+    useEffect(() => {
+        if (!linksLoadedForSession) return;
+        try { localStorage.setItem(CATEGORY_ARRANGE_HINT_KEY, canArrangeCategories ? '1' : '0'); } catch { /* storage unavailable */ }
+    }, [linksLoadedForSession, canArrangeCategories]);
+    const showCategoryArrange = linksLoadedForSession ? canArrangeCategories : categoryArrangeHint;
     // Category switching is a FLIP glide on the live cards rather than a
     // full-page View Transition: a View Transition freezes the page into a
     // snapshot that swallows clicks until it ends, so a quick second click
@@ -1046,6 +1057,7 @@ export default function Dashboard({ auth, site, appearance }) {
                     isAnnouncementVisible={isAnnouncementVisible}
                     onToggleAnnouncement={() => setIsAnnouncementVisible(!isAnnouncementVisible)}
                     showCategoryArrange={showCategoryArrange}
+                    categoryArrangeReady={Boolean(linksLoadedForSession)}
                     categoryArrangeEnabled={categoryArrangeEnabled}
                     onToggleCategoryArrange={toggleCategoryArrange}
                     enteringFromLogin={isNavbarTransitioning}
