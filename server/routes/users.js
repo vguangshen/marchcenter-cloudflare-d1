@@ -15,7 +15,7 @@ import { extractGeoFromRequest } from '../utils/geolocation.js';
 import { normalizeAvatarDataUrl, readUserProfile } from '../utils/userProfile.js';
 import { queueDeletedUserAttachments } from '../utils/privateAttachments.js';
 import { leaveClass, queueAccountClassDeletions, startAccountClassDeletions } from '../services/accountClassCleanup.js';
-import { requestBindingCode, requestCurrentEmailCode, bindVerifiedEmail } from '../services/emailBinding.js';
+import { requestBindingCode, bindVerifiedEmail } from '../services/emailBinding.js';
 import { isValidEmail } from '../services/emailService.js';
 import { normalizeUsername, usernameSpellings } from '../utils/username.js';
 
@@ -54,7 +54,6 @@ function emailEndpoint(handler) {
 }
 
 router.post('/me/email/code', authMiddleware, emailEndpoint(req => requestBindingCode(req.user, req.body?.email)));
-router.post('/me/email/current-code', authMiddleware, emailEndpoint(req => requestCurrentEmailCode(req.user)));
 router.patch('/me/email', authMiddleware, emailEndpoint(async req => {
     await bindVerifiedEmail(req.user, req.body);
     return { user: await readUserProfile(req.user.id) };

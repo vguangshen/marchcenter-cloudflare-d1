@@ -2,6 +2,7 @@
 @import "./components/competition-events/simulation.css";
 @import "./styles/cloudflare-components.css";
 @import "./styles/user-directory.css";
+@import "./styles/profile.css";
 @import "./styles/appearance-preview.css";
 
 /* Tailwind 4 默认按系统媒体查询处理 dark；MarchCenter 的主题由应用状态

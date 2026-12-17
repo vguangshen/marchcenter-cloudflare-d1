@@ -771,31 +771,19 @@ router.get('/setup-status', async (req, res) => {
     }
 });
 
+// A signed-in session sets a new password without the current one; the
+// change still revokes every other session.
 router.post('/change-password', authMiddleware, async (req, res) => {
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
     if (password.length < 6 || password.length > 128) {
         return res.status(400).json({ error: '新密码长度需为 6–128 位' });
     }
     try {
         const [[storedUser]] = await pool.query(
-            'SELECT password_hash, password_change_recommended FROM users WHERE id = ? LIMIT 1',
+            'SELECT password_hash FROM users WHERE id = ? LIMIT 1',
             [req.user.id]
         );
         if (!storedUser) return res.status(404).json({ error: '用户不存在' });
-        const changeAttemptKey = await attemptKey(`change-password:${req.user.id}`);
-        if (!storedUser.password_change_recommended) {
-            if (!currentPassword || currentPassword.length > 128) {
-                return res.status(400).json({ error: '请输入当前密码' });
-            }
-            if (await currentLoginAttempts(changeAttemptKey, Date.now()) >= LOGIN_MAX_ATTEMPTS) {
-                return res.status(429).json({ error: '当前密码验证过于频繁，请稍后再试' });
-            }
-            if (!await verifyPassword(currentPassword, storedUser.password_hash)) {
-                await recordFailedLogin(changeAttemptKey, Date.now());
-                return res.status(400).json({ error: '当前密码不正确' });
-            }
-        }
         if (await verifyPassword(password, storedUser.password_hash)) {
             return res.status(400).json({ error: '新密码不能与当前密码相同' });
         }
@@ -814,7 +802,6 @@ router.post('/change-password', authMiddleware, async (req, res) => {
             [passwordHash, revokedAt, revokedAt, req.user.id, storedUser.password_hash]
         );
         if (!result.affectedRows) return res.status(409).json({ error: '密码状态已更新，请刷新后重试' });
-        await pool.query('DELETE FROM login_attempts WHERE attempt_key = ?', [changeAttemptKey]);
         const token = await signToken({
             id: req.user.id,
             username: req.user.username,

@@ -32,8 +32,7 @@ before(async () => {
             return data;
         };
         export const requestEmailBindingCode = email => request('POST', '/users/me/email/code', { email });
-        export const requestCurrentEmailCode = () => request('POST', '/users/me/email/current-code', {});
-        export const bindMyEmail = async (email, code, currentCode) => (await request('PATCH', '/users/me/email', currentCode ? { email, code, currentCode } : { email, code }))?.user;
+        export const bindMyEmail = async (email, code) => (await request('PATCH', '/users/me/email', { email, code }))?.user;
         export const onTokenRotated = listener => { window.addEventListener('fixture-token-rotated', listener); return () => window.removeEventListener('fixture-token-rotated', listener); };
         export const onPasswordChangeRequired = () => () => {};
         export const revokeSession = async token => { (window.__revokedSessions ||= []).push(token); };
@@ -246,14 +245,16 @@ test('password commit is not reported as failed after a synchronization error', 
     const page = await browser.newPage();
     try {
         await page.goto(`${origin}/?mode=profile&rejectRefresh=1`);
-        await page.getByLabel('当前密码', { exact: true }).fill('Old-Password-2026');
+        // Signed in, only the new password is asked for.
+        assert.equal(await page.getByLabel('当前密码', { exact: true }).count(), 0);
         await page.getByLabel('新密码', { exact: true }).fill('New-Password-2026');
         await page.getByLabel('确认新密码', { exact: true }).fill('New-Password-2026');
         await page.getByRole('button', { name: '更新密码', exact: true }).click();
         await page.getByText('登录密码已更新', { exact: true }).waitFor();
         await page.getByText('更改已保存，但账号信息同步失败，请重试刷新。', { exact: true }).waitFor();
         assert.equal(await page.getByRole('alert').count(), 0);
-        assert.equal(await page.getByLabel('当前密码', { exact: true }).inputValue(), '');
+        assert.equal(await page.getByLabel('新密码', { exact: true }).inputValue(), '');
+        assert.deepEqual(await page.evaluate(() => window.__calls.find(call => call.url === '/auth/change-password').body), { password: 'New-Password-2026' });
         await page.evaluate(() => { window.__failRefresh = false; });
         await page.getByRole('button', { name: '重试刷新', exact: true }).click();
         assert.equal(await page.evaluate(() => window.__calls.filter(call => call.url === '/auth/change-password').length), 1);
@@ -280,31 +281,22 @@ test('an account without an email can bind one from the profile dialog', async (
     } finally { await page.close(); }
 });
 
-test('a bound email is changed from the profile dialog with codes from both inboxes', async () => {
+test('a bound email is changed from the profile dialog with a code from the new inbox only', async () => {
     const page = await browser.newPage();
     try {
         await page.goto(`${origin}/?mode=profile`);
         await page.getByText('fixture-user@example.invalid', { exact: true }).waitFor();
         await page.getByRole('button', { name: '更换邮箱', exact: true }).click();
-        await page.getByText('先向当前邮箱 fixture-user@example.invalid 发送验证码，确认是本人操作。', { exact: true }).waitFor();
-
-        // The new address alone is not enough.
+        assert.equal(await page.getByLabel('当前邮箱验证码', { exact: true }).count(), 0);
         await page.getByLabel('新邮箱', { exact: true }).fill('New@Example.Invalid');
-        await page.getByLabel('新邮箱', { exact: true }).press('Enter');
-        await page.getByText('请先发送验证码到当前邮箱', { exact: true }).waitFor();
-
-        await page.getByRole('button', { name: '发送验证码' }).first().click();
-        await page.getByText('验证码已发送到 fixture-user@example.invalid', { exact: true }).waitFor();
-        await page.getByLabel('当前邮箱验证码', { exact: true }).fill('135790');
         await page.getByLabel('新邮箱', { exact: true }).press('Enter');
         await page.getByLabel('邮箱验证码', { exact: true }).fill('246810');
         await page.getByRole('button', { name: '确认更换', exact: true }).click();
         await page.getByText('new@example.invalid', { exact: true }).waitFor();
         assert.equal(await page.getByText('PROFILE CLOSED', { exact: true }).count(), 0);
         assert.deepEqual(await page.evaluate(() => window.__calls.map(call => `${call.method} ${call.url}`)),
-            ['POST /users/me/email/current-code', 'POST /users/me/email/code', 'PATCH /users/me/email']);
-        assert.deepEqual(await page.evaluate(() => window.__calls.at(-1).body),
-            { email: 'new@example.invalid', code: '246810', currentCode: '135790' });
+            ['POST /users/me/email/code', 'PATCH /users/me/email']);
+        assert.deepEqual(await page.evaluate(() => window.__calls.at(-1).body), { email: 'new@example.invalid', code: '246810' });
         assert.deepEqual(await page.evaluate(() => window.__notifications), [{ message: '邮箱已更换', type: 'success' }]);
     } finally { await page.close(); }
 });

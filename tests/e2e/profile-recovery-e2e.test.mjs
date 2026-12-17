@@ -43,16 +43,15 @@ test('profile avatar persists for the current user, rejects unsupported or overs
     } finally { await harness.dispose(); }
 });
 
-test('voluntary password changes require the current password and keep the administrator reset workflow available', async () => {
+test('a signed-in session changes its password without the current one and keeps the administrator reset workflow available', async () => {
     const harness = await createProductionHarness({ adminPassword: 'Existing-password-1' });
     try {
-        const missing = await harness.api('/api/auth/change-password', { body: { password: 'Updated-password-2' } });
-        assert.equal(missing.status, 400);
-        const wrong = await harness.api('/api/auth/change-password', { body: { currentPassword: 'incorrect', password: 'Updated-password-2' } });
-        assert.equal(wrong.status, 400);
-        const same = await harness.api('/api/auth/change-password', { body: { currentPassword: 'Existing-password-1', password: 'Existing-password-1' } });
+        const short = await harness.api('/api/auth/change-password', { body: { password: '12345' } });
+        assert.equal(short.status, 400);
+        const same = await harness.api('/api/auth/change-password', { body: { password: 'Existing-password-1' } });
         assert.equal(same.status, 400);
-        const changed = await harness.api('/api/auth/change-password', { body: { currentPassword: 'Existing-password-1', password: 'Updated-password-2' } });
+        assert.match(same.data.error, /不能与当前密码相同/);
+        const changed = await harness.api('/api/auth/change-password', { body: { password: 'Updated-password-2' } });
         assert.equal(changed.status, 200);
         // The change revokes earlier sessions and hands this tab a fresh token.
         assert.equal((await harness.api('/api/auth/me')).status, 401);

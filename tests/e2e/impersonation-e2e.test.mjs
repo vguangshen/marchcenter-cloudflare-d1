@@ -53,7 +53,7 @@ test('a super administrator can impersonate an account, with limits and an audit
 
         // …but cannot change the account's password, email or settings, and
         // does not count as the person being online.
-        const password = await call(harness, '/api/auth/change-password', { token: asTeacher, body: { password: 'Another-password-1', currentPassword: 'x' } });
+        const password = await call(harness, '/api/auth/change-password', { token: asTeacher, body: { password: 'Another-password-1' } });
         assert.equal(password.status, 403);
         assert.equal(password.data.code, 'impersonation_restricted');
         assert.equal((await call(harness, '/api/users/me/email/code', { token: asTeacher, body: { email: 'new@example.invalid' } })).status, 403);

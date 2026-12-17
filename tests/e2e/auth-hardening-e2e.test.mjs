@@ -114,7 +114,7 @@ test('bootstrap secret and default reset password require a password change befo
         });
         assert.equal(bound.status, 200, bound.text);
         assert.equal(bound.data.user.email, 'temporary-user@example.invalid');
-        // Replacing a bound email needs a code from the current inbox as well as the new one.
+        // A signed-in session replaces its email with a code from the new inbox alone.
         const storeCode = async (purpose, email, code) => {
             const hash = await bindingCodeHash(created.data.id, email, code, purpose);
             await harness.database.prepare(`INSERT INTO login_verification_codes (user_id, purpose, code_hash, requested_at, expires_at)
@@ -123,27 +123,23 @@ test('bootstrap secret and default reset password require a password change befo
                 .bind(created.data.id, purpose, hash, Date.now(), Date.now() + 600_000).run();
         };
         const changeEmail = body => request(harness, '/api/users/me/email', { token: oldLogin.data.token, method: 'PATCH', body });
-        const sameEmail = await changeEmail({ email: 'temporary-user@example.invalid', code: '135790', currentCode: '246800' });
+        const sameEmail = await changeEmail({ email: 'temporary-user@example.invalid', code: '135790' });
         assert.equal(sameEmail.status, 400, 'the new address must differ from the bound one');
-        const currentUnsent = await request(harness, '/api/users/me/email/current-code', { token: oldLogin.data.token, body: {} });
-        assert.equal(currentUnsent.status, 503, 'current-address codes need a configured mail service too');
+        assert.equal((await request(harness, '/api/users/me/email/current-code', { token: oldLogin.data.token, body: {} })).status, 404,
+            'the current inbox is no longer asked for a code');
         await storeCode('bind_email', 'other@example.invalid', '112233');
-        const withoutCurrent = await changeEmail({ email: 'other@example.invalid', code: '112233' });
-        assert.equal(withoutCurrent.status, 400, 'a session alone cannot move the account to another inbox');
-        await storeCode('confirm_email_change', 'temporary-user@example.invalid', '445566');
-        const wrongCurrent = await changeEmail({ email: 'other@example.invalid', code: '112233', currentCode: '000000' });
-        assert.equal(wrongCurrent.status, 400);
-        assert.match(wrongCurrent.data.error, /当前邮箱验证码/);
-        const wrongNew = await changeEmail({ email: 'other@example.invalid', code: '000000', currentCode: '445566' });
+        const wrongNew = await changeEmail({ email: 'other@example.invalid', code: '000000' });
         assert.equal(wrongNew.status, 400);
         assert.match(wrongNew.data.error, /新邮箱验证码/);
-        const emailChanged = await changeEmail({ email: 'Other@Example.invalid', code: '112233', currentCode: '445566' });
+        const otherNew = await changeEmail({ email: 'third@example.invalid', code: '112233' });
+        assert.equal(otherNew.status, 400, 'a code only replaces the email with the address it was sent to');
+        const emailChanged = await changeEmail({ email: 'Other@Example.invalid', code: '112233' });
         assert.equal(emailChanged.status, 200, emailChanged.text);
         assert.equal(emailChanged.data.user.email, 'other@example.invalid');
         const { results: leftover } = await harness.database.prepare(
             `SELECT purpose FROM login_verification_codes WHERE user_id = ? AND purpose IN ('bind_email', 'confirm_email_change')`
         ).bind(created.data.id).all();
-        assert.deepEqual(leftover, [], 'both codes are spent once the email changes');
+        assert.deepEqual(leftover, [], 'the code is spent once the email changes');
 
         const reset = await request(harness, `/api/users/${created.data.id}/reset-password`, {
             token: adminToken,

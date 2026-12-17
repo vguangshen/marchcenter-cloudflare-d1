@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useState } from 'react';
 import { Eye, EyeOff, Loader2, Mail, ShieldCheck } from 'lucide-react';
-import { bindMyEmail, changePassword, requestCurrentEmailCode, requestEmailBindingCode } from '../../utils/api';
+import { bindMyEmail, changePassword, requestEmailBindingCode } from '../../utils/api';
 import { validateEmail, validateNewPassword } from './accountSecurity';
 
 const LABEL = 'mb-1.5 block text-xs font-bold text-slate-600 dark:text-slate-300';
@@ -19,38 +19,19 @@ function useCooldown() {
 const CODE_INPUT = { autoComplete: 'one-time-code', inputMode: 'numeric', maxLength: 6 };
 
 // nested: render without a <form> of its own, for use inside another form.
-// currentEmail: the address bound now; replacing it also needs a code sent there.
+// currentEmail: the address bound now, if any; only the new address is verified.
 export function EmailBindForm({ onBound, autoFocus = false, nested = false, currentEmail = '' }) {
     const emailId = useId();
     const codeId = useId();
-    const currentCodeId = useId();
     const replacing = Boolean(currentEmail);
     const [email, setEmail] = useState('');
     const [code, setCode] = useState('');
     const [sentTo, setSentTo] = useState('');
     const [retryAfter, setRetryAfter] = useCooldown();
-    const [currentCode, setCurrentCode] = useState('');
-    const [currentSent, setCurrentSent] = useState(false);
-    const [currentRetryAfter, setCurrentRetryAfter] = useCooldown();
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const address = email.trim().toLowerCase();
     const awaitingCode = Boolean(address && sentTo === address);
-
-    const sendCurrent = async () => {
-        if (loading || currentRetryAfter) return;
-        setLoading(true);
-        setError('');
-        try {
-            const result = await requestCurrentEmailCode();
-            setCurrentSent(true);
-            setCurrentRetryAfter(Number(result.retryAfter) || 60);
-        } catch (requestError) {
-            setError(requestError.message || '验证码发送失败');
-        } finally {
-            setLoading(false);
-        }
-    };
 
     const send = async () => {
         if (loading || retryAfter) return;
@@ -73,16 +54,12 @@ export function EmailBindForm({ onBound, autoFocus = false, nested = false, curr
     const submit = async event => {
         event?.preventDefault();
         if (loading) return;
-        if (replacing && !/^\d{6}$/.test(currentCode)) {
-            setError(currentSent ? '请输入当前邮箱收到的 6 位验证码' : '请先发送验证码到当前邮箱');
-            return;
-        }
         if (!awaitingCode) { await send(); return; }
         if (!/^\d{6}$/.test(code)) { setError('请输入 6 位邮箱验证码'); return; }
         setLoading(true);
         setError('');
         try {
-            const user = await bindMyEmail(address, code, replacing ? currentCode : undefined);
+            const user = await bindMyEmail(address, code);
             await onBound?.(user);
         } catch (requestError) {
             setError(requestError.message || '邮箱绑定失败');
@@ -97,25 +74,11 @@ export function EmailBindForm({ onBound, autoFocus = false, nested = false, curr
         : { onSubmit: submit, noValidate: true };
     return (
         <Container {...containerProps} className="space-y-1.5">
-            {replacing && <>
-                <label className={LABEL} htmlFor={currentCodeId}>当前邮箱验证码</label>
-                <div className="flex gap-2">
-                    <input id={currentCodeId} {...CODE_INPUT} autoFocus={autoFocus} disabled={loading}
-                        className="mc-input mc-input--compact min-w-0 flex-1" value={currentCode} placeholder="6 位数字"
-                        onChange={event => { setCurrentCode(event.target.value); setError(''); }} />
-                    <button type="button" onClick={sendCurrent} disabled={loading || currentRetryAfter > 0} className="mc-button mc-button--secondary mc-button--compact shrink-0">
-                        {currentRetryAfter ? `${currentRetryAfter} 秒` : currentSent ? '重新发送' : '发送验证码'}
-                    </button>
-                </div>
-                <p className="break-all text-[11px] leading-5 text-slate-500 dark:text-slate-400">
-                    {currentSent ? `验证码已发送到 ${currentEmail}` : `先向当前邮箱 ${currentEmail} 发送验证码，确认是本人操作。`}
-                </p>
-            </>}
             <label className={LABEL} htmlFor={emailId}>{replacing ? '新邮箱' : '绑定邮箱'}</label>
             <div className="flex gap-2">
                 <div className="relative min-w-0 flex-1">
                     <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                    <input id={emailId} type="email" autoComplete="email" autoFocus={autoFocus && !replacing} disabled={loading}
+                    <input id={emailId} type="email" autoComplete="email" autoFocus={autoFocus} disabled={loading}
                         value={email} onChange={event => { setEmail(event.target.value); setCode(''); setError(''); }}
                         className="mc-input mc-input--compact !pl-9" placeholder="用于验证码登录和找回密码" />
                 </div>
