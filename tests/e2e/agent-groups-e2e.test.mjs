@@ -85,3 +85,30 @@ test('Dayu promotion preserves identifiers, grouping and explicit access without
         assert.equal(h.platform.state.requests.length, 0);
     } finally { await h.dispose(); }
 });
+
+test('agent order is shared, scoped to the display group and restricted to super admins', async () => {
+    const h = await createProductionHarness();
+    try {
+        const ids = [];
+        for (const title of ['甲', '乙', '丙']) {
+            const item = await h.run("INSERT INTO competitions(title,url,sso_method,agent_group_id,paas_v2_plug_flag) VALUES (?, 'https://example.invalid', 'paasV2', 1, ?)", title, title);
+            ids.push(item.meta.last_row_id);
+        }
+        const sort = (cards, headers) => h.api('/api/paas-v2/groups/order', { body: { groupId: 1, cards }, headers });
+        const user = { id: 2, username: 'fixture-order', role: 'student' };
+        await h.seedUser(user);
+        const headers = { Authorization: 'Bearer ' + await h.issueToken(user) };
+        await h.run('INSERT INTO user_access_policies(user_id,configured) VALUES(2,1)');
+        for (const id of ids.slice(0, 2)) await h.run('INSERT INTO user_permissions(user_id,competition_id) VALUES(2,?)', id);
+        assert.equal((await sort(ids, headers)).status, 403);
+        assert.equal((await sort([ids[0], ids[0]])).status, 400);
+        const result = await sort([ids[1], ids[2], ids[0]]);
+        assert.equal(result.status, 200, result.text);
+        assert.equal(result.data.sorted, 3);
+        const visible = (await h.api('/api/competitions', { headers })).data;
+        assert.deepEqual(visible.sort((a,b) => a.agentSortOrder - b.agentSortOrder).map(c => c.id), [ids[1], ids[0]]);
+        await h.run('UPDATE competitions SET agent_group_id = NULL WHERE id = ?', ids[2]);
+        assert.equal((await sort(ids)).status, 409);
+        assert.deepEqual((await h.rows('SELECT id FROM competitions ORDER BY agent_sort_order')).map(c => c.id), [ids[1], ids[2], ids[0]]);
+    } finally { await h.dispose(); }
+});

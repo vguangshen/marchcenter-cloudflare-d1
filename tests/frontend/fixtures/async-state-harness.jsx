@@ -203,6 +203,7 @@ window.__testApi = async (method, url, body, requestToken) => {
     if (url === '/competitions' && mode === 'agent-modules') {
         if (scenario.has('dragCards')) {
             return Array.from({ length: 25 }, (_, index) => ({
+                agentSortOrder: window.__agentOrder?.indexOf(700 + index) ?? null,
                 id: 700 + index, ssoMethod: 'paasV2', title: (index < 2 ? '安徽赛题' : '其他') + index,
                 paasV2PlugFlag: String(index), agentGroupId: window.__placements?.[700 + index] || 1,
                 agentGroupTitle: window.__placements?.[700 + index] === 2 ? '安徽分组' : 'Other智能体'
@@ -219,6 +220,11 @@ window.__testApi = async (method, url, body, requestToken) => {
     if (scenario.has('directory') && url.startsWith('/paas-v2/groups')) {
         if (scenario.has('dragCards')) {
             if (method === 'GET') return { groups: [{ id: 1, title: 'Other智能体' }, { id: 2, title: '安徽分组' }], entries: [] };
+            if (url.endsWith('/order')) {
+                if (window.__failSort) throw new Error('保存失败');
+                window.__agentOrder = body.cards;
+                return { sorted: body.cards.length };
+            }
             if (url.endsWith('/move')) {
                 if (window.__deferAgentMove) {
                     await new Promise((resolve, reject) => {

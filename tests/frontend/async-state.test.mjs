@@ -2351,7 +2351,7 @@ test('edit mode drags a filtered agent into an empty group and Escape cancels th
         await search.fill('安徽');
         await target.evaluate(node => node.scrollIntoView({ block: 'start' }));
         const moves = () => page.evaluate(() => window.__calls.filter(c => c.url === '/paas-v2/groups/move').map(c => c.body));
-        const from = await card.locator('[data-agent-grip]').boundingBox();
+        const from = await card.locator('[data-agent-drag-area]').boundingBox();
         const to = await target.getByText('将智能体卡片拖到这里').boundingBox();
         await page.mouse.move(from.x + 5, from.y + 5);
         await page.mouse.down();
@@ -2365,7 +2365,7 @@ test('edit mode drags a filtered agent into an empty group and Escape cancels th
         await page.mouse.up();
         assert.deepEqual(await moves(), []);
         await page.evaluate(() => { window.__deferAgentMove = true; });
-        await card.locator('[data-agent-grip]').dragTo(target.getByText('将智能体卡片拖到这里'));
+        await card.locator('[data-agent-drag-area]').dragTo(target.getByText('将智能体卡片拖到这里'));
         await target.locator('[data-agent-task-id="700"]').waitFor();
         assert.deepEqual(await moves(), [{ cards: [700], groupId: 2 }]);
         assert.equal(await search.inputValue(), '安徽');
@@ -2376,7 +2376,7 @@ test('edit mode drags a filtered agent into an empty group and Escape cancels th
         await source.locator('[data-agent-task-id="700"]').waitFor();
         assert.equal(await search.inputValue(), '安徽');
         await page.evaluate(() => { window.__deferAgentMove = false; });
-        await card.locator('[data-agent-grip]').dragTo(target.getByText('将智能体卡片拖到这里'));
+        await card.locator('[data-agent-drag-area]').dragTo(target.getByText('将智能体卡片拖到这里'));
         await target.locator('[data-agent-task-id="700"]').waitFor();
         await page.waitForFunction(() => window.__placements?.[700] === 2);
     } finally { await page.close(); }
@@ -2403,5 +2403,37 @@ test('a mouse on a touch-capable desktop opens creation to the right of Edit', a
         await tools.evaluate(node => { node.style.right = '280px'; });
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.waitForFunction(() => document.querySelector('.nav-tools').dataset.flyout === 'right');
+    } finally { await page.close(); }
+});
+
+test('agent drag reorders filtered cards in place, retains hidden slots and rolls back on failure', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 920 } });
+    try {
+        page.setDefaultTimeout(7000);
+        await page.goto(origin + '/?mode=agent-modules&directory=1&dragCards=1');
+        await page.addStyleTag({ content: `
+            [data-agent-group] article { height: 150px; width: 240px; overflow: hidden; }
+            [data-agent-group] article button { display: none; }
+            [data-agent-group] .grid:has(> article) { display: grid; grid-template-columns: repeat(4, 240px); gap: 12px; }
+            .agent-drag-preview { position: fixed; pointer-events: none; top: 0; left: 0; }
+        ` });
+        await page.getByRole('button', { name: '系统工具', exact: true }).press('ArrowDown');
+        await page.locator('.nav-tools__menu').getByRole('button', { name: '编辑', exact: true }).click();
+        const group = page.locator('[data-agent-group="display:1"]');
+        const search = group.getByPlaceholder('搜索名称或 ID');
+        await search.fill('安徽');
+        await group.evaluate(el => el.scrollIntoView({ block: 'start' }));
+        const card = id => group.locator('[data-agent-task-id="' + id + '"]');
+        const order = () => group.locator('article').evaluateAll(nodes => nodes.map(node => Number(node.dataset.agentTaskId)));
+        assert.equal(await group.locator('[data-agent-grip]').count(), 0);
+        await card(701).dragTo(card(700), { targetPosition: { x: 15, y: 60 } });
+        await page.waitForFunction(() => window.__agentOrder?.[0] === 701);
+        assert.deepEqual(await order(), [701, 700]);
+        assert.deepEqual(await page.evaluate(() => window.__agentOrder.slice(2)), Array.from({ length: 23 }, (_, i) => 702 + i));
+        await page.evaluate(() => { window.__failSort = true; });
+        await card(701).dragTo(card(700), { targetPosition: { x: 215, y: 60 } });
+        await page.waitForFunction(() => window.__notifications.some(n => n.message === '保存失败'));
+        assert.deepEqual(await order(), [701, 700]);
+        assert.equal(await search.inputValue(), '安徽');
     } finally { await page.close(); }
 });

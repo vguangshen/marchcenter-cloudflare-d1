@@ -259,6 +259,7 @@ router.get("/", authMiddleware, async (req, res) => {
                     c.paas_v2_answer_type AS paasV2AnswerType,
                     c.paas_v2_software_unique AS paasV2SoftwareUnique,
                     c.paas_v2_cover AS paasV2Cover,
+                    c.agent_sort_order AS agentSortOrder,
                     (SELECT software_unique FROM paas_v2_platforms WHERE id = c.agent_display_platform_id) AS agentDisplayPlatform,
                     CASE WHEN c.agent_display_platform_id IS NULL THEN c.agent_group_id END AS agentGroupId,
                     CASE WHEN c.agent_display_platform_id IS NULL THEN (SELECT title FROM agent_display_groups WHERE id = c.agent_group_id)

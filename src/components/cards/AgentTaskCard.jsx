@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { GripVertical, Bot, Edit2, Trash2, Loader2, Sparkles, ExternalLink, RotateCcw, RefreshCw, Award, ClipboardList } from 'lucide-react';
+import { Bot, Edit2, Trash2, Loader2, Sparkles, ExternalLink, RotateCcw, RefreshCw, Award, ClipboardList } from 'lucide-react';
 import { agentPlatformThemeStyle } from '../../utils/paasV2Platforms';
 
 const scoreFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
@@ -67,14 +67,13 @@ const AgentTaskCard = ({
             {spotlight && <span aria-hidden="true" className="agent-task-spotlight-sheen" />}
             {isAdmin && isCardEditMode && (
                 <div className="absolute right-2 top-2 z-20 flex gap-1">
-                    {onCardDrag && <span data-agent-grip="" title="拖动到其他智能体分组" style={{ touchAction: 'none' }} className="flex w-8 cursor-grab items-center justify-center rounded-lg bg-indigo-600 text-white shadow-sm"><GripVertical size={18} /></span>}
                     <button type="button" onClick={event => { event.preventDefault(); onEdit(link); }} className="rounded-lg border border-white bg-white/90 p-1.5 text-indigo-600 shadow-sm hover:bg-indigo-50"><Edit2 className="h-3 w-3" /></button>
                     <button type="button" onClick={event => { event.preventDefault(); onDelete(link.id); }} className="rounded-lg border border-white bg-white/90 p-1.5 text-red-500 shadow-sm hover:bg-red-50"><Trash2 className="h-3 w-3" /></button>
                 </div>
             )}
 
             <div className="flex min-w-0 flex-1 flex-col p-3 pl-4 pb-4">
-                <div className="flex min-w-0 items-start gap-2">
+                <div data-agent-drag-area={onCardDrag ? "true" : undefined} style={onCardDrag ? { touchAction: 'none' } : undefined} className="flex min-w-0 items-start gap-2">
                     {cover && cover !== failedCover ? <img onError={() => setFailedCover(cover)} referrerPolicy="no-referrer" loading="lazy" decoding="async" src={cover} alt="" className="h-12 w-12 shrink-0 rounded-xl object-cover shadow-sm" /> : <span className="agent-task-cover-placeholder grid h-12 w-12 shrink-0 place-items-center rounded-xl text-white shadow-sm"><Sparkles className="h-6 w-6" /></span>}
                     <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">

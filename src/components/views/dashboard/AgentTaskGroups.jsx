@@ -1,4 +1,5 @@
 import React, { useId, useMemo, useRef, useState } from 'react';
+import { compareAgentTasks } from '../../../utils/agentOrder';
 import { Layers3 } from 'lucide-react';
 
 const compareOrder = (left, right) => (left ?? Number.MAX_SAFE_INTEGER) - (right ?? Number.MAX_SAFE_INTEGER);
@@ -23,8 +24,7 @@ function groupTasks(items) {
         || compareTitle(left.title, right.title));
     if (other.items.length) groups.push(other);
     for (const group of groups) {
-        group.items.sort((left, right) => compareOrder(left.agentModule?.taskOrder, right.agentModule?.taskOrder)
-            || compareTitle(left.title, right.title));
+        group.items.sort(compareAgentTasks);
     }
     return groups;
 }

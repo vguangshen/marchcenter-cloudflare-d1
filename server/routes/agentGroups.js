@@ -39,6 +39,29 @@ export function registerAgentGroups(router) {
         res.json({ id: result.insertId, title: name });
     }));
 
+    router.post('/groups/order', authMiddleware, adminOnly, route(async (req, res) => {
+        const { cards, groupId, platform } = req.body || {};
+        if (!Array.isArray(cards) || cards.length < 2 || cards.length > 10000 || !cards.every(validId)
+            || new Set(cards).size !== cards.length
+            || !(validId(groupId) || (groupId === null && typeof platform === 'string' && platform.trim()))) {
+            return res.status(400).json({ error: '智能体排序参数无效' });
+        }
+        // Check membership in the same statement so a concurrent group change cannot cause a partial reorder.
+        const scope = groupId === null
+            ? "COALESCE(p.software_unique, NULLIF(c.paas_v2_software_unique, ''), 'PT04') = ? COLLATE NOCASE AND (c.agent_display_platform_id IS NOT NULL OR c.agent_group_id IS NULL)"
+            : 'c.agent_group_id = ? AND c.agent_display_platform_id IS NULL';
+        const [result] = await pool.query(
+            `UPDATE competitions SET agent_sort_order = ordered.key
+             FROM json_each(?) AS ordered
+             WHERE competitions.id = ordered.value AND (
+                SELECT COUNT(*) FROM competitions c
+                LEFT JOIN paas_v2_platforms p ON p.id = c.agent_display_platform_id
+                WHERE c.sso_method = 'paasV2' AND ${scope} AND c.id IN (SELECT value FROM json_each(?))
+             ) = ?`, [JSON.stringify(cards), groupId ?? platform, JSON.stringify(cards), cards.length]);
+        if (result.affectedRows !== cards.length) return res.status(409).json({ error: '分组内容已变化，请刷新后重试' });
+        res.json({ sorted: result.affectedRows });
+    }));
+
     router.post('/groups/move', authMiddleware, adminOnly, route(async (req, res) => {
         const { groupId, platformId = null, cards = [], flags = [] } = req.body || {};
         if (!Array.isArray(cards) || !Array.isArray(flags) || !(cards.length + flags.length)
@@ -58,7 +81,7 @@ export function registerAgentGroups(router) {
         }
         // Restore cards to their software platform and unbound entries to Other.
         const results = await pool.batch([
-            [`UPDATE competitions SET agent_display_platform_id = ?, agent_group_id = COALESCE(?, CASE WHEN NULLIF(paas_v2_software_unique, '') IS NULL THEN 1 END) WHERE sso_method = 'paasV2'
+            [`UPDATE competitions SET agent_sort_order = NULL, agent_display_platform_id = ?, agent_group_id = COALESCE(?, CASE WHEN NULLIF(paas_v2_software_unique, '') IS NULL THEN 1 END) WHERE sso_method = 'paasV2'
                 AND id IN (SELECT value FROM json_each(?))`, [platformId, groupId, JSON.stringify(cards)]],
             [`UPDATE agent_directory SET group_id = ? WHERE plug_flag IN (SELECT value FROM json_each(?))`,
                 [groupId ?? 1, JSON.stringify(flags)]]

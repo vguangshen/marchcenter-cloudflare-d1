@@ -765,7 +765,7 @@ export default function Dashboard({ auth, site, appearance }) {
     const [creatingGroup, setCreatingGroup] = useState(false);
     const refreshGroups = () => Promise.all([directory.load(), fetchLinks({ animate: false })]);
     const [agentDrop, setAgentDrop] = useState(null);
-    const dragAgent = useAgentDrag(isAdmin && isCardEditMode && !settingsActive, token, setLinks, setAgentDrop);
+    const dragAgent = useAgentDrag(isAdmin && isCardEditMode && !settingsActive, token, links, setLinks, setAgentDrop);
     const agentPlatformGroups = useMemo(() => {
         const metadata = new Map(agentPlatforms.map(platform => [normalizePlatformKey(platform.softwareUnique), platform]));
         const allItems = new Map();
@@ -817,6 +817,9 @@ export default function Dashboard({ auth, site, appearance }) {
             }
         }
         for (const item of directory.entries) ensureGroup(item.agentGroupId, item.agentGroupTitle).items.push(item);
+        for (const group of custom.values()) {
+            group.items.sort((a, b) => (a.agentSortOrder ?? Infinity) - (b.agentSortOrder ?? Infinity));
+        }
         const display = [...custom.values()].filter(g => g.items.length || (isAdmin && (isCardEditMode || !searchTerm.trim())))
             .sort((a, b) => Number(a.id === 1) - Number(b.id === 1) || a.id - b.id);
         return Object.entries(groups).sort(([, left], [, right]) => left.sortOrder - right.sortOrder || left.label.localeCompare(right.label, 'zh-CN'))
