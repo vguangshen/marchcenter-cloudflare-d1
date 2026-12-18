@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bot, Edit2, Trash2, Loader2, Sparkles, ExternalLink, RotateCcw, RefreshCw, Award, ClipboardList } from 'lucide-react';
+import { GripVertical, Bot, Edit2, Trash2, Loader2, Sparkles, ExternalLink, RotateCcw, RefreshCw, Award, ClipboardList } from 'lucide-react';
 import { agentPlatformThemeStyle } from '../../utils/paasV2Platforms';
 
 const scoreFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
@@ -29,6 +29,7 @@ const AgentTaskCard = ({
     scoreError = '',
     resetting = false,
     openingCompetitionKeys = new Set(),
+    onCardDrag,
     isCardEditMode = false,
     spotlight = false
 }) => {
@@ -60,11 +61,13 @@ const AgentTaskCard = ({
     };
 
     return (
-        <article data-agent-task-id={link.id} style={agentPlatformThemeStyle(theme)} className={`agent-task-card ${spotlight ? 'agent-task-card--spotlight' : ''} group relative flex h-full min-h-[190px] overflow-hidden rounded-[22px] border bg-white/85 transition-all duration-300 hover:-translate-y-0.5 dark:bg-slate-900/85`}>
+        <article data-drag-enabled={onCardDrag ? 'true' : undefined} onPointerDown={onCardDrag}
+            onDragStart={onCardDrag ? event => event.preventDefault() : undefined} data-agent-task-id={link.id} style={agentPlatformThemeStyle(theme)} className={`agent-task-card ${spotlight ? 'agent-task-card--spotlight' : ''} group relative flex h-full min-h-[190px] overflow-hidden rounded-[22px] border bg-white/85 transition-all duration-300 hover:-translate-y-0.5 dark:bg-slate-900/85`}>
             <div className="agent-task-accent-bar absolute inset-y-0 left-0 w-1.5" />
             {spotlight && <span aria-hidden="true" className="agent-task-spotlight-sheen" />}
             {isAdmin && isCardEditMode && (
                 <div className="absolute right-2 top-2 z-20 flex gap-1">
+                    {onCardDrag && <span data-agent-grip="" title="拖动到其他智能体分组" style={{ touchAction: 'none' }} className="flex w-8 cursor-grab items-center justify-center rounded-lg bg-indigo-600 text-white shadow-sm"><GripVertical size={18} /></span>}
                     <button type="button" onClick={event => { event.preventDefault(); onEdit(link); }} className="rounded-lg border border-white bg-white/90 p-1.5 text-indigo-600 shadow-sm hover:bg-indigo-50"><Edit2 className="h-3 w-3" /></button>
                     <button type="button" onClick={event => { event.preventDefault(); onDelete(link.id); }} className="rounded-lg border border-white bg-white/90 p-1.5 text-red-500 shadow-sm hover:bg-red-50"><Trash2 className="h-3 w-3" /></button>
                 </div>

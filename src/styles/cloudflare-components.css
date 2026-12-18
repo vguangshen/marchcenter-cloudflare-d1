@@ -615,3 +615,32 @@
   border-color:var(--agent-theme-border,#4c1d95b8)!important;
   background-color:#0f172a!important
 }
+
+.agent-task-card[data-drag-enabled] {
+  cursor: grab;
+  user-select: none;
+}
+.agent-task-card[data-drag-enabled] button { cursor: pointer }
+.agent-task-card[data-drag-active] { opacity: .45; cursor: grabbing }
+.agent-task-module[data-drop-active] {
+  outline: 3px solid var(--agent-theme-solid, #7c3aed);
+  outline-offset: 3px;
+  box-shadow: inset 0 0 0 6px color-mix(in srgb,var(--agent-theme-solid,#7c3aed) 16%,transparent);
+}
+.agent-drag-preview {
+  pointer-events: none;
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 10000;
+  max-width: min(300px, 78vw);
+  padding: 10px 16px;
+  border-radius: 14px;
+  background: #4338ca;
+  color: white;
+  box-shadow: 0 8px 22px #11182738;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

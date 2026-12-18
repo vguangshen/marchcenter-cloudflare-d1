@@ -111,7 +111,7 @@ export function useModuleGroups(allLinks = [], agentPlatforms = [], searchTerm =
         allLinks.forEach(link => {
             const title = String(link.title || '').toLowerCase();
             if (link.ssoMethod === 'paasV2') {
-                const key = link.agentGroupId ? 'display:' + link.agentGroupId : normalizePlatformKey(link.paasV2SoftwareUnique || link.softwareUnique || 'PT04') || 'pt04';
+                const key = link.agentGroupId ? 'display:' + link.agentGroupId : normalizePlatformKey(link.agentDisplayPlatform || link.paasV2SoftwareUnique || link.softwareUnique || 'PT04') || 'pt04';
                 const label = platformLabel(platformMap.get(key), key).toLowerCase();
                 if (!agents.has(key)) agents.set(key, []);
                 if (!keyword || title.includes(keyword) || label.includes(keyword)) {

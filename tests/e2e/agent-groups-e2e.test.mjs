@@ -33,6 +33,17 @@ test('directory entries remain separate, group moves preserve bindings and requi
         assert.equal(cards[0].agentGroupTitle, '移动后');
         assert.equal(cards[0].paasV2SoftwareUnique, 'software');
         assert.equal(cards[0].paasV2PlugFlag, 'existing');
+        const [platform] = await h.rows('SELECT id,software_unique FROM paas_v2_platforms ORDER BY id LIMIT 1');
+        const placement = { groupId: null, platformId: platform.id, cards: [id] };
+        assert.equal((await move(placement, headers)).status, 403);
+        assert.equal((await move({ ...placement, platformId: 99999 })).status, 404);
+        assert.equal((await move(placement)).data.moved, 1);
+        const displayed = (await h.api('/api/competitions')).data[0];
+        assert.equal(displayed.agentDisplayPlatform, platform.software_unique);
+        assert.equal(displayed.paasV2SoftwareUnique, 'software');
+        assert.equal(displayed.agentGroupId, null);
+        assert.equal((await move({ groupId: group.id, cards: [id] })).data.moved, 1);
+        assert.equal((await h.api('/api/competitions')).data[0].agentDisplayPlatform, null);
         assert.equal((await move({ groupId: null, flags: [flag], cards: [id] })).data.moved, 2);
         assert.equal((await list()).entries[0].groupId, 1);
         assert.equal((await h.api('/api/competitions')).data[0].agentGroupId, null);

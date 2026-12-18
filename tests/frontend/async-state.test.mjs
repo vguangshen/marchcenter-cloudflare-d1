@@ -2334,3 +2334,37 @@ test('agent directory paginates and moves selected entries into a named group', 
         assert.equal(await other.getByRole('article').count(), 23);
     } finally { await page.close(); }
 });
+
+test('edit mode drags a filtered agent into an empty group and Escape cancels the next move', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    try {
+        page.setDefaultTimeout(8000);
+        await page.goto(origin + '/?mode=agent-modules&directory=1&dragCards=1');
+        const source = page.locator('[data-agent-group="display:1"]');
+        const target = page.locator('[data-agent-group="display:2"]');
+        const card = page.locator('[data-agent-task-id="700"]');
+        await card.waitFor();
+        assert.equal(await card.getAttribute('data-drag-enabled'), null);
+        await page.getByRole('button', { name: '系统工具', exact: true }).press('ArrowDown');
+        await page.locator('.nav-tools__menu').getByRole('button', { name: '编辑', exact: true }).click();
+        const search = source.getByPlaceholder('搜索名称或 ID');
+        await search.fill('安徽');
+        await target.evaluate(node => node.scrollIntoView({ block: 'start' }));
+        const moves = () => page.evaluate(() => window.__calls.filter(c => c.url === '/paas-v2/groups/move').map(c => c.body));
+        const from = await card.locator('[data-agent-grip]').boundingBox();
+        const to = await target.getByText('将智能体卡片拖到这里').boundingBox();
+        await page.mouse.move(from.x + 5, from.y + 5);
+        await page.mouse.down();
+        await page.mouse.move(to.x + 5, to.y + 5, { steps: 8 });
+        assert.equal(await target.getAttribute('data-drop-active'), 'true');
+        await page.keyboard.press('Escape');
+        await page.mouse.up();
+        assert.deepEqual(await moves(), []);
+        await card.locator('[data-agent-grip]').dragTo(target.getByText('将智能体卡片拖到这里'));
+        await target.locator('[data-agent-task-id="700"]').waitFor();
+        assert.deepEqual(await moves(), [{ cards: [700], groupId: 2 }]);
+        assert.equal(await search.inputValue(), '安徽');
+        assert.equal(await source.locator('article').count(), 1);
+        assert.equal(await page.locator('.agent-drag-preview').count(), 0);
+    } finally { await page.close(); }
+});

@@ -40,10 +40,11 @@ export function registerAgentGroups(router) {
     }));
 
     router.post('/groups/move', authMiddleware, adminOnly, route(async (req, res) => {
-        const { groupId, cards = [], flags = [] } = req.body || {};
+        const { groupId, platformId = null, cards = [], flags = [] } = req.body || {};
         if (!Array.isArray(cards) || !Array.isArray(flags) || !(cards.length + flags.length)
             || cards.length + flags.length > 2000 || !cards.every(validId)
             || !flags.every(flag => typeof flag === 'string' && flag.length > 0 && flag.length <= 160)
+            || (platformId !== null && (!validId(platformId) || groupId !== null || flags.length))
             || (groupId !== null && !validId(groupId))) {
             return res.status(400).json({ error: '请选择智能体和目标分组' });
         }
@@ -51,10 +52,14 @@ export function registerAgentGroups(router) {
             const [rows] = await pool.query('SELECT id FROM agent_display_groups WHERE id = ?', [groupId]);
             if (!rows.length) return res.status(404).json({ error: '目标分组不存在' });
         }
+        if (platformId !== null) {
+            const [rows] = await pool.query('SELECT id FROM paas_v2_platforms WHERE id = ?', [platformId]);
+            if (!rows.length) return res.status(404).json({ error: '目标平台不存在' });
+        }
         // Restore cards to their software platform and unbound entries to Other.
         const results = await pool.batch([
-            [`UPDATE competitions SET agent_group_id = COALESCE(?, CASE WHEN NULLIF(paas_v2_software_unique, '') IS NULL THEN 1 END) WHERE sso_method = 'paasV2'
-                AND id IN (SELECT value FROM json_each(?))`, [groupId, JSON.stringify(cards)]],
+            [`UPDATE competitions SET agent_display_platform_id = ?, agent_group_id = COALESCE(?, CASE WHEN NULLIF(paas_v2_software_unique, '') IS NULL THEN 1 END) WHERE sso_method = 'paasV2'
+                AND id IN (SELECT value FROM json_each(?))`, [platformId, groupId, JSON.stringify(cards)]],
             [`UPDATE agent_directory SET group_id = ? WHERE plug_flag IN (SELECT value FROM json_each(?))`,
                 [groupId ?? 1, JSON.stringify(flags)]]
         ]);

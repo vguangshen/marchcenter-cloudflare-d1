@@ -201,6 +201,13 @@ window.__testApi = async (method, url, body, requestToken) => {
         }
     ];
     if (url === '/competitions' && mode === 'agent-modules') {
+        if (scenario.has('dragCards')) {
+            return Array.from({ length: 25 }, (_, index) => ({
+                id: 700 + index, ssoMethod: 'paasV2', title: (index < 2 ? '安徽赛题' : '其他') + index,
+                paasV2PlugFlag: String(index), agentGroupId: window.__placements?.[700 + index] || 1,
+                agentGroupTitle: window.__placements?.[700 + index] === 2 ? '安徽分组' : 'Other智能体'
+            }));
+        }
         const links = [...moduleFixtureLinks, { id: 90, title: '普通竞赛', ssoMethod: 'java' }];
         if (scenario.get('deferCatalog') === '1') {
             await new Promise(resolve => { window.__releaseCatalog = resolve; });
@@ -210,6 +217,14 @@ window.__testApi = async (method, url, body, requestToken) => {
     if (url === '/competitions') return [];
     if (url === '/sso/student-accounts') return [];
     if (scenario.has('directory') && url.startsWith('/paas-v2/groups')) {
+        if (scenario.has('dragCards')) {
+            if (method === 'GET') return { groups: [{ id: 1, title: 'Other智能体' }, { id: 2, title: '安徽分组' }], entries: [] };
+            if (url.endsWith('/move')) {
+                window.__placements ||= {};
+                for (const id of body.cards) window.__placements[id] = body.groupId;
+                return { moved: body.cards.length };
+            }
+        }
         const data = window.__directory ||= {
             groups: [{ id: 1, title: 'Other智能体' }],
             entries: Array.from({ length: 25 }, (_, i) => ({ groupId: 1, title: '广场任务' + i, flag: 'flag-' + i }))

@@ -75,7 +75,7 @@ function DirectoryCard({ item }) {
 }
 
 const pageSize = 24;
-export function AgentGroupBody({ returnedTask, group, directory, manage, refresh, renderTask }) {
+export function AgentGroupBody({ editing, returnedTask, group, directory, manage, refresh, renderTask }) {
     const [operation, setOperation] = useState('');
     const [selection, setSelection] = useState(new Set());
     const [target, setTarget] = useState('');
@@ -159,6 +159,6 @@ export function AgentGroupBody({ returnedTask, group, directory, manage, refresh
                 })}
             </div>
         </>}
-        {!group.items.length && <p className="py-5 text-center text-sm text-slate-500">从其他分组选择「移动智能体」，即可移到这里。</p>}
+        {!group.items.length && <p className="py-5 text-center text-sm text-slate-500">{editing ? '将智能体卡片拖到这里' : '从其他分组选择「移动智能体」，即可移到这里。'}</p>}
     </>;
 }

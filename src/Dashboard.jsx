@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 
 // --- 组件引入 ---
+import { useAgentDrag } from './hooks/useAgentDrag';
 import Navbar from './components/layouts/Navbar';
 import SupportChatWidget from './components/layouts/SupportChatWidget';
 import AnnouncementBanner from './components/views/dashboard/AnnouncementBanner';
@@ -763,11 +764,13 @@ export default function Dashboard({ auth, site, appearance }) {
     const directory = useAgentDirectory(token, isAdmin, links, searchTerm);
     const [creatingGroup, setCreatingGroup] = useState(false);
     const refreshGroups = () => Promise.all([directory.load(), fetchLinks({ animate: false })]);
+    const dragAgent = useAgentDrag(isAdmin && isCardEditMode && !settingsActive, token, refreshGroups);
     const agentPlatformGroups = useMemo(() => {
         const metadata = new Map(agentPlatforms.map(platform => [normalizePlatformKey(platform.softwareUnique), platform]));
         const allItems = new Map();
         for (const link of links.filter(item => item.ssoMethod === 'paasV2' && !item.agentGroupId)) {
             const key = normalizePlatformKey(link.paasV2SoftwareUnique || link.softwareUnique || 'PT04');
+            if (link.agentDisplayPlatform && normalizePlatformKey(link.agentDisplayPlatform) !== key) continue;
             if (!allItems.has(key)) allItems.set(key, []);
             allItems.get(key).push(link);
         }
@@ -786,7 +789,7 @@ export default function Dashboard({ auth, site, appearance }) {
                 ensureGroup(link.agentGroupId, link.agentGroupTitle).items.push(link);
                 return;
             }
-            const key = link.paasV2SoftwareUnique || link.softwareUnique || 'PT04';
+            const key = link.agentDisplayPlatform || link.paasV2SoftwareUnique || link.softwareUnique || 'PT04';
             const normalizedKey = normalizePlatformKey(key);
             if (!groups[normalizedKey]) {
                 const platform = metadata.get(normalizedKey);
@@ -801,14 +804,23 @@ export default function Dashboard({ auth, site, appearance }) {
                     items: [], allItems: allItems.get(normalizedKey) || []
                 };
             }
-            groups[normalizedKey].items.push(link);
+            groups[normalizedKey].items.push(link.agentDisplayPlatform && normalizedKey !== normalizePlatformKey(link.paasV2SoftwareUnique)
+                ? { ...link, agentModule: null } : link);
         });
+        if (isAdmin && isCardEditMode) {
+            for (const [key, platform] of metadata) {
+                if (!platform.id || groups[key]) continue;
+                groups[key] = { key: platform.softwareUnique, platform, label: platformLabel(platform), title: platform.name,
+                    code: platform.code, theme: normalizeAgentPlatformTheme(platform.theme), sortOrder: platform.sortOrder,
+                    items: [], allItems: allItems.get(key) || [] };
+            }
+        }
         for (const item of directory.entries) ensureGroup(item.agentGroupId, item.agentGroupTitle).items.push(item);
-        const display = [...custom.values()].filter(g => g.items.length || (isAdmin && !searchTerm.trim()))
+        const display = [...custom.values()].filter(g => g.items.length || (isAdmin && (isCardEditMode || !searchTerm.trim())))
             .sort((a, b) => Number(a.id === 1) - Number(b.id === 1) || a.id - b.id);
         return Object.entries(groups).sort(([, left], [, right]) => left.sortOrder - right.sortOrder || left.label.localeCompare(right.label, 'zh-CN'))
             .concat(display.map(group => [group.key, group]));
-    }, [agentLinks, agentPlatforms, links, directory.groups, directory.entries, isAdmin, searchTerm]);
+    }, [agentLinks, agentPlatforms, links, directory.groups, directory.entries, isAdmin, isCardEditMode, searchTerm]);
     const competitionFieldHistory = useMemo(() => ({
         categories: [...new Set(links.map(link => String(link.category || '').trim()).filter(Boolean))]
             .sort((left, right) => left.localeCompare(right, 'zh-CN')),
@@ -1349,7 +1361,7 @@ export default function Dashboard({ auth, site, appearance }) {
                                         </div>
                                         {isAdmin && creatingGroup && <GroupNameForm onSaved={() => directory.load()} onClose={() => setCreatingGroup(false)} />}
                                         {agentPlatformGroups.map(([key, group]) => (
-                                            <section key={key} style={agentPlatformThemeStyle(group.theme)} className="agent-task-module overflow-hidden rounded-[28px] border border-white/70 bg-white/55 p-4 shadow-[0_18px_50px_rgba(80,70,229,0.10)] backdrop-blur-xl sm:p-5 dark:border-violet-900/50 dark:bg-slate-900/55">
+                                            <section key={key} data-agent-group={key} style={agentPlatformThemeStyle(group.theme)} className="agent-task-module overflow-hidden rounded-[28px] border border-white/70 bg-white/55 p-4 shadow-[0_18px_50px_rgba(80,70,229,0.10)] backdrop-blur-xl sm:p-5 dark:border-violet-900/50 dark:bg-slate-900/55">
                                                 {group.code && <span className="agent-task-module-code" aria-hidden="true">{group.code}</span>}
                                                 <div className="mb-4 flex items-center justify-between gap-3">
                                                     <div className="flex items-center gap-2">
@@ -1359,14 +1371,15 @@ export default function Dashboard({ auth, site, appearance }) {
                                                     {isAdmin && isCardEditMode && !group.custom && (
                                                         <div className="flex shrink-0 items-center gap-1.5">
                                                             <button type="button" onClick={() => { setEditingLink(null); setTaskAppSoftwareUnique(group.key); setPlatformToEdit(group.key); setIsTaskAppModalOpen(true); }} className="mc-button mc-button--secondary mc-button--compact !px-2.5 !text-[10px]"><Edit2 className="h-3 w-3" />编辑模块</button>
-                                                            <button type="button" onClick={() => handleDeleteAgentPlatform(group)} className="flex h-8 items-center gap-1 rounded-xl border border-red-200 bg-white/90 px-2.5 text-[10px] font-bold text-red-500 shadow-sm hover:bg-red-50"><Trash2 className="h-3 w-3" />删除模块</button>
+                                                            {group.allItems.length > 0 && <button type="button" onClick={() => handleDeleteAgentPlatform(group)} className="flex h-8 items-center gap-1 rounded-xl border border-red-200 bg-white/90 px-2.5 text-[10px] font-bold text-red-500 shadow-sm hover:bg-red-50"><Trash2 className="h-3 w-3" />删除模块</button>}
                                                         </div>
                                                     )}
                                                 </div>
-                                                <AgentGroupBody returnedTask={returnedGroupTask} group={group} directory={directory} manage={isAdmin} refresh={refreshGroups} renderTask={link => (
+                                                <AgentGroupBody editing={!!dragAgent} returnedTask={returnedGroupTask} group={group} directory={directory} manage={isAdmin} refresh={refreshGroups} renderTask={link => (
                                                         <Suspense key={link.id} fallback={<CardLoadingNotice />}>
                                                             <AgentTaskCard
                                                                 link={link}
+                                                                onCardDrag={dragAgent ? event => dragAgent(event, link, agentPlatformGroups) : undefined}
                                                                 theme={group.theme}
                                                                 isAdmin={isAdmin}
                                                                 onEdit={(l)=>{setEditingLink(l); setPlatformToEdit(''); setIsTaskAppModalOpen(true);}}
