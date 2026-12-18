@@ -96,7 +96,13 @@ export const BatchPermissionTimeEditor = ({ selectedCount = 0, selectedPlatformC
 // The bulk editor uses these same groups for “select search results”, so it
 // never adds hidden modules or drops an earlier selection in another group.
 export function useModuleGroups(allLinks = [], agentPlatforms = [], searchTerm = '') {
-    const platformMap = useMemo(() => new Map(normalizeAgentPlatforms(agentPlatforms).map(platform => [normalizePlatformKey(platform.softwareUnique), platform])), [agentPlatforms]);
+    const platformMap = useMemo(() => {
+        const map = new Map(normalizeAgentPlatforms(agentPlatforms).map(platform => [normalizePlatformKey(platform.softwareUnique), platform]));
+        for (const link of allLinks) {
+            if (link.agentGroupId) map.set('display:' + link.agentGroupId, { name: link.agentGroupTitle, sortOrder: 20000 });
+        }
+        return map;
+    }, [agentPlatforms, allLinks]);
 
     return useMemo(() => {
         const keyword = searchTerm.trim().toLowerCase();
@@ -105,7 +111,7 @@ export function useModuleGroups(allLinks = [], agentPlatforms = [], searchTerm =
         allLinks.forEach(link => {
             const title = String(link.title || '').toLowerCase();
             if (link.ssoMethod === 'paasV2') {
-                const key = normalizePlatformKey(link.paasV2SoftwareUnique || link.softwareUnique || 'PT04') || 'pt04';
+                const key = link.agentGroupId ? 'display:' + link.agentGroupId : normalizePlatformKey(link.paasV2SoftwareUnique || link.softwareUnique || 'PT04') || 'pt04';
                 const label = platformLabel(platformMap.get(key), key).toLowerCase();
                 if (!agents.has(key)) agents.set(key, []);
                 if (!keyword || title.includes(keyword) || label.includes(keyword)) {

@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createProductionHarness } from './helpers/productionHarness.mjs';
@@ -35,5 +36,41 @@ test('directory entries remain separate, group moves preserve bindings and requi
         assert.equal((await move({ groupId: null, flags: [flag], cards: [id] })).data.moved, 2);
         assert.equal((await list()).entries[0].groupId, 1);
         assert.equal((await h.api('/api/competitions')).data[0].agentGroupId, null);
+    } finally { await h.dispose(); }
+});
+
+test('Dayu promotion preserves identifiers, grouping and explicit access without granting users any cards', async () => {
+    const h = await createProductionHarness();
+    try {
+        const url = 'https://dayu.itmc.org.cn/prod-api/agent/open/enterIndex';
+        const configId = await h.seedConfig({ method: 'paasV2', jumpBaseUrl: url });
+        await h.seedCompetition({ configId, method: 'paasV2', url });
+        const flag = '1912345678901234567';
+        await h.run("INSERT INTO agent_directory(plug_flag,title) VALUES (?, '广场测试')", flag);
+        const sql = await readFile('migrations/0076_dayu_directory_cards.sql', 'utf8');
+        for (const statement of sql.split(';').filter(s => s.trim())) await h.run(statement);
+        assert.equal((await h.rows('SELECT * FROM agent_directory')).length, 0);
+        const all = (await h.api('/api/competitions')).data;
+        const card = all.find(item => item.paasV2PlugFlag === flag);
+        assert.equal(card.agentGroupTitle, 'Other智能体');
+        assert.equal(card.paasV2SoftwareUnique, null);
+        assert.equal(card.url, url);
+        const user = { id: 2, username: 'fixture-student', role: 'student' };
+        await h.seedUser(user);
+        const headers = { Authorization: 'Bearer ' + await h.issueToken(user) };
+        const visible = async () => (await h.api('/api/competitions', { headers })).data;
+        assert.equal((await visible()).length, 0);
+        for (const path of ['/api/sso/execute', '/api/paas-v2/reset', '/api/paas-v2/result']) {
+            assert.equal((await h.api(path, { headers, body: { competitionId: card.id } })).status, 403);
+        }
+        await h.run('INSERT INTO user_access_policies(user_id,configured) VALUES(2,1)');
+        await h.run('INSERT INTO user_permissions(user_id,competition_id) VALUES(2,?)', card.id);
+        assert.deepEqual((await visible()).map(row => row.id), [card.id]);
+        const group = (await h.api('/api/paas-v2/groups', { body: { title: '新分组' } })).data;
+        for (const groupId of [group.id, null]) {
+            await h.api('/api/paas-v2/groups/move', { body: { groupId, cards: [card.id] } });
+            assert.equal((await visible())[0].agentGroupId, groupId || 1);
+        }
+        assert.equal(h.platform.state.requests.length, 0);
     } finally { await h.dispose(); }
 });

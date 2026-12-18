@@ -53,7 +53,7 @@ export function registerAgentGroups(router) {
         }
         // Restore cards to their software platform and unbound entries to Other.
         const results = await pool.batch([
-            [`UPDATE competitions SET agent_group_id = ? WHERE sso_method = 'paasV2'
+            [`UPDATE competitions SET agent_group_id = COALESCE(?, CASE WHEN NULLIF(paas_v2_software_unique, '') IS NULL THEN 1 END) WHERE sso_method = 'paasV2'
                 AND id IN (SELECT value FROM json_each(?))`, [groupId, JSON.stringify(cards)]],
             [`UPDATE agent_directory SET group_id = ? WHERE plug_flag IN (SELECT value FROM json_each(?))`,
                 [groupId ?? 1, JSON.stringify(flags)]]

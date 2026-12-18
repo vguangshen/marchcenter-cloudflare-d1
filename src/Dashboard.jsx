@@ -190,6 +190,7 @@ export default function Dashboard({ auth, site, appearance }) {
         const timer = setInterval(() => { if (!document.hidden) void refreshCompetitionBindings(); }, 10000);
         return () => clearInterval(timer);
     }, [checksPending, refreshCompetitionBindings, token]);
+    const [returnedGroupTask, setReturnedGroupTask] = useState(null);
     const { spotlightId: spotlightAgentTaskId, spotlightAgentTask } = useAgentTaskSpotlight();
     const {
         agentScoreStates, refreshAgentTaskScore, refreshReturnedAgentTask, trackAgentTaskReturn, handleResetAgentTask
@@ -212,6 +213,7 @@ export default function Dashboard({ auth, site, appearance }) {
         if (taskIds.length !== 1 || !Number.isSafeInteger(id) || id <= 0 || String(id) !== taskIds[0]) return;
         const task = links.find(link => link.id === id && link.ssoMethod === 'paasV2');
         if (!task) return;
+        if (task.agentGroupId) setReturnedGroupTask(task.id);
         refreshReturnedAgentTask(task);
         // The platform sent the user back to a fresh page: take them to the
         // task they just worked on and make it glow.
@@ -1336,7 +1338,8 @@ export default function Dashboard({ auth, site, appearance }) {
                                         )}
                                     </div>
 
-                                {(agentPlatformGroups.length > 0 || directory.error) && (
+                                <LoadErrorNotice message={directory.error} onRetry={() => directory.load()} compact />
+                                {agentPlatformGroups.length > 0 && (
                                     <div className={`agent-task-modules space-y-6 ${orderedCompetitionCards.length ? 'mt-8' : ''} ${linksPhase === 'revealing' ? 'competition-content-reveal agent-task-modules--reveal' : ''}`}>
                                         <LoadErrorNotice message={agentPlatformsLoadError} onRetry={() => loadAgentPlatforms().catch(error => setAgentPlatformsLoadError(error.message))} compact />
                                         <div className="flex items-center justify-between">
@@ -1345,7 +1348,6 @@ export default function Dashboard({ auth, site, appearance }) {
                                             <span className="rounded-full bg-violet-100 px-3 py-1 text-[10px] font-black text-violet-700 dark:bg-violet-950/50 dark:text-violet-300">{agentLinks.length + directory.entries.length} 个任务</span>
                                         </div>
                                         {isAdmin && creatingGroup && <GroupNameForm onSaved={() => directory.load()} onClose={() => setCreatingGroup(false)} />}
-                                        <LoadErrorNotice message={directory.error} onRetry={() => directory.load()} compact />
                                         {agentPlatformGroups.map(([key, group]) => (
                                             <section key={key} style={agentPlatformThemeStyle(group.theme)} className="agent-task-module overflow-hidden rounded-[28px] border border-white/70 bg-white/55 p-4 shadow-[0_18px_50px_rgba(80,70,229,0.10)] backdrop-blur-xl sm:p-5 dark:border-violet-900/50 dark:bg-slate-900/55">
                                                 {group.code && <span className="agent-task-module-code" aria-hidden="true">{group.code}</span>}
@@ -1361,7 +1363,7 @@ export default function Dashboard({ auth, site, appearance }) {
                                                         </div>
                                                     )}
                                                 </div>
-                                                <AgentGroupBody group={group} directory={directory} manage={isAdmin} refresh={refreshGroups} renderTask={link => (
+                                                <AgentGroupBody returnedTask={returnedGroupTask} group={group} directory={directory} manage={isAdmin} refresh={refreshGroups} renderTask={link => (
                                                         <Suspense key={link.id} fallback={<CardLoadingNotice />}>
                                                             <AgentTaskCard
                                                                 link={link}

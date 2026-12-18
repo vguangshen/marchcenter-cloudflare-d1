@@ -75,7 +75,7 @@ function DirectoryCard({ item }) {
 }
 
 const pageSize = 24;
-export function AgentGroupBody({ group, directory, manage, refresh, renderTask }) {
+export function AgentGroupBody({ returnedTask, group, directory, manage, refresh, renderTask }) {
     const [operation, setOperation] = useState('');
     const [selection, setSelection] = useState(new Set());
     const [target, setTarget] = useState('');
@@ -87,7 +87,12 @@ export function AgentGroupBody({ group, directory, manage, refresh, renderTask }
     const selected = group.items.filter(item => selection.has(itemKey(item)));
     const cards = group.items.filter(item => !item.directory);
     const entries = group.items.filter(item => item.directory);
-    const source = moving ? group.items : entries;
+    const source = moving || group.custom ? group.items : entries;
+    const returnedIndex = returnedTask && group.custom ? group.items.findIndex(item => item.id === returnedTask) : -1;
+    useEffect(() => {
+        const offset = returnedIndex;
+        if (offset >= 0) setIndex(Math.floor(offset / pageSize));
+    }, [returnedIndex]);
     const rows = source.filter(item => !filter.trim() || [item.title, item.flag, item.paasV2PlugFlag].some(value => String(value || '').toLowerCase().includes(filter.trim().toLowerCase())));
     const pages = Math.max(1, Math.ceil(rows.length / pageSize));
     const page = Math.min(pages - 1, index);
@@ -127,20 +132,22 @@ export function AgentGroupBody({ group, directory, manage, refresh, renderTask }
                 {creating && <GroupNameForm onSaved={async g => { await directory.load(); setTarget(String(g.id)); }} onClose={() => setCreating(false)} />}
             </>}
         </div>}
-        {!moving && cards.length > 0 && <AgentTaskGroups items={cards} label={group.label} renderTask={renderTask} />}
+        {!moving && !group.custom && cards.length > 0 && <AgentTaskGroups items={cards} label={group.label} renderTask={renderTask} />}
         {source.length > 0 && <>
+            {(moving || source.length > pageSize || filter || entries.length > 0) && <>
             <div className="my-3 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                 <input aria-label={'搜索' + group.title} placeholder="搜索名称或 ID" className={field + ' w-44'} value={filter} onChange={e => { setFilter(e.target.value); setIndex(0); }} />
-                <span className="mr-auto">{moving ? '勾选后移动，保留原软件和进度' : '仅超级管理员可见 · 入口待验证'}</span>
+                <span className="mr-auto">{moving ? '勾选后移动，保留原软件和进度' : rows.length + ' 个匹配任务'}</span>
                 <button className={action} aria-label="上一页" disabled={!page} onClick={() => setIndex(page - 1)}><ChevronLeft size={14} /></button>
                 <span className="tabular-nums">{page + 1} / {pages}</span>
                 <button className={action} aria-label="下一页" disabled={page + 1 >= pages} onClick={() => setIndex(page + 1)}><ChevronRight size={14} /></button>
             </div>
+            </>}
             {!rows.length && <p className="py-5 text-center text-sm text-slate-500">没有匹配的智能体</p>}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 {current.map(item => {
                     const key = itemKey(item);
-                    if (!moving) return <DirectoryCard key={key} item={item} />;
+                    if (!moving) return item.directory ? <DirectoryCard key={key} item={item} /> : renderTask(item);
                     return <label key={key} className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-sm has-[:checked]:border-violet-500 has-[:checked]:bg-violet-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:has-[:checked]:bg-violet-950">
                         <input type="checkbox" className="h-4 w-4 shrink-0 accent-violet-600" checked={selection.has(key)} disabled={busy} onChange={() => {
                             const next = new Set(selection);

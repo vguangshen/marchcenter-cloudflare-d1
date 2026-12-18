@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Bot, Edit2, Trash2, Loader2, Sparkles, ExternalLink, RotateCcw, RefreshCw, Award, ClipboardList } from 'lucide-react';
 import { agentPlatformThemeStyle } from '../../utils/paasV2Platforms';
 
@@ -12,7 +12,7 @@ const PLATFORM_LABELS = {
 };
 
 function platformLabel(link) {
-    return PLATFORM_LABELS[link.paasV2SoftwareUnique || link.softwareUnique] || link.category || 'PT04 智能体';
+    return link.agentGroupTitle || PLATFORM_LABELS[link.paasV2SoftwareUnique || link.softwareUnique] || link.category || 'PT04 智能体';
 }
 
 const AgentTaskCard = ({
@@ -34,6 +34,7 @@ const AgentTaskCard = ({
 }) => {
     const isOpening = openingCompetitionKeys.has(`${link.id}:student:`);
     const hasEntered = Number(link.has_executed) === 1;
+    const [failedCover, setFailedCover] = useState(null);
     const cover = link.paasV2Cover || link.cover || '';
     const status = scoreResult?.status;
     const isCompleted = status === 'completed';
@@ -71,7 +72,7 @@ const AgentTaskCard = ({
 
             <div className="flex min-w-0 flex-1 flex-col p-3 pl-4 pb-4">
                 <div className="flex min-w-0 items-start gap-2">
-                    {cover ? <img loading="lazy" decoding="async" src={cover} alt="" className="h-12 w-12 shrink-0 rounded-xl object-cover shadow-sm" /> : <span className="agent-task-cover-placeholder grid h-12 w-12 shrink-0 place-items-center rounded-xl text-white shadow-sm"><Sparkles className="h-6 w-6" /></span>}
+                    {cover && cover !== failedCover ? <img onError={() => setFailedCover(cover)} referrerPolicy="no-referrer" loading="lazy" decoding="async" src={cover} alt="" className="h-12 w-12 shrink-0 rounded-xl object-cover shadow-sm" /> : <span className="agent-task-cover-placeholder grid h-12 w-12 shrink-0 place-items-center rounded-xl text-white shadow-sm"><Sparkles className="h-6 w-6" /></span>}
                     <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
                             <span className="agent-task-badge inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-black"><Bot className="h-2.5 w-2.5" />智能体</span>
