@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Bot, ChevronLeft, ChevronRight, FolderPlus, FolderInput, Pencil, X } from 'lucide-react';
 import { api } from '../../../utils/api';
 import { notify } from '../../../utils/uiFeedback';
@@ -75,7 +75,7 @@ function DirectoryCard({ item }) {
 }
 
 const pageSize = 24;
-export function AgentGroupBody({ editing, returnedTask, group, directory, manage, refresh, renderTask }) {
+export function AgentGroupBody({ drop, editing, returnedTask, group, directory, manage, refresh, renderTask }) {
     const [operation, setOperation] = useState('');
     const [selection, setSelection] = useState(new Set());
     const [target, setTarget] = useState('');
@@ -94,6 +94,16 @@ export function AgentGroupBody({ editing, returnedTask, group, directory, manage
         if (offset >= 0) setIndex(Math.floor(offset / pageSize));
     }, [returnedIndex]);
     const rows = source.filter(item => !filter.trim() || [item.title, item.flag, item.paasV2PlugFlag].some(value => String(value || '').toLowerCase().includes(filter.trim().toLowerCase())));
+    const shownDrop = useRef(null);
+    useLayoutEffect(() => {
+        if (!drop || shownDrop.current === drop || !group.custom) return;
+        const position = group.items.findIndex(item => item.id === drop.id);
+        if (position < 0) return;
+        shownDrop.current = drop;
+        const filtered = rows.findIndex(item => item.id === drop.id);
+        if (filtered < 0) setFilter('');
+        setIndex(Math.floor((filtered < 0 ? position : filtered) / pageSize));
+    }, [drop, group.custom, group.items, rows]);
     const pages = Math.max(1, Math.ceil(rows.length / pageSize));
     const page = Math.min(pages - 1, index);
     const current = rows.slice(page * pageSize, (page + 1) * pageSize);

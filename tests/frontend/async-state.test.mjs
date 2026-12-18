@@ -2357,15 +2357,28 @@ test('edit mode drags a filtered agent into an empty group and Escape cancels th
         await page.mouse.down();
         await page.mouse.move(to.x + 5, to.y + 5, { steps: 8 });
         assert.equal(await target.getAttribute('data-drop-active'), 'true');
+        const preview = page.locator('.agent-drag-preview');
+        assert.equal(await preview.locator('h3').textContent(), '安徽赛题0');
+        assert.equal(await preview.locator('button').count(), await card.locator('button').count());
+        assert.equal(await preview.getAttribute('inert'), '');
         await page.keyboard.press('Escape');
         await page.mouse.up();
         assert.deepEqual(await moves(), []);
+        await page.evaluate(() => { window.__deferAgentMove = true; });
         await card.locator('[data-agent-grip]').dragTo(target.getByText('将智能体卡片拖到这里'));
         await target.locator('[data-agent-task-id="700"]').waitFor();
         assert.deepEqual(await moves(), [{ cards: [700], groupId: 2 }]);
         assert.equal(await search.inputValue(), '安徽');
         assert.equal(await source.locator('article').count(), 1);
         assert.equal(await page.locator('.agent-drag-preview').count(), 0);
+        // The target already shows the card even though the server has not replied.
+        await page.evaluate(() => window.__completeAgentMove(false));
+        await source.locator('[data-agent-task-id="700"]').waitFor();
+        assert.equal(await search.inputValue(), '安徽');
+        await page.evaluate(() => { window.__deferAgentMove = false; });
+        await card.locator('[data-agent-grip]').dragTo(target.getByText('将智能体卡片拖到这里'));
+        await target.locator('[data-agent-task-id="700"]').waitFor();
+        await page.waitForFunction(() => window.__placements?.[700] === 2);
     } finally { await page.close(); }
 });
 

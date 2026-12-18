@@ -764,7 +764,8 @@ export default function Dashboard({ auth, site, appearance }) {
     const directory = useAgentDirectory(token, isAdmin, links, searchTerm);
     const [creatingGroup, setCreatingGroup] = useState(false);
     const refreshGroups = () => Promise.all([directory.load(), fetchLinks({ animate: false })]);
-    const dragAgent = useAgentDrag(isAdmin && isCardEditMode && !settingsActive, token, refreshGroups);
+    const [agentDrop, setAgentDrop] = useState(null);
+    const dragAgent = useAgentDrag(isAdmin && isCardEditMode && !settingsActive, token, setLinks, setAgentDrop);
     const agentPlatformGroups = useMemo(() => {
         const metadata = new Map(agentPlatforms.map(platform => [normalizePlatformKey(platform.softwareUnique), platform]));
         const allItems = new Map();
@@ -1375,7 +1376,7 @@ export default function Dashboard({ auth, site, appearance }) {
                                                         </div>
                                                     )}
                                                 </div>
-                                                <AgentGroupBody editing={!!dragAgent} returnedTask={returnedGroupTask} group={group} directory={directory} manage={isAdmin} refresh={refreshGroups} renderTask={link => (
+                                                <AgentGroupBody drop={agentDrop?.group === group.key ? agentDrop : null} editing={!!dragAgent} returnedTask={returnedGroupTask} group={group} directory={directory} manage={isAdmin} refresh={refreshGroups} renderTask={link => (
                                                         <Suspense key={link.id} fallback={<CardLoadingNotice />}>
                                                             <AgentTaskCard
                                                                 link={link}

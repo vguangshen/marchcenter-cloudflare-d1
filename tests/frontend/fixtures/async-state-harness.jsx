@@ -220,6 +220,11 @@ window.__testApi = async (method, url, body, requestToken) => {
         if (scenario.has('dragCards')) {
             if (method === 'GET') return { groups: [{ id: 1, title: 'Other智能体' }, { id: 2, title: '安徽分组' }], entries: [] };
             if (url.endsWith('/move')) {
+                if (window.__deferAgentMove) {
+                    await new Promise((resolve, reject) => {
+                        window.__completeAgentMove = ok => ok ? resolve() : reject(new Error('分组保存失败'));
+                    });
+                }
                 window.__placements ||= {};
                 for (const id of body.cards) window.__placements[id] = body.groupId;
                 return { moved: body.cards.length };
