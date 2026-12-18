@@ -259,6 +259,8 @@ router.get("/", authMiddleware, async (req, res) => {
                     c.paas_v2_answer_type AS paasV2AnswerType,
                     c.paas_v2_software_unique AS paasV2SoftwareUnique,
                     c.paas_v2_cover AS paasV2Cover,
+                    c.agent_group_id AS agentGroupId,
+                    (SELECT title FROM agent_display_groups WHERE id = c.agent_group_id) AS agentGroupTitle,
                     result.status AS agentResultStatus,
                     result.score AS agentResultScore,
                     c.created_at,

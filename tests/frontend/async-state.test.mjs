@@ -2307,3 +2307,30 @@ test('competition loading: distinguish missing fields from slow product requests
         assert.equal(await submit.isEnabled(), true);
     } finally { await page.close(); }
 });
+
+test('agent directory paginates and moves selected entries into a named group', async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    try {
+        page.setDefaultTimeout(8000);
+        await page.goto(origin + '/?mode=agent-modules&directory=1');
+        const group = name => page.locator('section.agent-task-module').filter({ has: page.getByRole('heading', { name, exact: true }) });
+        const other = group('Other智能体');
+        await other.getByRole('button', { name: '下一页' }).click();
+        await other.getByText('广场任务24', { exact: true }).waitFor();
+        await other.getByText('移动智能体', { exact: true }).click();
+        await other.getByRole('checkbox').first().check();
+        await other.getByRole('button', { name: '下一页' }).click();
+        await other.getByRole('checkbox').first().check();
+        await other.getByText('新建分组', { exact: true }).click();
+        await other.getByLabel('分组名称').fill('物流实务');
+        await other.getByText('创建分组', { exact: true }).click();
+        await other.getByText('移动所选 (2)').click();
+        await group('物流实务').getByText('广场任务24', { exact: true }).waitFor();
+        assert.equal(await group('物流实务').getByRole('article').count(), 2);
+        await group('物流实务').getByText('重命名').click();
+        await group('物流实务').getByLabel('分组名称').fill('物流应用');
+        await group('物流实务').getByText('保存名称').click();
+        await group('物流应用').getByText('广场任务0', { exact: true }).waitFor();
+        assert.equal(await other.getByRole('article').count(), 23);
+    } finally { await page.close(); }
+});

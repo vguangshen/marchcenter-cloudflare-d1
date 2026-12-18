@@ -66,7 +66,7 @@ window.__maxCoverRequests = 0;
 window.__agentResult = mode === 'agent-modules' ? { status: 'completed', score: 86.5 } : null;
 window.__failRefresh = scenario.get('rejectRefresh') === '1';
 window.__profileUser = {
-    id: 7, username: 'fixture-user', role: mode === 'maintenance' ? 'super_admin' : incomingGifts ? 'teacher' : 'student',
+    id: 7, username: 'fixture-user', role: mode === 'maintenance' || scenario.has('directory') ? 'super_admin' : incomingGifts ? 'teacher' : 'student',
     avatarDataUrl: avatar,
     // remind=1: an administrator-created account inside its 7-day reminder
     // period, without an email. mustChange=1: the period has already ended.
@@ -209,6 +209,21 @@ window.__testApi = async (method, url, body, requestToken) => {
     }
     if (url === '/competitions') return [];
     if (url === '/sso/student-accounts') return [];
+    if (scenario.has('directory') && url.startsWith('/paas-v2/groups')) {
+        const data = window.__directory ||= {
+            groups: [{ id: 1, title: 'Other智能体' }],
+            entries: Array.from({ length: 25 }, (_, i) => ({ groupId: 1, title: '广场任务' + i, flag: 'flag-' + i }))
+        };
+        if (method === 'GET') return structuredClone(data);
+        if (url.endsWith('/move')) {
+            for (const row of data.entries) if (body.flags.includes(row.flag)) row.groupId = body.groupId;
+            return { moved: body.flags.length };
+        }
+        const group = { id: body.id || 2, title: body.title };
+        data.groups = data.groups.filter(g => g.id !== group.id).concat(group);
+        return group;
+    }
+    if (url === '/paas-v2/groups') return { groups: [], entries: [] };
     if (url === '/paas-v2/platforms') return mode === 'agent-modules' ? moduleFixturePlatforms : [];
     if (url.startsWith('/paas-v2/catalog')) return { tasks: scenario.get('largeCatalog') === '1'
         ? Array.from({ length: 500 }, (_, index) => ({ title: `Fixture task ${index}`, plugFlag: `task-${index}`, answerType: '1', cover: `https://covers.example/${index}.png` }))

@@ -15,7 +15,10 @@ import { parseCatalogPayload, toTaskRows } from '../utils/paasV2Catalog.js';
 import { MAX_COVER_BYTES, readLimitedCover, waitForCoverOperation } from '../utils/coverDownload.js';
 import { createRequestDeadline as deadlineSignal } from '../utils/requestDeadline.js';
 
+import { registerAgentGroups } from './agentGroups.js';
+
 const router = express.Router();
+registerAgentGroups(router);
 
 const SYNC_ENDPOINT = 'http://paas.itmc.org.cn/paascode/synchronize/getSoftwareInfoToJson';
 const DAYU_LOGIN_ENDPOINT = 'https://dayu.itmc.org.cn/prod-api/auth/login';

@@ -10,7 +10,7 @@ import {
 import Navbar from './components/layouts/Navbar';
 import SupportChatWidget from './components/layouts/SupportChatWidget';
 import AnnouncementBanner from './components/views/dashboard/AnnouncementBanner';
-import AgentTaskGroups from './components/views/dashboard/AgentTaskGroups';
+import { AgentGroupBody, GroupNameForm, useAgentDirectory } from './components/views/dashboard/AgentDirectory';
 import GiftNotice from './components/views/dashboard/GiftNotice';
 import FeedbackCenter from './components/feedback/FeedbackCenter';
 import { api } from './utils/api';
@@ -679,7 +679,7 @@ export default function Dashboard({ auth, site, appearance }) {
             const title = String(link.title || '').toLocaleLowerCase('zh-CN');
             const category = String(link.category || '未分类').toLocaleLowerCase('zh-CN');
             const moduleTitle = String(link.agentModule?.title || '').toLocaleLowerCase('zh-CN');
-            return title.includes(keyword) || category.includes(keyword) || moduleTitle.includes(keyword);
+            return title.includes(keyword) || category.includes(keyword) || moduleTitle.includes(keyword) || link.agentGroupTitle?.toLowerCase().includes(keyword);
         });
     }, [dashboardNow, isAdmin, isCardEditMode, links, searchTerm]);
 
@@ -758,16 +758,32 @@ export default function Dashboard({ auth, site, appearance }) {
         })));
     }, [categoryArrangeEnabled, competitionLinks, groupedLinks]);
 
+    const directory = useAgentDirectory(token, isAdmin, links, searchTerm);
+    const [creatingGroup, setCreatingGroup] = useState(false);
+    const refreshGroups = () => Promise.all([directory.load(), fetchLinks({ animate: false })]);
     const agentPlatformGroups = useMemo(() => {
         const metadata = new Map(agentPlatforms.map(platform => [normalizePlatformKey(platform.softwareUnique), platform]));
         const allItems = new Map();
-        for (const link of links.filter(item => item.ssoMethod === 'paasV2')) {
+        for (const link of links.filter(item => item.ssoMethod === 'paasV2' && !item.agentGroupId)) {
             const key = normalizePlatformKey(link.paasV2SoftwareUnique || link.softwareUnique || 'PT04');
             if (!allItems.has(key)) allItems.set(key, []);
             allItems.get(key).push(link);
         }
         const groups = {};
+        const custom = new Map();
+        const ensureGroup = (id, title) => {
+            if (!custom.has(id)) custom.set(id, {
+                id, key: 'display:' + id, custom: true, label: title, title,
+                theme: id === 1 ? 'blue' : 'violet', items: []
+            });
+            return custom.get(id);
+        };
+        for (const group of directory.groups) ensureGroup(group.id, group.title);
         agentLinks.forEach(link => {
+            if (link.agentGroupId) {
+                ensureGroup(link.agentGroupId, link.agentGroupTitle).items.push(link);
+                return;
+            }
             const key = link.paasV2SoftwareUnique || link.softwareUnique || 'PT04';
             const normalizedKey = normalizePlatformKey(key);
             if (!groups[normalizedKey]) {
@@ -785,8 +801,12 @@ export default function Dashboard({ auth, site, appearance }) {
             }
             groups[normalizedKey].items.push(link);
         });
-        return Object.entries(groups).sort(([, left], [, right]) => left.sortOrder - right.sortOrder || left.label.localeCompare(right.label, 'zh-CN'));
-    }, [agentLinks, agentPlatforms, links]);
+        for (const item of directory.entries) ensureGroup(item.agentGroupId, item.agentGroupTitle).items.push(item);
+        const display = [...custom.values()].filter(g => g.items.length || (isAdmin && !searchTerm.trim()))
+            .sort((a, b) => Number(a.id === 1) - Number(b.id === 1) || a.id - b.id);
+        return Object.entries(groups).sort(([, left], [, right]) => left.sortOrder - right.sortOrder || left.label.localeCompare(right.label, 'zh-CN'))
+            .concat(display.map(group => [group.key, group]));
+    }, [agentLinks, agentPlatforms, links, directory.groups, directory.entries, isAdmin, searchTerm]);
     const competitionFieldHistory = useMemo(() => ({
         categories: [...new Set(links.map(link => String(link.category || '').trim()).filter(Boolean))]
             .sort((left, right) => left.localeCompare(right, 'zh-CN')),
@@ -1316,13 +1336,16 @@ export default function Dashboard({ auth, site, appearance }) {
                                         )}
                                     </div>
 
-                                {agentPlatformGroups.length > 0 && (
+                                {(agentPlatformGroups.length > 0 || directory.error) && (
                                     <div className={`agent-task-modules space-y-6 ${orderedCompetitionCards.length ? 'mt-8' : ''} ${linksPhase === 'revealing' ? 'competition-content-reveal agent-task-modules--reveal' : ''}`}>
                                         <LoadErrorNotice message={agentPlatformsLoadError} onRetry={() => loadAgentPlatforms().catch(error => setAgentPlatformsLoadError(error.message))} compact />
                                         <div className="flex items-center justify-between">
                                             <h2 className="text-lg font-black text-slate-800 dark:text-white">智能体任务</h2>
-                                            <span className="rounded-full bg-violet-100 px-3 py-1 text-[10px] font-black text-violet-700 dark:bg-violet-950/50 dark:text-violet-300">{agentLinks.length} 个任务</span>
+                                            {isAdmin && <button className="mc-button mc-button--secondary mc-button--compact" onClick={() => setCreatingGroup(true)}>＋ 新建分组</button>}
+                                            <span className="rounded-full bg-violet-100 px-3 py-1 text-[10px] font-black text-violet-700 dark:bg-violet-950/50 dark:text-violet-300">{agentLinks.length + directory.entries.length} 个任务</span>
                                         </div>
+                                        {isAdmin && creatingGroup && <GroupNameForm onSaved={() => directory.load()} onClose={() => setCreatingGroup(false)} />}
+                                        <LoadErrorNotice message={directory.error} onRetry={() => directory.load()} compact />
                                         {agentPlatformGroups.map(([key, group]) => (
                                             <section key={key} style={agentPlatformThemeStyle(group.theme)} className="agent-task-module overflow-hidden rounded-[28px] border border-white/70 bg-white/55 p-4 shadow-[0_18px_50px_rgba(80,70,229,0.10)] backdrop-blur-xl sm:p-5 dark:border-violet-900/50 dark:bg-slate-900/55">
                                                 {group.code && <span className="agent-task-module-code" aria-hidden="true">{group.code}</span>}
@@ -1331,14 +1354,14 @@ export default function Dashboard({ auth, site, appearance }) {
                                                         <span className="agent-task-module-icon grid h-9 w-9 shrink-0 place-items-center rounded-2xl text-white shadow-sm"><Sparkles className="h-4 w-4" /></span>
                                                         <div><h3 className="agent-task-module-title text-sm font-black" title={group.label}>{group.title}</h3><p className="text-[10px] font-bold text-slate-500 dark:text-slate-400">共 {group.items.length} 个任务</p></div>
                                                     </div>
-                                                    {isAdmin && isCardEditMode && (
+                                                    {isAdmin && isCardEditMode && !group.custom && (
                                                         <div className="flex shrink-0 items-center gap-1.5">
                                                             <button type="button" onClick={() => { setEditingLink(null); setTaskAppSoftwareUnique(group.key); setPlatformToEdit(group.key); setIsTaskAppModalOpen(true); }} className="mc-button mc-button--secondary mc-button--compact !px-2.5 !text-[10px]"><Edit2 className="h-3 w-3" />编辑模块</button>
                                                             <button type="button" onClick={() => handleDeleteAgentPlatform(group)} className="flex h-8 items-center gap-1 rounded-xl border border-red-200 bg-white/90 px-2.5 text-[10px] font-bold text-red-500 shadow-sm hover:bg-red-50"><Trash2 className="h-3 w-3" />删除模块</button>
                                                         </div>
                                                     )}
                                                 </div>
-                                                <AgentTaskGroups items={group.items} label={group.label} renderTask={link => (
+                                                <AgentGroupBody group={group} directory={directory} manage={isAdmin} refresh={refreshGroups} renderTask={link => (
                                                         <Suspense key={link.id} fallback={<CardLoadingNotice />}>
                                                             <AgentTaskCard
                                                                 link={link}
