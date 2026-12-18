@@ -200,9 +200,10 @@ test('Dayu prefers a complete primary pair and never mixes credentials across bi
     const legacy = { PAAS_V2_COVER_ADMIN_USERNAME: fakeUsername, PAAS_V2_COVER_ADMIN_PASSWORD: fakePassword };
     for (const [bindings, expected] of [
         [legacy, true],
+        [{ ...legacy, PAAS_V2_COVER_ADMIN_ENABLED: 'false' }, false],
         [{ ...legacy, DAYU_COVER_USERNAME: 'partial' }, true],
         [{ DAYU_COVER_USERNAME: fakeUsername, DAYU_COVER_PASSWORD: fakePassword,
-            PAAS_V2_COVER_ADMIN_USERNAME: 'other', PAAS_V2_COVER_ADMIN_PASSWORD: 'other' }, true],
+            PAAS_V2_COVER_ADMIN_ENABLED: 'false', PAAS_V2_COVER_ADMIN_USERNAME: 'other', PAAS_V2_COVER_ADMIN_PASSWORD: 'other' }, true],
         [{ DAYU_COVER_USERNAME: fakeUsername, PAAS_V2_COVER_ADMIN_PASSWORD: fakePassword }, false]
     ]) {
         const harness = await createProductionHarness({ bindings });

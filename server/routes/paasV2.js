@@ -205,6 +205,7 @@ async function fetchDayuCoverMap(signal) {
     const primaryUser = String(getEnv('DAYU_COVER_USERNAME', '')).trim();
     const primaryPassword = String(getEnv('DAYU_COVER_PASSWORD', ''));
     const usePrimary = primaryUser && primaryPassword;
+    if (!usePrimary && getEnv('PAAS_V2_COVER_ADMIN_ENABLED', 'true') === 'false') return emptyCoverIndex();
     const username = usePrimary ? primaryUser : String(getEnv('PAAS_V2_COVER_ADMIN_USERNAME', '')).trim();
     const password = usePrimary ? primaryPassword : String(getEnv('PAAS_V2_COVER_ADMIN_PASSWORD', ''));
     if (!username || !password || signal.aborted) return emptyCoverIndex();
