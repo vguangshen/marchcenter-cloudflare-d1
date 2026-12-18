@@ -67,6 +67,7 @@ function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, 
     const firstCreation = useRef(null);
     const menuLeaveTimer = useRef(null);
     const creationLeaveTimer = useRef(null);
+    const mouseHover = useRef(false);
     const [menuMode, setMenuMode] = useState(null);
     const [creationOpen, setCreationOpen] = useState(false);
     const [placement, setPlacement] = useState({ side: 'below', offset: 0 });
@@ -100,7 +101,8 @@ function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, 
         const flyoutWidth = Math.min(180, viewport - gutter * 2);
         const room = flyoutWidth + gutter + 8;
         let side = 'below';
-        if (!window.matchMedia('(hover: none)').matches) {
+        // A touchscreen can remain the primary pointer while a mouse is hovering.
+        if (mouseHover.current || !window.matchMedia('(hover: none)').matches) {
             if (viewport - anchor.right >= room) side = 'right';
             else if (anchor.left >= room) side = 'left';
         }
@@ -165,7 +167,8 @@ function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, 
             style={{ '--nav-tools-flyout-offset': `${placement.offset}px` }} onKeyDown={onMenuKey}
             onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) close(); }}
             onPointerEnter={event => {
-                if (!canOpenMenu || event.pointerType !== 'mouse') return;
+                mouseHover.current = event.pointerType === 'mouse';
+                if (!canOpenMenu || !mouseHover.current) return;
                 clearTimeout(menuLeaveTimer.current);
                 if (!open) revealMenu('hover');
             }}
@@ -192,6 +195,8 @@ function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, 
                         {canEdit && <div className="nav-tools__edit"
                             onPointerEnter={event => {
                                 if (event.pointerType !== 'mouse' || !open) return;
+                                mouseHover.current = true;
+                                placeFlyout();
                                 clearTimeout(creationLeaveTimer.current);
                                 setCreationOpen(true);
                             }}

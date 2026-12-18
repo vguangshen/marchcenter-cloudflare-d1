@@ -2368,3 +2368,27 @@ test('edit mode drags a filtered agent into an empty group and Escape cancels th
         assert.equal(await page.locator('.agent-drag-preview').count(), 0);
     } finally { await page.close(); }
 });
+
+test('a mouse on a touch-capable desktop opens creation to the right of Edit', async () => {
+    const page = await browser.newPage({ hasTouch: true, viewport: { width: 1440, height: 900 } });
+    try {
+        await page.goto(origin + '/?mode=maintenance');
+        await page.addStyleTag({ content: `
+            .dashboard-navbar { position: fixed; inset: 0 0 auto; }
+            .nav-tools { position: fixed; top: 10px; right: 280px; width: 128px; }
+            .nav-tools__menu { position: absolute; top: 100%; width: 100%; }
+        ` });
+        assert.equal(await page.evaluate(() => matchMedia('(hover: none)').matches), true);
+        const tools = page.locator('.nav-tools');
+        await tools.locator('.nav-tools__trigger').hover();
+        await tools.getByRole('button', { name: '编辑', exact: true }).hover();
+        await tools.getByRole('button', { name: '创建智能体', exact: true }).waitFor();
+        assert.equal(await tools.getAttribute('data-flyout'), 'right');
+        await tools.evaluate(node => { node.style.right = '10px'; });
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.waitForFunction(() => document.querySelector('.nav-tools').dataset.flyout === 'left', null, { timeout: 3000 });
+        await tools.evaluate(node => { node.style.right = '280px'; });
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.waitForFunction(() => document.querySelector('.nav-tools').dataset.flyout === 'right');
+    } finally { await page.close(); }
+});
