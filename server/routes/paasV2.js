@@ -201,8 +201,12 @@ async function searchDayuCover(keyword, token, signal) {
 }
 
 async function fetchDayuCoverMap(signal) {
-    const username = String(getEnv('DAYU_COVER_USERNAME', '')).trim();
-    const password = String(getEnv('DAYU_COVER_PASSWORD', ''));
+    // Keep credentials paired, even during a partial configuration change.
+    const primaryUser = String(getEnv('DAYU_COVER_USERNAME', '')).trim();
+    const primaryPassword = String(getEnv('DAYU_COVER_PASSWORD', ''));
+    const usePrimary = primaryUser && primaryPassword;
+    const username = usePrimary ? primaryUser : String(getEnv('PAAS_V2_COVER_ADMIN_USERNAME', '')).trim();
+    const password = usePrimary ? primaryPassword : String(getEnv('PAAS_V2_COVER_ADMIN_PASSWORD', ''));
     if (!username || !password || signal.aborted) return emptyCoverIndex();
     try {
         const loginResponse = await fetch(DAYU_LOGIN_ENDPOINT, {

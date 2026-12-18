@@ -194,3 +194,23 @@ test('configured runtime credentials still enrich valid tasks without returning 
     const list = await configured.api('/api/paas-v2/platforms');
     assert.equal(list.data.find(platform => platform.softwareUnique === 'scyxcjrh').catalogTaskCount, 1);
 });
+
+test('Dayu prefers a complete primary pair and never mixes credentials across bindings', async () => {
+    mode = 'success';
+    const legacy = { PAAS_V2_COVER_ADMIN_USERNAME: fakeUsername, PAAS_V2_COVER_ADMIN_PASSWORD: fakePassword };
+    for (const [bindings, expected] of [
+        [legacy, true],
+        [{ ...legacy, DAYU_COVER_USERNAME: 'partial' }, true],
+        [{ DAYU_COVER_USERNAME: fakeUsername, DAYU_COVER_PASSWORD: fakePassword,
+            PAAS_V2_COVER_ADMIN_USERNAME: 'other', PAAS_V2_COVER_ADMIN_PASSWORD: 'other' }, true],
+        [{ DAYU_COVER_USERNAME: fakeUsername, PAAS_V2_COVER_ADMIN_PASSWORD: fakePassword }, false]
+    ]) {
+        const harness = await createProductionHarness({ bindings });
+        try {
+            harness.platform.fetch = mockFetch;
+            const result = await refresh(harness);
+            assert.equal(result.data.tasks[0].introduce, expected ? '任务介绍' : '');
+            assert.equal(calls.some(path => path.endsWith('/auth/login')), expected);
+        } finally { await harness.dispose(); }
+    }
+});
