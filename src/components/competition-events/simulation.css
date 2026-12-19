@@ -14,7 +14,7 @@
 }
 .sim h2 { font-size: clamp(21px, 3vw, 28px); font-weight: 900; line-height: 1.35; }
 .sim h3, .sim h4 { font-size: 17px; font-weight: 800; }
-.sim h3, .sim-actions, .sim-top span, .sim-clock, .sim-tags { display: flex; align-items: center; gap: 8px; }
+.sim h3, .sim-actions, .sim-top span, .sim-tags { display: flex; align-items: center; gap: 8px; }
 .sim small { font-size: 12px; color: var(--muted); }
 .sim button {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px; cursor: pointer;
@@ -28,7 +28,7 @@
 .sim :focus-visible { outline: 3px solid #74acff; outline-offset: 1px; }
 .sim-top, .sim-line, .sim-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
 .sim-top { padding: 14px 26px; font-weight: 850; font-size: 18px; background: var(--paper); }
-.sim-top span, .sim-line b, .sim-clock { color: var(--blue); }
+.sim-top span, .sim-line b { color: var(--blue); }
 .sim-top button, .sim-actions button { padding: 8px; }
 .sim-nav { display: flex; gap: 8px; padding: 0 24px 12px; background: var(--paper); border-bottom: 1px solid var(--edge); }
 .sim-nav button { border: 1px solid transparent; color: var(--muted); }
@@ -38,7 +38,7 @@
 .sim-line { margin: 9px 0; }
 .sim > footer { margin: 0; padding: 14px 26px; background: var(--paper); border-top: 1px solid var(--edge); }
 .sim-layout { display: grid; grid-template-columns: minmax(230px, 30%) minmax(0,1fr); gap: 18px; align-items: start; margin-top: 18px; }
-.sim-panel, .sim-empty, .sim-accept { padding: 18px; border: 1px solid var(--edge); background: var(--paper); border-radius: 17px; margin-bottom: 14px; }
+.sim-panel, .sim-empty { padding: 18px; border: 1px solid var(--edge); background: var(--paper); border-radius: 17px; margin-bottom: 14px; }
 .sim-panel > .sim-line:first-child { margin-top: 0; }
 .sim-panel details { padding: 10px 0; color: var(--muted); border-top: 1px solid var(--edge); }
 .sim-panel summary { cursor: pointer; font-weight: 700; }
@@ -70,77 +70,17 @@
 .sim-tags button { max-width:100%; white-space:normal; overflow-wrap:anywhere; padding: 4px 9px; background: var(--soft); }
 .sim [role=alert], .sim p[role=status] { border-radius: 12px; background: #fff1e9; color: #a03d14; padding: 12px; margin-bottom: 12px; }
 .sim p[role=status] { color: #00684c; background: #dff8ee; }
-.sim-body.sim-arena { background: radial-gradient(ellipse at top right, #79b4ff35, transparent 65%), linear-gradient(145deg,var(--soft),transparent); }
-.sim-clock { padding: 9px 14px; border-radius: 22px; background: var(--paper); font-variant-numeric: tabular-nums; }
-.sim:has(.sim-arena) { width: min(1800px, 100%); }
-.sim-arena { padding: 32px 20px 48px; }
-.sim-arena .sim-heading { flex-direction: column; text-align: center; gap: 14px; }
-.sim-arena .sim-heading h2 { color: #164f85; font-size: clamp(24px, 3vw, 43px); }
-.dark .sim-arena .sim-heading h2 { color: var(--ink); }
-.sim-arena .sim-accept, .sim-detail { max-width: 1000px; margin-inline: auto; }
-.sim-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 32px 40px; margin-top: 32px; }
-.sim-card {
-  box-sizing: border-box; flex: 0 0 min(300px, 100%); min-width: 0; height: 400px;
-  display: flex; flex-direction: column; align-items: center; text-align: center;
-  border-radius: 5px; background: var(--paper); overflow: hidden; box-shadow: 0 2px 8px #00000014;
-}
-.tone-0 { --a: #93cafb; --b: #50aaf9; --icon: #2679c7; }
-.tone-1 { --a: #cab8e7; --b: #a98cd9; --icon: #8059bd; }
-.tone-2 { --a: #79dce8; --b: #26c6da; --icon: #008798; }
-.sim-card header { width: 100%; height: 150px; flex: none; color: white; background: linear-gradient(to bottom right,var(--a),var(--b)); }
-.sim-card header span { display: block; width: 140px; height: 40px; margin: auto; font-size: 18px; font-weight: 700; line-height: 40px; border-radius: 0 0 20px 20px; background: #0000001a; }
-.sim-card h3 { display: block; font-size: 22px; margin: 0 12px; line-height: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 1px 3px #244a783b; }
-.sim-emblem { flex: none; margin: -50px auto 20px; background: white; color: var(--icon); width: 100px; height: 100px; display: grid; place-items: center; border-radius: 50%; box-shadow: 0 2px 8px #00000014; }
-.sim-card strong { max-width: 100%; padding: 0 20px; font-size: 14px; line-height: 20px; height: 40px; font-weight: 500; color: var(--muted); }
-.sim-card strong span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.sim-card strong small { color: var(--blue); }
-.sim-card p { color: var(--muted); margin: 10px 0 30px; font-size: 13px; line-height: 20px; }
-.sim-card button { border-radius: 20px; width: 134px; height: 36px; padding: 0; line-height: 34px; color: white; background: #55769a; border: none; }
-.sim-card button:hover:not(:disabled) { background: #395f89; box-shadow: 0 5px 18px #26478344; }
-.sim-card button:disabled { background: #88a2bf; opacity: .85; }
-.sim-arena:has(.sim-detail) { padding-bottom:0; padding-top:16px; }
-.sim-arena:has(.sim-detail) .sim-heading { max-width:1000px; margin:0 auto 14px; flex-direction:row; text-align:left; }
-.sim-arena:has(.sim-detail) .sim-heading h2 { font-size:21px; }
-.sim-arena:has(.sim-detail) .sim-clock { display:none; }
-.sim-detail { padding: 22px 28px 0; }
-.sim-detail:has(.sim-guide) { padding-bottom:0; }
-@media(min-width:761px) {
-  .sim-detail .sim-guide { margin:12px 0; }
-  .sim-detail .sim-guide h4 { padding-block:6px; margin-bottom:8px; }
-  .sim-detail .sim-guide h4:not(:first-child) { margin-top:16px; }
-  .sim-detail .sim-guide p { line-height:1.75; }
-}
-@media(max-width:760px) {
-  .sim-arena:has(.sim-detail) .sim-heading { display:none; }
-}
-.sim-guide { display:grid; grid-template-columns:minmax(0,1fr) 144px; gap:28px; margin:20px 0; }
-.sim-guide nav { grid-column:2; grid-row:1; position:sticky; top:12px; align-self:start; display:grid; gap:4px; border-left:1px solid var(--edge); padding-left:12px; }
-.sim-guide nav button { border-color:transparent; justify-content:flex-start; color:var(--blue); background:transparent; }
-.sim-guide nav button::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor; }
-.sim-guide h4 { scroll-margin-top:16px; border-left:4px solid var(--blue); background:var(--soft); padding:9px 14px; margin-bottom:14px; font-size:16px; font-weight:750; }
-.sim-guide h4:not(:first-child) { margin-top:24px; }
-.sim-guide p { white-space:pre-wrap; line-height:1.9; margin:6px 0; }
-.sim-guide [role=listitem] { padding-left:3em; text-indent:-3em; }
-.sim-detail footer { position:sticky; bottom:0; z-index:1; border-top:1px solid var(--edge); padding:14px 0; background:var(--paper); margin-bottom:0; }
-@media(max-width:760px) {
-  .sim-guide { display:block; margin-top:12px; }
-  .sim-guide nav { position:static; display:flex; border:0; padding:0; margin-bottom:12px; }
-  .sim-guide nav button { flex:1; justify-content:center; background:var(--soft); }
-  .sim-detail footer { gap:6px; padding:8px 0; }
-}
-.sim-detail button.primary { min-width: 170px; }
 @media(max-width:760px) {
   .sim-shade { padding: 0; }
-  .sim, .sim:has(.sim-arena) { width: 100%; min-width: 0; height: 100dvh; border-radius: 0; }
+  .sim { width: 100%; min-width: 0; height: 100dvh; border-radius: 0; }
   .sim-layout, .sim-players, .sim-times { grid-template-columns: minmax(0,1fr); gap: 6px; }
   .sim-layout aside { position: static; }
   .sim-products { max-height: 24dvh; }
   .sim-times label { min-width: 0; }
-  .sim-arena .sim-heading { align-items: center; flex-direction: column; }
   .sim-top, .sim-body, .sim-panel, .sim > footer { padding: 14px; }
   .sim-nav { padding: 0 8px 10px; gap: 2px; }
   .sim-nav button { flex: 1; padding: 7px 2px; }
-  .sim > footer button, .sim-detail footer button { width: 100%; }
+  .sim > footer button { width: 100%; }
   .sim > footer { padding-bottom: max(14px,env(safe-area-inset-bottom)); }
 }
 .sim-score-settings { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:4px 0; }
@@ -208,3 +148,205 @@ body:has(.support-chat-dock > #support-chat-panel:not([hidden]),.competition-not
 
 .sim-line[aria-busy=true] { color:var(--blue); font-weight:700; }
 .sim-line[aria-busy=true] .competition-spinner { margin-right:4px; }
+
+/* Student arena: a one-to-one replica of the original student/index.jsp (module list)
+   and student/module.jsp (module page), with Element UI 2 metrics. Always light. */
+.sim-race {
+  position:fixed; inset:0; z-index:var(--mc-z-modal,100); overflow:auto; overscroll-behavior:contain;
+  color-scheme:light; color:#333; font-size:14px; line-height:normal; text-align:left; overflow-wrap:break-word;
+  font-family:"PingFang SC Regular","Helvetica Neue",Helvetica,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","微软雅黑",Arial,sans-serif;
+}
+.sim-race *, .sim-race *::before, .sim-race *::after { box-sizing:border-box; }
+.sim-race:focus { outline:none; }
+.sim-race button { font-family:inherit; cursor:pointer; }
+.sim-race button:focus-visible { outline:2px solid #409eff; outline-offset:2px; }
+/* The dashboard keeps a scrollbar gutter on <html>; the full-page arena must cover it. */
+html:has(body > .sim-race) { scrollbar-gutter:auto !important; }
+/* student/index.jsp sets body{font-family:'微软雅黑'}; module.jsp keeps the element-custom stack. */
+.sim-race.is-index { font-family:'微软雅黑','Microsoft YaHei',sans-serif; }
+.sim-race.is-index { background:#fff url('/simulation/bodybg.webp') 0 0 / cover no-repeat; }
+.sim-race.is-module { overflow:hidden; background:#f0f2f4; }
+.sim-race-spin { animation:sim-race-rotate 1s linear infinite; }
+
+/* el-button */
+.sim-el-button {
+  display:inline-flex; align-items:center; justify-content:center; gap:5px; height:40px; padding:12px 20px;
+  font-size:14px; font-weight:500; line-height:1; white-space:nowrap; border-radius:4px;
+  color:#606266; background:#fff; border:1px solid #dcdfe6; transition:background-color .1s,border-color .1s,color .1s;
+}
+.sim-el-button.is-primary { color:#fff; background:#409eff; border-color:#409eff; }
+.sim-el-button.is-primary:hover:not(:disabled), .sim-el-button.is-primary:focus-visible { background:#66b1ff; border-color:#66b1ff; }
+.sim-el-button.is-primary:active:not(:disabled) { background:#3a8ee6; border-color:#3a8ee6; }
+.sim-el-button.is-primary:disabled { background:#a0cfff; border-color:#a0cfff; }
+.sim-el-button.is-success:disabled { color:#fff; background:#b3e19d; border-color:#b3e19d; }
+.sim-el-button:disabled { cursor:not-allowed; color:#c0c4cc; border-color:#ebeef5; }
+.sim-el-button.is-primary:disabled, .sim-el-button.is-success:disabled { color:#fff; }
+.sim-el-button.is-small { height:32px; padding:9px 15px; font-size:12px; border-radius:3px; }
+.sim-el-button.is-start { width:250px; }
+.sim-el-button.is-continue { width:160px; }
+
+/* el-dropdown with the el-avatar trigger */
+.sim-race-user { position:relative; margin-left:20px; flex:none; }
+.sim-race-user-trigger { display:flex; align-items:center; max-width:220px; height:28px; padding:0; color:#fff; font-size:14px; background:none; border:0; }
+.sim-race-avatar { display:inline-flex; align-items:center; justify-content:center; flex:none; width:28px; height:28px; margin-right:5px; border-radius:50%; color:#fff; background:#c0c4cc; }
+.sim-race-username { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.sim-race-user-trigger > svg:last-child { flex:none; margin-left:3px; }
+.sim-race-menu {
+  position:absolute; top:calc(100% + 12px); right:0; z-index:30; min-width:0; margin:0; padding:10px 0; list-style:none;
+  background:#fff; border:1px solid #ebeef5; border-radius:4px; box-shadow:0 2px 12px 0 rgba(0,0,0,.1);
+}
+.sim-race-menu::before {
+  content:""; position:absolute; top:-6px; right:55px; width:10px; height:10px; background:#fff;
+  border-left:1px solid #ebeef5; border-top:1px solid #ebeef5; transform:rotate(45deg);
+}
+.sim-race-menu button {
+  position:relative; display:flex; align-items:center; gap:5px; width:100%; height:36px; padding:0 20px;
+  font-size:14px; line-height:36px; white-space:nowrap; color:#606266; background:none; border:0;
+}
+.sim-race-menu button:hover, .sim-race-menu button:focus-visible { color:#66b1ff; background:#ecf5ff; outline:none; }
+
+/* $message and v-loading */
+.sim-race-message {
+  position:fixed; top:20px; left:50%; z-index:40; display:flex; align-items:center; gap:10px; min-width:100px; max-width:calc(100% - 32px);
+  padding:15px 30px 15px 20px; background:#fff; border:1px solid #fff; border-radius:4px; box-shadow:0 1px 6px rgba(0,0,0,.21);
+  transform:translateX(-50%); animation:sim-race-message .3s ease-out;
+}
+.sim-race-message svg { flex:none; }
+.sim-race-message p { margin:0; font-size:14px; line-height:1; }
+.sim-race-message.is-error { color:#f56c6c; }
+.sim-race-message.is-success { color:#2d8cf0; }
+.sim-race-loading { position:fixed; inset:0; z-index:35; display:grid; place-items:center; background:rgba(255,255,255,.9); }
+.sim-race-loading svg { width:42px; height:42px; animation:sim-race-rotate 2s linear infinite; }
+.sim-race-loading circle { stroke:#409eff; stroke-width:2; stroke-linecap:round; stroke-dasharray:90,150; animation:sim-race-dash 1.5s ease-in-out infinite; }
+@keyframes sim-race-rotate { to { transform:rotate(360deg); } }
+@keyframes sim-race-dash {
+  0% { stroke-dasharray:1,200; stroke-dashoffset:0; }
+  50% { stroke-dasharray:90,150; stroke-dashoffset:-40px; }
+  100% { stroke-dasharray:90,150; stroke-dashoffset:-120px; }
+}
+@keyframes sim-race-message { from { opacity:0; transform:translate(-50%,-20px); } }
+
+/* student/index.jsp */
+.sim-race-index { position:relative; min-height:100%; padding-bottom:60px; }
+.sim-race-corner { position:absolute; top:20px; right:40px; z-index:2; }
+.sim-race-corner .sim-race-user-trigger { text-shadow:0 1px 3px rgba(0,0,0,.45); }
+.sim-race-corner .sim-race-avatar { text-shadow:none; }
+.sim-race-logo { display:flex; align-items:center; justify-content:center; height:300px; padding:136px 20px 60px; text-align:center; }
+.sim-race-logo h2 { margin:.83em 0; font-size:43px; font-weight:bold; line-height:normal; color:#164f85; }
+.sim-race-logo h2:focus { outline:none; }
+.sim-race-notice {
+  display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:10px 16px; width:fit-content; max-width:calc(100% - 32px);
+  position:absolute; top:240px; left:50%; z-index:1; transform:translateX(-50%);
+  margin:0; padding:12px 16px 12px 20px; color:#606266; background:#fff; border-radius:4px; box-shadow:0 2px 12px 0 rgba(0,0,0,.1);
+}
+.sim-race-modules { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; row-gap:40px; width:100%; }
+.sim-race-card {
+  flex:none; width:300px; height:400px; margin:0 20px; color:#3f5671; background:#fff;
+  border-radius:5px; box-shadow:0 2px 8px 0 rgba(0,0,0,.08);
+}
+.sim-race-card-top { height:150px; text-align:center; border-radius:5px 5px 0 0; }
+.sim-race-card-index { width:140px; height:40px; margin:0 auto; font-size:18px; font-weight:bold; line-height:40px; color:#fff; background:rgba(0,0,0,.1); border-radius:0 0 20px 20px; }
+.sim-race-card-top h3 { margin:0 12px; font-size:22px; font-weight:bold; line-height:60px; color:#fff; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.sim-race-card-body { display:flex; flex-direction:column; align-items:center; height:300px; margin-top:-50px; padding:0 20px 20px; }
+.sim-race-card-img { display:flex; align-items:center; justify-content:center; flex:none; width:100px; height:100px; background:#fff; border-radius:110px; box-shadow:0 2px 8px 0 rgba(0,0,0,.08); }
+.sim-race-card-img img { display:block; width:55px; height:auto; }
+.sim-race-card-desc { width:auto; max-width:100%; height:40px; margin-top:20px; overflow:hidden; font-size:14px; line-height:20px; text-align:left; color:#819fc1; }
+.sim-race-card-times { margin:10px 0; font-size:13px; color:#819fc1; }
+.sim-race-card-action { margin-top:20px; text-align:center; }
+.sim-race-card-action button {
+  width:134px; height:36px; padding:0; font-size:14px; font-weight:500; line-height:34px; color:#fff;
+  background:#88a2bf; border:1px solid #88a2bf; border-radius:20px;
+}
+
+/* student/module.jsp */
+.sim-race-module { height:100%; }
+.sim-race-header {
+  position:absolute; top:0; left:0; right:0; z-index:21; display:flex; align-items:center; justify-content:space-between;
+  height:80px; padding:0 40px; color:#fff; background:#2d8cf0; box-shadow:0 0 10px rgba(0,0,0,.15);
+}
+.sim-race-header-left { display:flex; align-items:center; width:80%; min-width:0; }
+.sim-race-header-right { display:flex; align-items:center; flex:none; }
+.sim-race-brand { display:flex; align-items:center; gap:10px; flex:none; height:50px; }
+.sim-race-brand-mark { display:flex; align-items:center; justify-content:center; flex:none; height:50px; }
+.sim-race-brand-mark.has-tile { width:42px; height:42px; border-radius:12px; background:linear-gradient(135deg,#ff9f43,#ef4444); box-shadow:0 4px 12px rgba(0,0,0,.15); }
+.sim-race-brand-icon { width:26px; height:26px; color:#fff; }
+.sim-race-brand-image { display:block; width:auto; height:50px; max-width:160px; object-fit:contain; }
+.sim-race-brand-mark.has-tile .sim-race-brand-image { height:30px; max-width:30px; }
+.sim-race-brand-name { display:flex; align-items:center; }
+.sim-race-brand-name .brand-wordmark { height:30px; }
+.sim-race-brand-name .brand-name-image { max-height:36px; max-width:160px; }
+.sim-race-brand-name > span { font-size:20px; font-weight:bold; color:#fff; white-space:nowrap; }
+.sim-race-divider { flex:none; width:1px; height:2em; margin:0 20px; background:rgba(255,255,255,.6); }
+.sim-race-names { min-width:0; }
+.sim-race-soft-name, .sim-race-second-name { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-weight:bold; color:#fff; }
+.sim-race-soft-name { font-size:22px; }
+.sim-race-second-name { font-size:18px; }
+.sim-race-countdown { display:flex; font-size:14px; line-height:20px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.sim-race-panel {
+  display:flex; flex-direction:column; width:80%; height:calc(100% - 180px); margin:100px auto 0; overflow:hidden;
+  color:#303133; background:#fff; border:1px solid #ebeef5; border-radius:4px; box-shadow:0 2px 12px 0 rgba(0,0,0,.1);
+}
+.sim-race-panel-header { display:flex; align-items:center; justify-content:space-between; gap:12px; flex:none; padding:0 20px; border-bottom:1px solid #ebeef5; }
+.sim-race-module-name:focus { outline:none; }
+.sim-race-module-name {
+  min-width:0; height:60px; margin:0; padding:0 20px; overflow:hidden; font-size:16px; font-weight:normal; line-height:60px;
+  text-align:center; white-space:nowrap; text-overflow:ellipsis; border-bottom:2px solid #2d8cf0;
+}
+.sim-race-panel-header .sim-el-button { flex:none; }
+.sim-race-guide { display:flex; justify-content:space-between; flex:none; height:calc(100% - 65px); min-height:0; padding:0 20px; }
+.sim-race-scroll { position:relative; width:calc(100% - 200px); height:100%; overflow-y:auto; overscroll-behavior:contain; }
+.sim-race-scroll::-webkit-scrollbar { width:7px; }
+.sim-race-scroll::-webkit-scrollbar-track { background:#f8f8f8; }
+.sim-race-scroll::-webkit-scrollbar-thumb { background:rgba(144,147,153,.5); border-radius:15px; }
+.sim-race-title { height:40px; margin:20px 0; padding:10px 20px; font-size:14px; font-weight:normal; line-height:20px; color:#333; background:#f0f3f8; }
+.sim-race-title:focus { outline:none; }
+.sim-race-title::before { content:""; display:inline-block; width:5px; height:18px; margin-right:10px; vertical-align:middle; background:#2d8cf0; border-radius:3px; }
+.sim-race-ql { padding:12px 15px; white-space:pre-wrap; overflow-wrap:anywhere; }
+.sim-race-ql p { margin:0; font-size:14px; line-height:30px; color:#666; }
+.sim-race-points { display:flex; flex-direction:column; align-items:flex-start; justify-content:center; flex:none; width:200px; height:100%; padding-left:3px; }
+.sim-race-points button {
+  display:flex; align-items:center; width:180px; height:30px; margin:3px 0; padding:0 0 0 20px; font-size:14px; line-height:30px; color:#666;
+  text-align:left; background:none; border:0; border-left:3px solid #fff; transition:border-left-color .3s;
+}
+.sim-race-points i { flex:none; width:8px; height:8px; margin-right:8px; background:#999; border-radius:8px; }
+.sim-race-points .is-active { color:#2d8cf0; border-left-color:#2d8cf0; }
+.sim-race-points .is-active i { background:#2d8cf0; }
+.sim-race-bottom {
+  position:absolute; bottom:0; left:10%; z-index:20; display:flex; align-items:center; justify-content:center;
+  width:80%; height:80px; background:#fff; box-shadow:0 2px 12px 0 rgba(0,0,0,.1);
+}
+@media(max-width:760px) {
+  .sim-race-corner { top:12px; right:16px; }
+  .sim-race-corner .sim-race-user-trigger { max-width:calc(100vw - 32px); }
+  .sim-race-logo { height:auto; padding:72px 16px 32px; }
+  .sim-race-logo h2 { margin:0; font-size:28px; }
+  .sim-race-header { padding:0 16px; }
+  .sim-race-header-left { flex:1; width:auto; }
+  .sim-race-brand { height:36px; }
+  .sim-race-brand-mark.has-tile { width:34px; height:34px; border-radius:10px; }
+  .sim-race-brand-icon { width:20px; height:20px; }
+  .sim-race-brand-image { height:36px; max-width:72px; }
+  .sim-race-brand-name { display:none; }
+  .sim-race-divider { margin:0 12px; }
+  .sim-race-soft-name { font-size:16px; }
+  .sim-race-second-name { font-size:13px; }
+  .sim-race-countdown { font-size:12px; }
+  .sim-race-header .sim-race-user { margin-left:10px; }
+  .sim-race-header .sim-race-username { display:none; }
+  .sim-race-panel { width:calc(100% - 24px); }
+  .sim-race-panel-header { padding:0 12px; }
+  .sim-race-module-name { padding:0 8px; font-size:14px; }
+  .sim-race-guide { flex:1; flex-direction:column; height:auto; padding:0 12px; }
+  .sim-race-notice { position:static; transform:none; margin:0 auto 20px; }
+  .sim-race-header .sim-race-menu::before { right:14px; }
+  .sim-race-scroll { flex:1; width:100%; min-height:0; }
+  .sim-race-points { order:-1; flex-direction:row; width:100%; height:auto; padding:8px 0 0; gap:8px; }
+  .sim-race-points button { flex:1; justify-content:center; width:auto; margin:0; padding:0; border-left:0; border-bottom:2px solid transparent; }
+  .sim-race-points .is-active { border-bottom-color:#2d8cf0; }
+  .sim-race-bottom { left:0; width:100%; padding-bottom:env(safe-area-inset-bottom); }
+  .sim-el-button.is-start { width:min(250px,calc(100% - 32px)); }
+}
+@media(prefers-reduced-motion:reduce) {
+  .sim-race-message { animation:none; }
+  .sim-race-points button { transition:none; }
+}
