@@ -1137,6 +1137,37 @@ test('during the reminder period the workbench keeps the security card clear of 
     } finally { await page.close(); }
 });
 
+test('the security card folds away after 10 seconds unless the user starts filling it in', async () => {
+    const page = await browser.newPage();
+    try {
+        await page.clock.install();
+        await page.goto(`${origin}/?mode=app&remind=1`);
+        const card = page.getByRole('region', { name: '完善账号安全', exact: true });
+        await card.waitFor();
+        await page.clock.fastForward(9_000);
+        assert.equal(await card.count(), 1, 'still open before 10 seconds');
+        await page.clock.fastForward(1_500);
+        await card.waitFor({ state: 'detached' });
+        const edgeTab = page.getByRole('button', { name: /^账号安全待完善/ });
+        await edgeTab.waitFor();
+
+        // Reopened on purpose, it stays open.
+        await edgeTab.click();
+        await card.waitFor();
+        await page.clock.fastForward(30_000);
+        assert.equal(await card.count(), 1, 'a card the user opened does not fold itself away');
+
+        // A fresh sign-in opens it again; typing keeps it open.
+        await page.evaluate(() => sessionStorage.clear());
+        await page.reload();
+        await card.waitFor();
+        await page.clock.fastForward(4_000);
+        await card.getByLabel('新密码', { exact: true }).fill('Chosen');
+        await page.clock.fastForward(30_000);
+        assert.equal(await card.count(), 1, 'a card being filled in stays open');
+    } finally { await page.close(); }
+});
+
 test('a reset account can sign out from the required password step', async () => {
     const page = await browser.newPage();
     try {

@@ -4,6 +4,9 @@ import { EmailBindForm, PasswordChangeForm } from './AccountSecurityForms';
 import { ACCOUNT_REMINDER_COLLAPSED_KEY, passwordChangeDue, remainingDaysLabel } from './accountSecurity';
 
 // Remembered for the rest of this sign-in only: every new login opens the card once.
+// Opened on its own, the card folds into the edge tab after this long unless
+// the user starts filling it in.
+const AUTO_COLLAPSE_MS = 10_000;
 const collapsedKey = userId => `${ACCOUNT_REMINDER_COLLAPSED_KEY}${userId}`;
 
 function readCollapsed(userId) {
@@ -58,6 +61,8 @@ export default function AccountSecurityReminder({ user, isDarkMode, onUserUpdate
 
     const [phase, setPhase] = useState(() => (!pending ? 'gone' : readCollapsed(user.id) ? 'collapsed' : 'enter'));
     const [now, setNow] = useState(() => Date.now());
+    // True while the card opened by itself and nobody has touched its fields.
+    const [autoCollapse, setAutoCollapse] = useState(() => phase === 'enter');
     const lastDue = useRef(passwordChangeDue(user, now));
     useEffect(() => {
         const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -79,6 +84,29 @@ export default function AccountSecurityReminder({ user, isDarkMode, onUserUpdate
         return () => window.clearTimeout(timer);
     }, [phase]);
 
+    // Counts only while the page is visible, so a background tab does not
+    // fold the card away before anyone has seen it.
+    const showing = phase === 'enter' || phase === 'open';
+    useEffect(() => {
+        if (!autoCollapse || !showing) return undefined;
+        let timer = null;
+        const stop = () => { window.clearTimeout(timer); timer = null; };
+        const start = () => {
+            stop();
+            if (document.visibilityState === 'hidden') return;
+            timer = window.setTimeout(() => {
+                setPhase(current => (current === 'open' || current === 'enter' ? 'closing' : current));
+                writeCollapsed(user.id, true);
+            }, AUTO_COLLAPSE_MS);
+        };
+        start();
+        document.addEventListener('visibilitychange', start);
+        return () => {
+            stop();
+            document.removeEventListener('visibilitychange', start);
+        };
+    }, [autoCollapse, showing, user.id]);
+
     if (phase === 'gone') return null;
 
     const due = passwordChangeDue(user, now);
@@ -89,7 +117,12 @@ export default function AccountSecurityReminder({ user, isDarkMode, onUserUpdate
     const dueDate = shownDue !== null ? new Date(shownDue).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' }) : '';
 
     const collapse = () => { if (phase === 'open' || phase === 'enter') { setPhase('closing'); writeCollapsed(user.id, true); } };
-    const expand = () => { setPhase('enter'); writeCollapsed(user.id, false); };
+    // Opened on purpose: it stays until the user folds it away.
+    const expand = () => { setAutoCollapse(false); setPhase('enter'); writeCollapsed(user.id, false); };
+    // Starting to fill in a field keeps the card open.
+    const engage = event => {
+        if (autoCollapse && event.target.matches?.('input, textarea, select')) setAutoCollapse(false);
+    };
     const onCardAnimationEnd = event => {
         if (event.target !== event.currentTarget) return;
         if (phase === 'enter') setPhase('open');
@@ -119,7 +152,7 @@ export default function AccountSecurityReminder({ user, isDarkMode, onUserUpdate
     const animation = phase === 'enter' ? 'acct-card--enter' : phase === 'open' ? '' : 'acct-card--exit';
     return (
         <div className={`${isDarkMode ? 'dark' : ''} account-reminder-dock fixed bottom-5 right-5 z-[150] w-[min(calc(100vw-2.5rem),360px)]`} data-state="open">
-            <section role="region" aria-labelledby="account-reminder-title" onAnimationEnd={onCardAnimationEnd}
+            <section role="region" aria-labelledby="account-reminder-title" onAnimationEnd={onCardAnimationEnd} onFocus={engage} onInput={engage}
                 className={`acct-glass ${animation} max-h-[calc(100dvh-2.5rem)] overflow-y-auto rounded-3xl p-5`}>
                 <header className="flex items-start gap-3">
                     <div className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-lg shadow-amber-400/30">
