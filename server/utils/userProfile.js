@@ -1,6 +1,6 @@
 import pool from '../config/db.js';
 import { normalizeRole } from './roleAccess.js';
-import { isPasswordChangeEnforced } from './password.js';
+import { isPasswordChangeEnforced, PASSWORD_ENFORCEMENT_SQL } from './password.js';
 
 export const MAX_AVATAR_BYTES = 100 * 1024;
 const AVATAR_DATA_URL = /^data:image\/(png|jpeg|webp|gif|avif);base64,([A-Za-z0-9+/]+={0,2})$/i;
@@ -23,6 +23,7 @@ export async function readUserProfile(userId) {
     const [rows] = await pool.query(
         `SELECT u.id, u.username, u.email, u.role, u.class_id, u.avatar_data_url,
                 u.password_change_recommended, u.password_change_deadline,
+                ${PASSWORD_ENFORCEMENT_SQL} AS password_change_enforcement,
                 c.name AS class_name, t.username AS class_teacher_username
          FROM users u LEFT JOIN classes c ON c.id = u.class_id
          LEFT JOIN users t ON t.id = c.teacher_user_id WHERE u.id = ? LIMIT 1`,
@@ -41,8 +42,12 @@ export async function readUserProfile(userId) {
         avatarDataUrl: user.avatar_data_url || null,
         passwordChangeRecommended: Boolean(user.password_change_recommended),
         passwordChangeDeadline: user.password_change_recommended ? user.password_change_deadline || null : null,
+        // Whether an overdue reminder locks the account (super-administrator switch).
+        passwordChangeLockEnabled: Boolean(Number(user.password_change_enforcement)),
         // Decided on the server's clock, as authMiddleware enforces it: a PC
         // whose clock runs behind must still show the change-password screen.
-        passwordChangeEnforced: isPasswordChangeEnforced(user.password_change_recommended, user.password_change_deadline)
+        passwordChangeEnforced: isPasswordChangeEnforced(
+            user.password_change_recommended, user.password_change_deadline, user.password_change_enforcement
+        )
     };
 }

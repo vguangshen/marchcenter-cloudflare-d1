@@ -15,7 +15,7 @@ export function formatPermissionTime(date) {
 
 export const getNowString = () => formatPermissionTime(new Date());
 
-function storedDate(value) {
+export function storedDate(value) {
     if (!value) return null;
     const timestamp = String(value).replace(' ', 'T');
     const date = new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(timestamp) ? timestamp : timestamp + 'Z');
@@ -27,6 +27,19 @@ function storedDate(value) {
  * checks the card's window and the user's own window, so access ends at
  * whichever end comes first.
  */
+/**
+ * The window the server actually enforces: the card's and the user's own
+ * window both apply, so it opens at the later start and ends at the earlier end.
+ */
+export function effectiveAccessWindow(link, overrideTime) {
+    const latest = dates => dates.filter(Boolean).reduce((a, b) => (b > a ? b : a), null);
+    const earliest = dates => dates.filter(Boolean).reduce((a, b) => (b < a ? b : a), null);
+    return {
+        unlockDate: latest([storedDate(link?.unlockTime), storedDate(overrideTime?.unlockTime)]),
+        lockDate: earliest([storedDate(link?.lockTime), storedDate(overrideTime?.lockTime)])
+    };
+}
+
 export function isCardExpired(link, now = Date.now()) {
     return [link?.lockTime, link?._overrideTime?.lockTime]
         .map(storedDate)

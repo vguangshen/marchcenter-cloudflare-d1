@@ -45,7 +45,8 @@ function Section({ show, className = '', children }) {
 /**
  * Floating reminder shown during the grace period for an administrator
  * chosen password and/or while the account has no email. It never blocks the
- * workbench; once the deadline passes App switches to the locked screen.
+ * workbench; when the super administrator has the lock switched on and the
+ * deadline passes, App switches to the locked screen.
  *
  * phase: enter → open → closing → collapsed → enter …, and finishing → gone
  * once both steps are done. Every transition waits for its animation to end.
@@ -81,7 +82,8 @@ export default function AccountSecurityReminder({ user, isDarkMode, onUserUpdate
     if (phase === 'gone') return null;
 
     const due = passwordChangeDue(user, now);
-    if (due !== null) lastDue.current = due;
+    // Keep the last date only while the password step folds away after a change.
+    if (due !== null || needsPassword) lastDue.current = due;
     const shownDue = lastDue.current;
     const countdown = shownDue !== null ? remainingDaysLabel(shownDue, now) : '';
     const dueDate = shownDue !== null ? new Date(shownDue).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' }) : '';
@@ -127,7 +129,9 @@ export default function AccountSecurityReminder({ user, isDarkMode, onUserUpdate
                         <h2 id="account-reminder-title" className="text-sm font-black text-slate-900 dark:text-white">完善账号安全</h2>
                         <p className="mt-0.5 text-[11px] leading-5 text-slate-600 dark:text-slate-300">
                             {needsPassword
-                                ? `当前使用的是管理员设置的密码，请在 ${dueDate} 前修改，逾期后需修改密码才能继续使用。`
+                                ? (dueDate
+                                    ? `当前使用的是管理员设置的密码，请在 ${dueDate} 前修改，逾期后需修改密码才能继续使用。`
+                                    : '当前使用的是管理员设置的密码，建议尽快修改为只有你知道的新密码。')
                                 : needsEmail ? '绑定邮箱后，可使用邮箱验证码登录和找回密码。' : '账号安全设置已完成。'}
                         </p>
                     </div>
@@ -137,7 +141,7 @@ export default function AccountSecurityReminder({ user, isDarkMode, onUserUpdate
                     </button>
                 </header>
 
-                <Section show={needsPassword} className="pt-3">
+                <Section show={needsPassword && Boolean(countdown)} className="pt-3">
                     <span className="inline-flex items-center rounded-full border border-amber-200/70 bg-amber-50/70 px-2.5 py-1 text-[11px] font-black text-amber-700 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-300">
                         {countdown}
                     </span>

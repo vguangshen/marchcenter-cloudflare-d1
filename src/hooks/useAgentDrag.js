@@ -3,9 +3,15 @@ import { api } from '../utils/api';
 import { inAgentGroup, reorderAgentTasks } from '../utils/agentOrder';
 import { notify } from '../utils/uiFeedback';
 
-export function useAgentDrag(enabled, token, links, setLinks, onDrop) {
+export function useAgentDrag(enabled, token, links, setLinks, onDrop, refresh) {
     const active = useRef(null);
     const pending = useRef(new Map());
+    // A list fetch that started before a save committed would put the card back;
+    // once every save has settled, reload so the list matches the server.
+    const settle = key => request => {
+        if (pending.current.get(key) === request) pending.current.delete(key);
+        if (!pending.current.size && localStorage.getItem('authToken') === token) refresh?.();
+    };
     useEffect(() => () => active.current?.(), [enabled, token]);
 
     function reorder(card, group, grid, anchor, after) {
@@ -36,9 +42,7 @@ export function useAgentDrag(enabled, token, links, setLinks, onDrop) {
                 }
                 return confirmed;
             }
-        }).finally(() => {
-            if (pending.current.get(key) === request) pending.current.delete(key);
-        });
+        }).finally(() => settle(key)(request));
         pending.current.set(key, request);
     }
 
@@ -77,9 +81,7 @@ export function useAgentDrag(enabled, token, links, setLinks, onDrop) {
                 }
                 return confirmed;
             }
-        }).finally(() => {
-            if (pending.current.get(key) === request) pending.current.delete(key);
-        });
+        }).finally(() => settle(key)(request));
         pending.current.set(key, request);
     }
 

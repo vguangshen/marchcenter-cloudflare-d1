@@ -555,6 +555,13 @@ export async function replaceWallpaperContent(id, { bytes, contentType }, { orig
     return findWallpaperById(env, id);
   }
 
+  // Identical bytes elsewhere in the library would share this object key, so
+  // writing (or rolling back) here could overwrite or delete that live file.
+  const duplicate = await env.DB.prepare(
+    'SELECT id FROM wallpaper_library WHERE content_hash = ? AND id <> ? LIMIT 1'
+  ).bind(hash, id).first();
+  if (duplicate) throw Object.assign(new Error('图库中已存在相同图片'), { status: 409 });
+
   const extension = ALLOWED_IMAGE_TYPES.get(normalizedType);
   const datePart = wallpaper.source_date || new Date().toISOString().slice(0, 10);
   const objectKey = `wallpapers/${wallpaper.source_type}/${datePart}-${hash.slice(0, 20)}.${extension}`;

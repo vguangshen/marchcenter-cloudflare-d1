@@ -1,18 +1,24 @@
 import { getEnv } from '../config/runtime.js';
 
 // Administrator resets set this well-known password. Accounts holding an
-// administrator-chosen password (reset or initial) are reminded to change it
-// and are locked once the grace period ends (see authMiddleware).
+// administrator-chosen password (reset or initial) are reminded to change it.
+// Locking them once the grace period ends is a super-administrator switch
+// (system_configs.password_change_enforcement), off unless turned on.
 export const ADMIN_RESET_DEFAULT_PASSWORD = '123456';
 export const PASSWORD_CHANGE_GRACE_DAYS = 7;
+export const PASSWORD_ENFORCEMENT_CONFIG_KEY = 'password_change_enforcement';
+/** SQL scalar: 1 while the super administrator has the lock switched on, else 0. */
+export const PASSWORD_ENFORCEMENT_SQL = `COALESCE((SELECT config_value = '1' FROM system_configs
+    WHERE config_key = '${PASSWORD_ENFORCEMENT_CONFIG_KEY}' LIMIT 1), 0)`;
 
 export function passwordChangeDeadline(now = Date.now()) {
     return new Date(now + PASSWORD_CHANGE_GRACE_DAYS * 24 * 60 * 60 * 1000).toISOString();
 }
 
-// A flagged account without a recorded deadline is enforced immediately.
-export function isPasswordChangeEnforced(recommended, deadline, now = Date.now()) {
-    if (!Number(recommended)) return false;
+// Only while the lock is switched on; a flagged account without a recorded
+// deadline is then enforced immediately.
+export function isPasswordChangeEnforced(recommended, deadline, enforcementEnabled, now = Date.now()) {
+    if (!Number(enforcementEnabled) || !Number(recommended)) return false;
     const due = deadline ? Date.parse(deadline) : NaN;
     return !Number.isFinite(due) || now >= due;
 }

@@ -13,6 +13,7 @@ import UserAccountRow from './UserAccountRow';
 import RoleSwitchDialog from './RoleSwitchDialog';
 import UserGroupPicker from './UserGroupPicker';
 import CreateGroupDialog from './CreateGroupDialog';
+import PasswordPolicySwitch from './PasswordPolicySwitch';
 import BulkUserManager, { BulkSelectControls } from './BulkUserManager';
 import UserDirectoryFilters from './UserDirectoryFilters';
 import { useBulkSelection } from './useBulkSelection';
@@ -153,6 +154,10 @@ const UserManager = ({
     };
     const [resetCredential, setResetCredential] = useState(null);
     const [showResetPassword, setShowResetPassword] = useState(false);
+    const [passwordPolicy, setPasswordPolicy] = useState(null);
+    const resetChangeNotice = passwordPolicy?.lockEnabled
+        ? `用户需在 ${passwordPolicy.graceDays} 天内修改密码，逾期后必须先修改才能继续使用。`
+        : '用户登录后会收到修改密码的提醒。';
     const resetCredentialDialogRef = useModalAccessibility(
         Boolean(resetCredential),
         () => setResetCredential(null)
@@ -161,7 +166,7 @@ const UserManager = ({
     const handleResetPassword = async (user) => {
         if (!await confirmAction({
             title: '重置登录密码',
-            message: `将用户「${user.username}」的密码重置为 123456，并按会话策略撤销旧登录。用户登录后必须先修改密码才能继续使用。`,
+            message: `将用户「${user.username}」的密码重置为 123456，并按会话策略撤销旧登录。${resetChangeNotice}`,
             confirmText: '重置'
         })) return;
         try {
@@ -210,6 +215,7 @@ const UserManager = ({
             <SettingsPageHeader icon={Users} title="用户管理"
                 description={<span role="status">{loading ? '正在读取账号…' : `${appliedSearch || filterCount ? '匹配' : '共'} ${total} 个账号`}</span>}
                 actions={<div className="flex flex-wrap items-center gap-2" inert={Boolean(batch.reading)}>
+                    <PasswordPolicySwitch editable={isSuperAdmin} onLoaded={setPasswordPolicy} />
                     {isSuperAdmin && (
                         <button type="button" onClick={() => setCreatingGroup(true)} className="user-toolbar-btn border border-slate-200 bg-white text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600">
                             <FolderPlus className="h-4 w-4" aria-hidden="true" />新建用户组
@@ -309,7 +315,7 @@ const UserManager = ({
                         <button type="button" onClick={() => setResetCredential(null)} aria-label="关闭" className="absolute right-4 top-4 grid h-9 w-9 place-items-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"><X className="h-4 w-4" /></button>
                         <div className="grid h-12 w-12 place-items-center rounded-2xl bg-amber-100 text-amber-700"><KeyRound className="h-6 w-6" /></div>
                         <h3 id="reset-credential-title" className="mt-4 text-lg font-black text-slate-900 dark:text-white">密码已重置</h3>
-                        <p className="mt-1 text-xs leading-5 text-slate-500"><strong>{resetCredential.username}</strong> 的登录密码已重置；用户登录后必须先修改密码。</p>
+                        <p className="mt-1 text-xs leading-5 text-slate-500"><strong>{resetCredential.username}</strong> 的登录密码已重置；{resetChangeNotice}</p>
                         <div className="mt-5 flex items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-2">
                             <code data-window-private className="min-w-0 flex-1 truncate px-2 text-sm font-black tracking-wide text-amber-900">{showResetPassword ? resetCredential.password : '••••••'}</code>
                             <button type="button" onClick={() => setShowResetPassword(value => !value)} aria-label={showResetPassword ? '隐藏重置密码' : '显示重置密码'} className="grid h-9 w-9 place-items-center rounded-xl text-amber-700 transition hover:bg-white">{showResetPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button>

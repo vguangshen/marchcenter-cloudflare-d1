@@ -61,7 +61,9 @@ async function inspect(card, recovery) {
     const binding = java ? await readJavaClassDeleteBinding(JSON.parse(card.mapping || 'null')) : null;
     const reason = java && (binding.reason || teacherDeleteReason(card, binding.mapping));
     if (reason || !card.enabled) {
-        if (recovery) throw new Error('missing cleanup configuration');
+        // Without a cleanup path a retry can never succeed; end the cleanup state
+        // (which blocks every edit and delete) and ask for a manual check instead.
+        if (recovery) return ['uncertain', `缺少清理配置，无法自动清理；请人工确认平台上是否残留 ${name} / ${student}`];
         const signal = AbortSignal.timeout(6500);
         let url = new URL(card.url);
         let info = '';
@@ -81,6 +83,7 @@ async function inspect(card, recovery) {
     const api = java ? binding.accountApiConfig : await readAccountManagementConfig(card.accountApiId);
     if (!api?.databaseConnections || !api.deviceId || !api.publicKey || !api.enabled || !api.signingSecret || !card.accountApiId || !card.accountDbName
         || !card.accountTableName || !card.accountUsernameColumn || !card.passwordColumn || !card.algorithm) {
+        if (recovery) return ['uncertain', `账号管理 API 绑定不完整，无法自动清理；请人工确认平台上是否残留 ${name} / ${student}`];
         throw new Error('incomplete binding');
     }
     let alternate = false;

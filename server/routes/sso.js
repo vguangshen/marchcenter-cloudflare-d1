@@ -17,6 +17,7 @@ import {
     selectOfficialBaseUrl
 } from '../utils/officialCompat/officialJumpConfig.js';
 import { assertCompetitionAccess, isTimeRuleActive } from '../utils/accessControl.js';
+import { storedTimeToEpochMs } from '../utils/accessWindow.js';
 import { isSuperAdmin, normalizeRole, ROLES } from '../utils/roleAccess.js';
 import { decryptSecretValue, encryptSecretValue } from '../utils/configSecrets.js';
 import { withD1Lock } from '../utils/d1Lock.js';
@@ -54,6 +55,14 @@ import { REMOTE_CLASS_ACCOUNTS } from '../services/competitionExpiryCleanup.js';
 import { recordServerError } from '../services/systemLogs.js';
 
 const router = express.Router();
+
+// Upstream platform failures (OFFICIAL_* codes) are a bad gateway, not a McGo server error.
+function platformErrorStatus(error) {
+    for (const value of [error?.status, error?.statusCode]) {
+        if (Number(value) >= 400 && Number(value) < 600) return Number(value);
+    }
+    return String(error?.code || '').startsWith('OFFICIAL_') ? 502 : 500;
+}
 const CLASS_DELETE_METHODS = ACCOUNT_CAPABLE_METHODS;
 // A cold .NET class lookup can take 18s. Keep the overall launch deadline
 // and allow each SOAP call to finish without retrying account creation.
@@ -228,8 +237,9 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
             softwareUnique: card.paasV2SoftwareUnique || null
         };
         trustedContext.cardUrl = card.url;
-        trustedContext.startTime = card.unlockTime || null;
-        trustedContext.endTime = card.lockTime || null;
+        // The official adapters take Java long milliseconds, not the stored ISO text.
+        trustedContext.startTime = storedTimeToEpochMs(card.unlockTime);
+        trustedContext.endTime = storedTimeToEpochMs(card.lockTime);
         const requestedStudentIndex = Number(trustedContext.studentIndex);
         if (Number.isInteger(requestedStudentIndex) && requestedStudentIndex > 1) {
             const [accounts] = await pool.query(
@@ -653,14 +663,13 @@ router.post('/expert-accounts/:competitionId', authMiddleware, async (req, res) 
                      WHERE user_id = ? AND competition_id = ? LIMIT 1`,
                     [req.user.id, competitionId]
                 );
-                const requestedName = typeof req.body?.expertName === 'string'
-                    ? req.body.expertName.trim()
-                    : '';
+                // The evaluator name belongs to this account (its stored or default
+                // name); a name from the request could take over another user's evaluator.
                 const defaultName = `${String(effectiveConfig.expertPrefix ?? 'mcpw').trim() || 'mcpw'}${req.user.username}`;
                 const expertName = (card.ssoMethod === 'java'
                     ? normalizeExpertName
                     : normalizeNetExpertName)(
-                    requestedName || existingRows[0]?.accountName || defaultName,
+                    existingRows[0]?.accountName || defaultName,
                     defaultName
                 );
 
@@ -682,9 +691,11 @@ router.post('/expert-accounts/:competitionId', authMiddleware, async (req, res) 
                     error.status = 404;
                     throw error;
                 }
-                const newlyPrepared = await prepareExpertStudentTarget(
-                    selectedStudent, competitionId, effectiveConfig
-                );
+                // Same per-student lock as a normal launch and the background warm-up,
+                // so one remote student account is never prepared twice at once.
+                const studentLock = target => `mc-sso-${req.user.id}-${competitionId}-student-${target.rosterIndex}`;
+                const newlyPrepared = await withNamedLock(studentLock(selectedStudent),
+                    () => prepareExpertStudentTarget(selectedStudent, competitionId, effectiveConfig));
 
                 // 用户只等待当前选择的学生。其余班级账号在响应后尽力预热，
                 // 下一次点击对应标签时通常可以直接取得评委票据。
@@ -694,7 +705,7 @@ router.post('/expert-accounts/:competitionId', authMiddleware, async (req, res) 
                         for (const target of remainingTargets) {
                             try {
                                 await withNamedLock(
-                                    `mc-expert-student-${req.user.id}-${competitionId}-${target.rosterIndex}`,
+                                    studentLock(target),
                                     () => prepareExpertStudentTarget(target, competitionId, effectiveConfig)
                                 );
                             } catch (error) {
@@ -1155,7 +1166,7 @@ router.post('/student-accounts/:competitionId', authMiddleware, async (req, res)
             await pool.query("DELETE FROM user_competition_student_accounts WHERE id = ? AND status = 'creating'", [reservationId]).catch(() => {});
         }
         console.error('[SSO] 新增学生失败：', error.message);
-        return res.status(error.status || 500).json({ error: error.message || '新增学生账号失败' });
+        return res.status(platformErrorStatus(error)).json({ error: error.message || '新增学生账号失败' });
     }
 });
 
@@ -1220,7 +1231,7 @@ router.delete('/student-accounts/:competitionId/:studentIndex', authMiddleware, 
         return res.json({ success: true, accountName: accounts[0].accountName, studentIndex });
     } catch (error) {
         console.error('[SSO] 删除学生失败：', error.message);
-        return res.status(error.status || 500).json({ error: error.message || '删除学生账号失败' });
+        return res.status(platformErrorStatus(error)).json({ error: error.message || '删除学生账号失败' });
     }
 });
 
@@ -1357,7 +1368,7 @@ router.post('/class/restore', authMiddleware, async (req, res) => {
         return res.json({ success: true });
     } catch (error) {
         console.error('[SSO] 恢复班级失败：', error.message);
-        return res.status(error.status || 500).json({ error: error.message || '恢复班级失败' });
+        return res.status(platformErrorStatus(error)).json({ error: error.message || '恢复班级失败' });
     }
 });
 

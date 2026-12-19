@@ -12,12 +12,16 @@ const itemKey = item => item.directory ? 'entry:' + item.flag : 'card:' + item.i
 export function useAgentDirectory(token, admin, links, searchTerm) {
     const [state, setState] = useState(null);
     const [error, setError] = useState('');
+    // Loads overlap (group created, moved, renamed); only the newest may apply.
+    const latest = useRef(0);
     const load = useCallback(async signal => {
         if (!token || !admin) return;
+        const request = ++latest.current;
+        const current = () => !signal?.aborted && latest.current === request;
         try {
             const data = await api.get('/paas-v2/groups', { signal, fallback: '智能体分组读取失败' });
-            if (!signal?.aborted) { setState({ token, data }); setError(''); }
-        } catch (err) { if (!signal?.aborted) setError(err.message); }
+            if (current()) { setState({ token, data }); setError(''); }
+        } catch (err) { if (current()) setError(err.message); }
     }, [admin, token]);
     useEffect(() => {
         const controller = new AbortController();

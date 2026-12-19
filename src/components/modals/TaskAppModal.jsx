@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { X, Save, Bot, RefreshCw, CheckSquare, Square, Inbox, Loader2, Plus, Edit2, Trash2, Ellipsis, Cloud, Eraser, Layers3 } from 'lucide-react';
+import { X, Save, Bot, RefreshCw, CheckSquare, Square, Inbox, Loader2, Plus, Edit2, Trash2, Ellipsis, Cloud, Eraser, Layers3, FolderPlus } from 'lucide-react';
 import { GLASS_INPUT } from '../../constants/config';
 import { api } from '../../utils/api';
 import { confirmAction, notify } from '../../utils/uiFeedback';
@@ -39,7 +39,11 @@ function PlatformCard({ item, active, menuOpen, status, disabled, onSelect, onTo
     </div>;
 }
 
-const TaskAppModal = ({ isOpen, onClose, onSave, onCatalogRefreshed, onPlatformsChange = () => {}, platforms = DEFAULT_AGENT_PLATFORMS, initialData = null, initialSoftwareUnique = '', initialPlatformSoftwareUnique = '', ssoConfigs = EMPTY_ITEMS, existingLinks = EMPTY_ITEMS }) => {
+// One creation window for agents: import task_app tasks into their software
+// platform or a display group (existing or new), or only create an empty group.
+const NEW_GROUP = 'new';
+
+const TaskAppModal = ({ isOpen, onClose, onSave, onCatalogRefreshed, onPlatformsChange = () => {}, platforms = DEFAULT_AGENT_PLATFORMS, initialData = null, initialSoftwareUnique = '', initialPlatformSoftwareUnique = '', ssoConfigs = EMPTY_ITEMS, existingLinks = EMPTY_ITEMS, agentGroups = EMPTY_ITEMS, initialGroupChoice = '', onGroupsChange }) => {
     const paasConfig = useMemo(() => {
         const row = ssoConfigs.find(item => parseSsoConfig(item).method === 'paasV2');
         return row ? parseSsoConfig(row) : {};
@@ -65,6 +69,10 @@ const TaskAppModal = ({ isOpen, onClose, onSave, onCatalogRefreshed, onPlatforms
     const [editingBuiltin, setEditingBuiltin] = useState(false);
     const [editingSoftwareUnique, setEditingSoftwareUnique] = useState(null);
     const [platformSaving, setPlatformSaving] = useState(false);
+    const [groupChoice, setGroupChoice] = useState('');
+    const [newGroupTitle, setNewGroupTitle] = useState('');
+    // Opened only to create a group: wait for a platform click before reading a catalog.
+    const [catalogDeferred, setCatalogDeferred] = useState(false);
     const catalogRequestRef = useRef(0);
     const catalogAbortRef = useRef(null);
     const initialPlatformRef = useRef('');
@@ -93,7 +101,8 @@ const TaskAppModal = ({ isOpen, onClose, onSave, onCatalogRefreshed, onPlatforms
         resetCatalog(); setMenuSoftwareUnique(null); setShowManual(false); setEditingBuiltin(false); setEditingSoftwareUnique(null);
         setManualPlatform({ code: '', name: '', softwareUnique: '', theme: DEFAULT_AGENT_PLATFORM_THEME });
         if (!initialData?.id) setSoftwareUnique(initialSoftwareUnique || initialPaasConfig.productModuleId || 'scyxcjrh');
-    }, [initialData, initialSoftwareUnique, isOpen, resetCatalog]);
+        setGroupChoice(initialGroupChoice); setNewGroupTitle(''); setCatalogDeferred(!initialData?.id && initialGroupChoice === NEW_GROUP);
+    }, [initialData, initialGroupChoice, initialSoftwareUnique, isOpen, resetCatalog]);
 
     useEffect(() => {
         if (!isOpen || initialData?.id || !initialPlatformSoftwareUnique) { initialPlatformRef.current = ''; return; }
@@ -133,7 +142,7 @@ const TaskAppModal = ({ isOpen, onClose, onSave, onCatalogRefreshed, onPlatforms
             if (catalogRequestRef.current === requestId) { setCatalogLoading(false); if (catalogAbortRef.current === controller) catalogAbortRef.current = null; }
         }
     }, [initialData?.id, catalogPlatform, onCatalogRefreshed, resetCatalog]);
-    useEffect(() => { if (isOpen && !initialData?.id) loadCatalog(); return () => catalogAbortRef.current?.abort(); }, [isOpen, initialData?.id, loadCatalog]);
+    useEffect(() => { if (isOpen && !initialData?.id && !catalogDeferred) loadCatalog(); return () => catalogAbortRef.current?.abort(); }, [isOpen, initialData?.id, catalogDeferred, loadCatalog]);
 
     const importedCounts = useMemo(() => {
         const counts = new Map();
@@ -152,7 +161,7 @@ const TaskAppModal = ({ isOpen, onClose, onSave, onCatalogRefreshed, onPlatforms
     const allSelected = availableTasks.length > 0 && availableTasks.every(task => selectedKeys.has(task.plugFlag));
     const toggleTask = plugFlag => setSelectedKeys(current => { const next = new Set(current); if (next.has(plugFlag)) next.delete(plugFlag); else next.add(plugFlag); return next; });
     const toggleAll = () => setSelectedKeys(allSelected ? new Set() : new Set(availableTasks.map(task => task.plugFlag)));
-    const selectPlatform = value => { if (!samePlatform(value, softwareUnique)) resetCatalog(); setSoftwareUnique(value); setMenuSoftwareUnique(null); };
+    const selectPlatform = value => { if (!samePlatform(value, softwareUnique)) resetCatalog(); setSoftwareUnique(value); setMenuSoftwareUnique(null); setCatalogDeferred(false); };
     const editPlatform = item => { setEditingSoftwareUnique(item.softwareUnique); setEditingBuiltin(item.builtin); setManualPlatform({ code: item.code, name: item.name, softwareUnique: item.softwareUnique, theme: normalizeAgentPlatformTheme(item.theme) }); setMenuSoftwareUnique(null); setShowManual(true); };
     const openManual = () => { setEditingSoftwareUnique(null); setEditingBuiltin(false); setManualPlatform({ code: '', name: '', softwareUnique: '', theme: DEFAULT_AGENT_PLATFORM_THEME }); setShowManual(true); };
     const syncAllModules = async () => {
@@ -228,6 +237,7 @@ const TaskAppModal = ({ isOpen, onClose, onSave, onCatalogRefreshed, onPlatforms
     const importSelected = async () => {
         if (busy || operationRef.current) return;
         if (!selectedCount) { notify('请至少选择一个未导入的任务', 'warning'); return; }
+        if (groupChoice === NEW_GROUP && !newGroupTitle.trim()) { notify('请填写新分组名称', 'warning'); return; }
         operationRef.current = true;
         setImporting(true);
         try {
@@ -246,12 +256,31 @@ const TaskAppModal = ({ isOpen, onClose, onSave, onCatalogRefreshed, onPlatforms
             }
             setImportProgress({ total: selected.length, done: 0, phase: 'tasks' });
             const tasks = selected.map(task => ({ title: task.title, subtitle: '', url: task.trainJumpPath || paasConfig.jumpBaseUrl || '', category: catalogPlatform?.name || '智能体任务', statusText: '长期开放', description: task.introduce || '', color: 'violet', ssoMethod: 'paasV2', paasV2PlugFlag: task.plugFlag, paasV2SoftwareUnique: softwareUnique, paasV2Cover: task.cover ? coverMap[task.cover] || task.cover : '' }));
-            const result = await api.post('/competitions/batch-paas-v2', { tasks }, { fallback: '智能体任务导入失败', timeoutMs: 120_000, retry: 0 });
+            const group = importGroup();
+            const result = await api.post('/competitions/batch-paas-v2', group ? { tasks, group } : { tasks }, { fallback: '智能体任务导入失败', timeoutMs: 120_000, retry: 0 });
             const reportedCount = Number(result?.created);
             const created = Number.isFinite(reportedCount) ? Math.max(0, Math.min(selected.length, reportedCount)) : selected.length;
-            setImportProgress({ total: selected.length, done: created, phase: 'tasks' }); await onSave?.();
-            notify(`已导入 ${created} 个智能体任务${partialCovers ? '（部分封面未缓存）' : ''}`, partialCovers ? 'warning' : 'success'); onClose();
+            setImportProgress({ total: selected.length, done: created, phase: 'tasks' });
+            await Promise.all([onSave?.(), group ? onGroupsChange?.() : null]);
+            const into = result?.group?.title ? `到分组「${result.group.title}」` : '';
+            notify(`已导入 ${created} 个智能体任务${into}${partialCovers ? '（部分封面未缓存）' : ''}`, partialCovers ? 'warning' : 'success'); onClose();
         } catch (error) { notify(error.message || '导入失败', 'error'); } finally { operationRef.current = false; setImporting(false); setImportProgress(null); }
+    };
+    // null: tasks follow their software platform.
+    const importGroup = () => groupChoice === NEW_GROUP ? { title: newGroupTitle.trim() }
+        : groupChoice ? { id: Number(groupChoice) } : null;
+    const groupOnly = !initialData?.id && groupChoice === NEW_GROUP && !selectedCount;
+    const newGroupMissing = groupChoice === NEW_GROUP && !newGroupTitle.trim();
+    const createGroupOnly = async () => {
+        if (busy || operationRef.current || newGroupMissing) return;
+        operationRef.current = true;
+        setSaving(true);
+        try {
+            const result = await api.post('/paas-v2/groups', { title: newGroupTitle.trim() }, { retry: 0, fallback: '创建分组失败' });
+            await onGroupsChange?.();
+            notify(`已创建分组「${result.title}」，可在编辑模式中把智能体拖入该分组`, 'success');
+            onClose();
+        } catch (error) { notify(error.message || '创建分组失败', 'error'); } finally { operationRef.current = false; setSaving(false); }
     };
 
     if (!isOpen) return null;
@@ -259,7 +288,7 @@ const TaskAppModal = ({ isOpen, onClose, onSave, onCatalogRefreshed, onPlatforms
     return <>
         <div className="mc-modal-backdrop mc-modal-backdrop--elevated" inert={showManual} onMouseDown={event => { if (event.target === event.currentTarget) closeMain(); }}>
             <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="task-app-modal-title" aria-describedby="task-app-modal-description" tabIndex={-1} className="mc-modal mc-modal--medium mc-modal--resizable max-h-[92vh]">
-                <div className="mc-modal__header !px-6 !py-4"><div className="flex items-center gap-3"><span className="grid h-11 w-11 place-items-center rounded-2xl bg-violet-100 text-violet-600"><Bot className="h-5 w-5" /></span><div><h2 id="task-app-modal-title" className="text-lg font-black text-slate-900 dark:text-white">{initialData?.id ? '编辑智能体任务' : '新增智能体任务'}</h2><p id="task-app-modal-description" className="text-[10px] text-slate-400">{initialData?.id ? '修改单个 task_app 卡片' : '选择云端软件平台并导入 task_app 任务'}</p></div></div><button type="button" onClick={closeMain} disabled={busy} aria-label="关闭智能体任务窗口" className="mc-icon-button mc-modal__close"><X className="h-5 w-5" /></button></div>
+                <div className="mc-modal__header !px-6 !py-4"><div className="flex items-center gap-3"><span className="grid h-11 w-11 place-items-center rounded-2xl bg-violet-100 text-violet-600"><Bot className="h-5 w-5" /></span><div><h2 id="task-app-modal-title" className="text-lg font-black text-slate-900 dark:text-white">{initialData?.id ? '编辑智能体任务' : '创建智能体'}</h2><p id="task-app-modal-description" className="text-[10px] text-slate-400">{initialData?.id ? '修改单个 task_app 卡片' : '选择云端软件平台导入 task_app 任务，可直接放入已有或新建的分组'}</p></div></div><button type="button" onClick={closeMain} disabled={busy} aria-label="关闭智能体任务窗口" className="mc-icon-button mc-modal__close"><X className="h-5 w-5" /></button></div>
                 <div className="mc-modal__body custom-scrollbar !p-6">
                     <div ref={contentRef} className="mc-modal__content">
                         {initialData?.id ? <div className="mt-5 grid gap-3 md:grid-cols-2">
@@ -279,15 +308,29 @@ const TaskAppModal = ({ isOpen, onClose, onSave, onCatalogRefreshed, onPlatforms
                                     {!moduleSync.running && moduleSync.failed.length > 0 && <p>同步失败 · {moduleSync.failed.join('、')}</p>}
                                 </div>}
                             </div>
+                            <fieldset className="mt-3 rounded-2xl border border-slate-100 px-3 pb-3 pt-1 dark:border-slate-700" disabled={busy}>
+                                <legend className="px-1 text-[10px] font-bold text-slate-500">放入分组</legend>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <select aria-label="放入分组" value={groupChoice} onChange={event => setGroupChoice(event.target.value)} className={`${GLASS_INPUT} h-9 min-w-[12rem] flex-1 px-3 text-xs sm:flex-none`}>
+                                        <option value="">按软件平台自动归类</option>
+                                        {agentGroups.map(group => <option key={group.id} value={String(group.id)}>{group.title}</option>)}
+                                        <option value={NEW_GROUP}>＋ 新建分组…</option>
+                                    </select>
+                                    {groupChoice === NEW_GROUP && <input aria-label="新分组名称" autoFocus maxLength={50} value={newGroupTitle} onChange={event => setNewGroupTitle(event.target.value)} placeholder="输入新分组名称" className={`${GLASS_INPUT} h-9 min-w-[10rem] flex-1 px-3 text-xs`} />}
+                                </div>
+                                <p className="mt-1.5 text-[10px] leading-4 text-slate-400">{groupChoice === NEW_GROUP
+                                    ? (selectedCount ? `导入时会创建该分组，并把选中的 ${selectedCount} 个任务放进去。` : '不选择任务时，可只创建一个空分组，之后在编辑模式中把智能体拖进来。')
+                                    : groupChoice ? '选中的任务会直接放入该分组，保留原软件平台和学习进度。' : '任务显示在所属软件平台的模块中。'}</p>
+                            </fieldset>
                             {catalogError && <p className={`mt-3 rounded-xl px-3 py-2 text-xs font-bold ${catalogFallback ? 'bg-amber-50 text-amber-700' : 'bg-red-50 text-red-600'}`}>{catalogError}</p>}
                             {missingTaskCount > 0 && <p role="status" className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">云端目录缺少 {missingTaskCount} 个已导入任务，已保留这些卡片的分类。</p>}
                             <div className="mt-4 max-h-[420px] overflow-y-auto rounded-2xl border border-slate-100"><div className="sticky top-0 flex items-center justify-between border-b border-slate-100 bg-white/95 px-4 py-2"><button type="button" onClick={toggleAll} disabled={busy || catalogLoading || !availableTasks.length} className="flex items-center gap-2 text-[10px] font-bold text-violet-600 disabled:opacity-40">{allSelected ? <Eraser className="h-4 w-4" /> : <CheckSquare className="h-4 w-4" />}{allSelected ? '清空选择' : '全选未导入'}</button><span className="text-[10px] text-slate-400">{catalogPlatform?.code || softwareUnique || '智能体'} 智能体 task_app 目录</span></div>
-                                {catalogLoading ? <div className="flex h-48 items-center justify-center gap-2 text-xs font-bold text-slate-400"><Loader2 className="h-4 w-4 animate-spin text-violet-500" />正在读取任务目录…</div> : !catalogTasks.length ? <div className="flex h-48 flex-col items-center justify-center text-slate-400"><Inbox className="h-8 w-8" /><span className="mt-2 text-xs font-bold">没有可导入的任务</span></div> : <div className="grid gap-2 sm:grid-cols-2">{catalogTasks.map(task => { const already = storedKeys.has(taskKey(softwareUnique, task.plugFlag)); const checked = selectedKeys.has(task.plugFlag); return <button key={task.plugFlag} type="button" disabled={already || busy} aria-pressed={checked} onClick={() => toggleTask(task.plugFlag)} className={`group flex min-h-[76px] items-start gap-3 rounded-2xl border p-3 text-left transition ${already ? 'cursor-default border-emerald-100 bg-emerald-50/60 opacity-70' : checked ? 'border-violet-300 bg-violet-50 shadow-sm' : 'border-slate-200 bg-white hover:border-violet-200 hover:bg-violet-50/40'}`}><span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border ${checked ? 'border-violet-500 bg-violet-500 text-white' : 'border-slate-300 bg-white'}`}>{checked ? <CheckSquare className="h-3.5 w-3.5" /> : <Square className="h-3.5 w-3.5 text-slate-400" />}</span><span className="min-w-0 flex-1"><b className="block truncate text-xs text-slate-800">{task.title}</b><small className="mt-1 block font-mono text-[10px] text-slate-400">plugFlag {task.plugFlag}</small><small className="mt-0.5 block text-[10px] text-slate-400">answerType {task.answerType}</small></span>{already && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-black text-emerald-700">已导入</span>}</button>; })}</div>}
+                                {catalogLoading ? <div className="flex h-48 items-center justify-center gap-2 text-xs font-bold text-slate-400"><Loader2 className="h-4 w-4 animate-spin text-violet-500" />正在读取任务目录…</div> : !catalogTasks.length ? <div className="flex h-48 flex-col items-center justify-center text-slate-400"><Inbox className="h-8 w-8" /><span className="mt-2 text-xs font-bold">{catalogDeferred ? '点击上方软件平台，可同时导入任务到新分组' : '没有可导入的任务'}</span></div> : <div className="grid gap-2 sm:grid-cols-2">{catalogTasks.map(task => { const already = storedKeys.has(taskKey(softwareUnique, task.plugFlag)); const checked = selectedKeys.has(task.plugFlag); return <button key={task.plugFlag} type="button" disabled={already || busy} aria-pressed={checked} onClick={() => toggleTask(task.plugFlag)} className={`group flex min-h-[76px] items-start gap-3 rounded-2xl border p-3 text-left transition ${already ? 'cursor-default border-emerald-100 bg-emerald-50/60 opacity-70' : checked ? 'border-violet-300 bg-violet-50 shadow-sm' : 'border-slate-200 bg-white hover:border-violet-200 hover:bg-violet-50/40'}`}><span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border ${checked ? 'border-violet-500 bg-violet-500 text-white' : 'border-slate-300 bg-white'}`}>{checked ? <CheckSquare className="h-3.5 w-3.5" /> : <Square className="h-3.5 w-3.5 text-slate-400" />}</span><span className="min-w-0 flex-1"><b className="block truncate text-xs text-slate-800">{task.title}</b><small className="mt-1 block font-mono text-[10px] text-slate-400">plugFlag {task.plugFlag}</small><small className="mt-0.5 block text-[10px] text-slate-400">answerType {task.answerType}</small></span>{already && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-black text-emerald-700">已导入</span>}</button>; })}</div>}
                             </div></div>}
                         {importing && importProgress && <div className="mt-4" role="status" aria-live="polite"><div className="mb-1.5 flex justify-between text-[10px] font-bold text-slate-500"><span>{importProgress.phase === 'cover' ? '正在缓存任务封面…' : `正在导入任务 ${importProgress.done}/${importProgress.total}`}</span></div><div className="h-1.5 overflow-hidden rounded-full bg-slate-100"><div className={`h-full bg-gradient-to-r from-indigo-500 to-violet-500 ${importProgress.phase === 'cover' ? 'w-full animate-pulse' : ''}`} style={importProgress.phase === 'cover' ? undefined : { width: `${Math.round(importProgress.done / Math.max(importProgress.total, 1) * 100)}%` }} /></div></div>}
                     </div>
                 </div>
-                <div className="mc-modal__footer !px-6 !py-4"><button type="button" onClick={closeMain} disabled={busy} className="mc-button mc-button--secondary mc-button--compact">取消</button><button type="button" onClick={initialData?.id ? saveSingle : importSelected} disabled={busy || (!initialData?.id && !selectedCount)} className="mc-button mc-button--primary mc-button--compact">{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}{initialData?.id ? saving ? '保存中…' : '保存' : importing ? '导入中…' : '导入所选任务'}</button></div>
+                <div className="mc-modal__footer !px-6 !py-4"><button type="button" onClick={closeMain} disabled={busy} className="mc-button mc-button--secondary mc-button--compact">取消</button><button type="button" onClick={initialData?.id ? saveSingle : groupOnly ? createGroupOnly : importSelected} disabled={busy || (!initialData?.id && (newGroupMissing || (!groupOnly && !selectedCount)))} className="mc-button mc-button--primary mc-button--compact">{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : groupOnly ? <FolderPlus className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}{initialData?.id ? saving ? '保存中…' : '保存' : groupOnly ? saving ? '创建中…' : '仅创建分组' : importing ? '导入中…' : '导入所选任务'}</button></div>
             </div>
         </div>
         <WindowTransition>{showManual && <div className="mc-modal-backdrop mc-modal-backdrop--critical" onMouseDown={event => { if (event.target === event.currentTarget) closeManual(); }}><div ref={manualDialogRef} role="dialog" aria-modal="true" aria-labelledby="manual-platform-title" aria-describedby="manual-platform-description" tabIndex={-1} className="mc-modal mc-modal--compact !p-6">

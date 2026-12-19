@@ -166,6 +166,26 @@ export default function App() {
             Math.min(Math.max(passwordDue - Date.now(), 0) + 500, 2 ** 31 - 1));
         return () => window.clearTimeout(timer);
     }, [passwordDue, passwordChangeEnforced]);
+    // The super administrator may switch the lock on or off at any time; a
+    // reminded account re-reads its profile when the tab comes back (at most
+    // once a minute) so an unlocked screen opens and a new deadline shows.
+    const { refreshCurrentUser } = auth;
+    const passwordReminded = Boolean(currentUser?.passwordChangeRecommended);
+    useEffect(() => {
+        if (!passwordReminded) return undefined;
+        let last = Date.now();
+        const recheck = () => {
+            if (document.visibilityState !== 'visible' || Date.now() - last < 60_000) return;
+            last = Date.now();
+            refreshCurrentUser?.().catch(() => {});
+        };
+        window.addEventListener('focus', recheck);
+        document.addEventListener('visibilitychange', recheck);
+        return () => {
+            window.removeEventListener('focus', recheck);
+            document.removeEventListener('visibilitychange', recheck);
+        };
+    }, [passwordReminded, refreshCurrentUser]);
     const { updateCurrentUser } = auth;
     const handleSecurityProfileUpdated = useCallback(user => {
         if (user) updateCurrentUser(user);

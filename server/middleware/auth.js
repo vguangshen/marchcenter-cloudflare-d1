@@ -5,15 +5,16 @@ import { canManageUsers, isSuperAdmin, normalizeRole } from "../utils/roleAccess
 import { sessionTokenHash, verifyToken } from "../utils/token.js";
 import { waitUntil } from "../config/runtime.js";
 import { createLastSeenWriteTracker } from "../utils/lastSeenWriteTracker.js";
-import { isPasswordChangeEnforced } from "../utils/password.js";
+import { isPasswordChangeEnforced, PASSWORD_ENFORCEMENT_SQL } from "../utils/password.js";
 import { isImpersonationRestricted, readActiveImpersonation } from "../utils/impersonation.js";
 import { SESSION_REJECTED_HEADER } from "../compat/express.js";
 
 const lastSeenWriteTracker = createLastSeenWriteTracker();
 
-// Once the grace period for an administrator-chosen password has ended, the
-// session may only read its own profile, bind an email, set a new password or
-// sign out. Everything else waits until the password is changed.
+// While the super administrator has the lock switched on and the grace period
+// for an administrator-chosen password has ended, the session may only read
+// its own profile, bind an email, set a new password or sign out. Everything
+// else waits until the password is changed.
 const PASSWORD_CHANGE_ALLOWED = new Set([
     'GET /api/auth/me',
     'HEAD /api/auth/me',
@@ -27,6 +28,7 @@ async function readSessionUser(userId, token) {
     const select = signedOut => `SELECT u.id, u.username, u.role, u.is_disabled, u.class_id,
                 u.session_revoke_at, u.session_revoke_before,
                 u.password_change_recommended, u.password_change_deadline,
+                ${PASSWORD_ENFORCEMENT_SQL} AS password_change_enforcement,
                 c.name AS class_name, t.username AS class_teacher_username,
                 ${signedOut} AS session_signed_out
          FROM users u
@@ -94,7 +96,11 @@ export const authMiddleware = async (req, res, next) => {
                 });
             }
         }
-        if (isPasswordChangeEnforced(user.password_change_recommended, user.password_change_deadline)
+        // The lock is for the account owner: an impersonating super administrator
+        // must still be able to look around and stop impersonating.
+        if (!impersonation && isPasswordChangeEnforced(
+            user.password_change_recommended, user.password_change_deadline, user.password_change_enforcement
+        )
             && !PASSWORD_CHANGE_ALLOWED.has(`${req.method} ${req.path}`)) {
             return res.status(403).json({ error: "请先修改登录密码", code: 'password_change_required' });
         }

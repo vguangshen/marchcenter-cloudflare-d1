@@ -168,6 +168,28 @@ test('bootstrap secret and default reset password require a password change befo
 
         await harness.database.prepare('UPDATE users SET password_change_deadline = ? WHERE id = ?')
             .bind(new Date(Date.now() - 1000).toISOString(), created.data.id).run();
+        // The lock is a super-administrator switch and starts off: overdue is still only a reminder.
+        const policy = await request(harness, '/api/users/password-policy', { token: adminToken });
+        assert.equal(policy.status, 200);
+        assert.equal(policy.data.lockEnabled, false);
+        assert.equal((await request(harness, '/api/competitions', { token: resetPasswordLogin.data.token })).status, 200,
+            'an overdue reminder does not lock the account while the switch is off');
+        assert.equal((await request(harness, '/api/users/password-policy', {
+            token: resetPasswordLogin.data.token, method: 'PATCH', body: { lockEnabled: true }
+        })).status, 403, 'only a super administrator may turn the lock on');
+        const enabled = await request(harness, '/api/users/password-policy', {
+            token: adminToken, method: 'PATCH', body: { lockEnabled: true }
+        });
+        assert.equal(enabled.status, 200);
+        assert.equal(enabled.data.lockEnabled, true);
+        assert.equal(enabled.data.extendedAccounts, 1, 'accounts overdue while the switch was off get a fresh grace period');
+        assert.equal((await request(harness, '/api/competitions', { token: resetPasswordLogin.data.token })).status, 200);
+        const again = await request(harness, '/api/users/password-policy', {
+            token: adminToken, method: 'PATCH', body: { lockEnabled: true }
+        });
+        assert.equal(again.data.extendedAccounts, 0, 'saving the switch while on does not extend deadlines');
+        await harness.database.prepare('UPDATE users SET password_change_deadline = ? WHERE id = ?')
+            .bind(new Date(Date.now() - 1000).toISOString(), created.data.id).run();
         for (const [pathname, method] of [['/api/competitions', 'GET'], ['/api/users/me/theme', 'GET'], ['/api/content/updates', 'GET']]) {
             const blocked = await request(harness, pathname, { token: resetPasswordLogin.data.token, method });
             assert.equal(blocked.status, 403, pathname);

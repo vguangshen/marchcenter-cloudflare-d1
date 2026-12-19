@@ -73,7 +73,9 @@ window.__profileUser = {
     email: scenario.get('remind') === '1' ? null : 'fixture-user@example.invalid',
     passwordChangeRecommended: scenario.get('mustChange') === '1' || scenario.get('remind') === '1',
     passwordChangeDeadline: scenario.get('remind') === '1'
-        ? new Date(Date.now() + 3 * 24 * 60 * 60 * 1000 - 60_000).toISOString() : null
+        ? new Date(Date.now() + 3 * 24 * 60 * 60 * 1000 - 60_000).toISOString() : null,
+    // These scenarios model the super administrator's lock switch turned on.
+    passwordChangeLockEnabled: scenario.get('mustChange') === '1' || scenario.get('remind') === '1'
 };
 window.__testApi = async (method, url, body, requestToken) => {
     window.__calls.push({ method, url, body });

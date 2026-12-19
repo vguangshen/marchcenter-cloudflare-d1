@@ -351,8 +351,16 @@ export default {
     async queue(batch, env, ctx) {
         if (batch.queue !== 'mcgo-card-checks') throw new Error('Unexpected queue');
         await runWithRuntime(env, ctx, async () => {
-            for (const { body } of batch.messages) {
-                if (Number.isSafeInteger(body?.id) && body.id > 0) await runCardCheck(body.id, body.recovery === true);
+            // One failing check retries only its own message, not the whole batch.
+            for (const message of batch.messages) {
+                const { body } = message;
+                if (!Number.isSafeInteger(body?.id) || body.id <= 0) continue;
+                try {
+                    await runCardCheck(body.id, body.recovery === true);
+                } catch (error) {
+                    console.error('[card-check queue]', body.id, error?.message || error);
+                    message.retry();
+                }
             }
         });
     },

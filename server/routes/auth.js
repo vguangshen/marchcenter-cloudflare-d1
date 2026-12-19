@@ -839,7 +839,8 @@ router.post('/logout', authMiddleware, async (req, res) => {
 function withImpersonation(user, impersonation) {
     if (!user || !impersonation) return user;
     const { adminUsername, startedAt, expiresAt } = impersonation;
-    return { ...user, impersonation: { adminUsername, startedAt, expiresAt } };
+    // authMiddleware never locks an impersonation session; the client must not either.
+    return { ...user, passwordChangeEnforced: false, impersonation: { adminUsername, startedAt, expiresAt } };
 }
 
 // ── 模拟账号: super administrators only ─────────────────────────────────────

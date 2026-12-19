@@ -17,3 +17,19 @@ export function parseAccessWindow(rule, { stored = false } = {}) {
     }
     return { unlockTime, lockTime };
 }
+
+/**
+ * A stored card time as the Java long (epoch milliseconds, as a string) the
+ * official platforms expect; null when unset or unreadable. D1 keeps these as
+ * ISO text, older rows as UTC 'YYYY-MM-DD HH:MM:SS'.
+ */
+export function storedTimeToEpochMs(value) {
+    if (value == null || value === '') return null;
+    if (/^\d+$/.test(String(value))) return String(value);
+    try {
+        const date = instant(String(value), true);
+        return date ? String(date.getTime()) : null;
+    } catch {
+        return null;
+    }
+}

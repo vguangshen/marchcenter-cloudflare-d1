@@ -96,12 +96,20 @@ test('a forced password change is reported on the server clock', async () => {
         "UPDATE users SET password_change_recommended = 1, password_change_deadline = '2000-01-01T00:00:00.000Z' WHERE id = ?",
         user.id
     );
+    const unlocked = await call('/api/auth/login', { body: { username: 'scan-overdue', password: 'Scan-password-1' } });
+    assert.equal(unlocked.data.user.passwordChangeEnforced, false, 'the lock switch starts off');
+    assert.equal(unlocked.data.user.passwordChangeLockEnabled, false);
+    await harness.run(
+        "INSERT INTO system_configs (config_key, config_value) VALUES ('password_change_enforcement', '1') ON CONFLICT(config_key) DO UPDATE SET config_value = '1'"
+    );
     const login = await call('/api/auth/login', { body: { username: 'scan-overdue', password: 'Scan-password-1' } });
     assert.equal(login.status, 200);
     assert.equal(login.data.user.passwordChangeEnforced, true);
+    assert.equal(login.data.user.passwordChangeLockEnabled, true);
     const refused = await call('/api/competitions', { token: login.data.token });
     assert.equal(refused.status, 403);
     assert.equal(refused.data.code, 'password_change_required');
+    await harness.run("UPDATE system_configs SET config_value = '0' WHERE config_key = 'password_change_enforcement'");
 });
 
 test('a 401 that is not about the McGo login reaches the browser as 502; the login\'s own 401 stays', async () => {

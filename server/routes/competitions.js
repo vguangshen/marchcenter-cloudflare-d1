@@ -15,6 +15,8 @@ import { checkable, startCardCheck } from '../services/cardChecks.js';
 
 const router = express.Router();
 const busy = "sso_check_state IN ('new','testing','queued','checking','recovering','cleanup_retry','cleanup_only','retrying')";
+// Repeated inside the write itself, so a check started after assertEditable cannot race an edit.
+const editable = `NOT (COALESCE(${busy}, 0) OR COALESCE(sso_check_state, '') = 'cleanup')`;
 async function assertEditable(ids) {
     const [[row]] = await pool.query(`SELECT id FROM competitions WHERE id IN (SELECT value FROM json_each(?))
         AND (${busy} OR sso_check_state='cleanup') LIMIT 1`, [JSON.stringify(ids.map(Number))]);
@@ -371,6 +373,21 @@ router.post("/:id/complete", authMiddleware, async (req, res) => {
 // ==========================================
 // 🔐 新增竞赛 (Admin)
 // ==========================================
+async function importGroupSelection(value) {
+    if (value == null) return null;
+    const invalid = () => Object.assign(new Error('请选择已有分组，或填写 1–50 字的新分组名称'), { status: 400 });
+    if (typeof value !== 'object' || Array.isArray(value)) throw invalid();
+    if (value.id !== undefined) {
+        if (!Number.isSafeInteger(value.id) || value.id < 1) throw invalid();
+        const [[row]] = await pool.query('SELECT id, title FROM agent_display_groups WHERE id = ? LIMIT 1', [value.id]);
+        if (!row) throw Object.assign(new Error('目标分组不存在，请刷新后重试'), { status: 404 });
+        return { id: row.id, title: row.title, create: false };
+    }
+    const title = typeof value.title === 'string' ? value.title.trim() : '';
+    if (!title || title.length > 50) throw invalid();
+    return { title, create: true };
+}
+
 router.post('/batch-paas-v2', authMiddleware, adminOnly, async (req, res) => {
     try {
         const input = req.body?.tasks;
@@ -399,21 +416,41 @@ router.post('/batch-paas-v2', authMiddleware, adminOnly, async (req, res) => {
             seen.add(key);
             return true;
         });
+        // Optional display group: an existing one ({ id }) or one created in the
+        // same batch ({ title }), so a failed import never leaves an empty group.
+        const group = await importGroupSelection(req.body?.group);
         const configId = await persistOfficialCardAddress(tasks[0]);
         const statements = tasks.map(task => [
             `INSERT INTO competitions (title, subtitle, url, category, status_text, description, color,
-             sso_config_id, sso_method, paas_v2_plug_flag, paas_v2_answer_type, paas_v2_software_unique, paas_v2_cover, created_at)
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'paasV2', ?, ?, ?, ?, CURRENT_TIMESTAMP
+             sso_config_id, sso_method, paas_v2_plug_flag, paas_v2_answer_type, paas_v2_software_unique, paas_v2_cover,
+             agent_group_id, created_at)
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'paasV2', ?, ?, ?, ?,
+                    ${!group ? 'NULL' : group.create ? '(SELECT id FROM agent_display_groups WHERE title = ?)' : '?'}, CURRENT_TIMESTAMP
              WHERE NOT EXISTS (SELECT 1 FROM competitions WHERE sso_method = 'paasV2'
                 AND paas_v2_software_unique = ? COLLATE NOCASE AND paas_v2_plug_flag = ? COLLATE NOCASE)`,
             [task.title, task.subtitle, task.url, task.category, task.statusText, task.description, task.color || 'violet',
                 configId, task.paasV2PlugFlag, PAAS_V2_ANSWER_TYPE, task.paasV2SoftwareUnique, task.paasV2Cover || null,
-                task.paasV2SoftwareUnique, task.paasV2PlugFlag]
+                ...(group ? [group.create ? group.title : group.id] : []), task.paasV2SoftwareUnique, task.paasV2PlugFlag]
         ]);
+        if (group?.create) statements.unshift(['INSERT INTO agent_display_groups (title) VALUES (?)', [group.title]]);
         const results = await pool.batch(statements);
-        const created = results.reduce((total, result) => total + result.affectedRows, 0);
-        return res.json({ success: true, created, skipped: input.length - created });
+        const taskResults = group?.create ? results.slice(1) : results;
+        const created = taskResults.reduce((total, result) => total + result.affectedRows, 0);
+        let groupBody = group ? { id: group.create ? results[0].insertId : group.id, title: group.title } : null;
+        // Every task was already imported: do not leave the new group behind empty.
+        if (group?.create && !created) {
+            await pool.query(
+                `DELETE FROM agent_display_groups WHERE id = ? AND NOT EXISTS (SELECT 1 FROM competitions WHERE agent_group_id = ?)
+                 AND NOT EXISTS (SELECT 1 FROM agent_directory WHERE group_id = ?)`,
+                [groupBody.id, groupBody.id, groupBody.id]
+            );
+            groupBody = null;
+        }
+        return res.json({ success: true, created, skipped: input.length - created, group: groupBody });
     } catch (error) {
+        if (error.code === 'ER_DUP_ENTRY' && /agent_display_groups/i.test(error.message)) {
+            return res.status(409).json({ error: '分组名称已存在，请换一个名称或直接选择该分组' });
+        }
         return res.status(error.status || 500).json({ error: error.message || '智能体任务导入失败' });
     }
 });
@@ -494,14 +531,14 @@ router.put("/:id", authMiddleware, adminOnly, async (req, res) => {
             NULLIF(paas_v2_plug_flag, '') IS NOT ? OR NULLIF(paas_v2_software_unique, '') IS NOT ?))`;
         const taskBinding = [...platformBinding, plugFlag, softwareUnique];
         const clearTaskState = ['user_workflow_status', 'user_agent_task_results'].map(table => [
-            `DELETE FROM ${table} WHERE competition_id = ? AND EXISTS (SELECT 1 FROM competitions WHERE id = ? AND (${changedTask}))`,
+            `DELETE FROM ${table} WHERE competition_id = ? AND EXISTS (SELECT 1 FROM competitions WHERE id = ? AND ${editable} AND (${changedTask}))`,
             [id, id, ...taskBinding]
         ]);
         const [, , , updated, status] = await pool.batch([
             ...clearTaskState,
             [`DELETE FROM user_platform_account_status WHERE competition_id = ? AND EXISTS (
-                SELECT 1 FROM competitions WHERE id = ? AND (${changedPlatform}))`, [id, id, ...platformBinding]],
-            [`UPDATE competitions SET title=?, subtitle=?, url=?, category=?, status_text=?, description=?, color=?, custom_icon=?, logo_background=?, card_style=?, unlock_time=?, lock_time=?, custom_prompt=?, sso_config_id=?, sso_method=?, class_type=?, account_api_id=?, account_db_provider=?, account_db_name=?, account_table_name=?, account_username_column=?, account_password_column=?, account_password_algorithm=?, manual_credential_enabled=?, restore_original_password_before_sso=?, restore_original_password_ciphertext=?, admin_entry_enabled=?, admin_entry_credentials=?, class_delete_mapping=?, paas_v2_plug_flag=?, paas_v2_answer_type=?, paas_v2_software_unique=?, paas_v2_cover=? WHERE id=?`, [
+                SELECT 1 FROM competitions WHERE id = ? AND ${editable} AND (${changedPlatform}))`, [id, id, ...platformBinding]],
+            [`UPDATE competitions SET title=?, subtitle=?, url=?, category=?, status_text=?, description=?, color=?, custom_icon=?, logo_background=?, card_style=?, unlock_time=?, lock_time=?, custom_prompt=?, sso_config_id=?, sso_method=?, class_type=?, account_api_id=?, account_db_provider=?, account_db_name=?, account_table_name=?, account_username_column=?, account_password_column=?, account_password_algorithm=?, manual_credential_enabled=?, restore_original_password_before_sso=?, restore_original_password_ciphertext=?, admin_entry_enabled=?, admin_entry_credentials=?, class_delete_mapping=?, paas_v2_plug_flag=?, paas_v2_answer_type=?, paas_v2_software_unique=?, paas_v2_cover=? WHERE id=? AND ${editable}`, [
                 d.title, d.subtitle, d.url, d.category, d.statusText, d.description, d.color, d.customIcon,
                 d.logoBackground || 'transparent',
                 cardStyleOf(d.cardStyle),
@@ -512,7 +549,12 @@ router.put("/:id", authMiddleware, adminOnly, async (req, res) => {
             ]],
             ['SELECT EXISTS (SELECT 1 FROM user_workflow_status WHERE competition_id = ? AND user_id = ?) AS has_executed', [id, req.user.id]]
         ]);
-        if (!updated.affectedRows) return res.status(404).json({ error: '竞赛不存在' });
+        if (!updated.affectedRows) {
+            const [[exists]] = await pool.query('SELECT id FROM competitions WHERE id = ? LIMIT 1', [id]);
+            return exists
+                ? res.status(409).json({ error: '卡片正在检测或临时班级尚未清理，请完成检测后再操作' })
+                : res.status(404).json({ error: '竞赛不存在' });
+        }
         res.json(publicCompetitionMutation(d, {
             id,
             has_executed: status.rows[0].has_executed,
@@ -547,7 +589,7 @@ router.delete("/:id", authMiddleware, adminOnly, async (req, res) => {
         await pool.batch(statements);
         res.json({ success: true });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(err.status || 500).json({ error: err.message });
     }
 });
 
@@ -567,7 +609,7 @@ router.post("/batch-delete", authMiddleware, adminOnly, async (req, res) => {
         ]);
         res.json({ success: true, deleted: results.at(-1).rows[0].deleted });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(err.status || 500).json({ error: err.message });
     }
 });
 

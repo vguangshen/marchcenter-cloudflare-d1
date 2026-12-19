@@ -8,7 +8,8 @@ import {
 } from "../utils/roleAccess.js";
 import { canSeeUserInClass, getActorWithClass, GROUP_OWNER_SQL, isClassInAdminGroup } from "../utils/classAccess.js";
 import {
-    ADMIN_RESET_DEFAULT_PASSWORD, PASSWORD_CHANGE_GRACE_DAYS, hashPassword, passwordChangeDeadline
+    ADMIN_RESET_DEFAULT_PASSWORD, PASSWORD_CHANGE_GRACE_DAYS, PASSWORD_ENFORCEMENT_CONFIG_KEY, PASSWORD_ENFORCEMENT_SQL,
+    hashPassword, passwordChangeDeadline
 } from "../utils/password.js";
 import { CONTENT_TYPES } from '../utils/contentRevision.js';
 import { extractGeoFromRequest } from '../utils/geolocation.js';
@@ -904,6 +905,54 @@ router.patch("/me/reset-session-policy", authMiddleware, userManagerOnly, async 
     }
 });
 
+// 管理员设置的密码（新建账号或重置）到期后是否锁定账号、要求先修改密码。
+// 默认关闭：只提醒，不锁定。所有用户管理者可读取（用于提示文案），仅超级管理员可修改。
+async function readPasswordChangeLock() {
+    const [[row]] = await pool.query(`SELECT ${PASSWORD_ENFORCEMENT_SQL} AS enabled`);
+    return Boolean(Number(row?.enabled));
+}
+
+function passwordPolicyBody(lockEnabled) {
+    return { lockEnabled, graceDays: PASSWORD_CHANGE_GRACE_DAYS };
+}
+
+router.get("/password-policy", authMiddleware, userManagerOnly, async (req, res) => {
+    try {
+        res.setHeader('Cache-Control', 'no-store');
+        res.json(passwordPolicyBody(await readPasswordChangeLock()));
+    } catch (err) {
+        res.status(500).json({ error: "读取密码策略失败: " + err.message });
+    }
+});
+
+router.patch("/password-policy", authMiddleware, adminOnly, async (req, res) => {
+    const lockEnabled = req.body?.lockEnabled;
+    if (typeof lockEnabled !== 'boolean') return res.status(400).json({ error: '请选择开启或关闭' });
+    try {
+        const now = Date.now();
+        // Switching the lock on starts a fresh grace period for accounts whose
+        // reminder already ran out while it was off, instead of locking them at once.
+        // Runs before the config write, so it only applies to an off → on change.
+        const [extended] = await pool.batch([
+            ...(lockEnabled ? [[
+                `UPDATE users SET password_change_deadline = ?
+                 WHERE password_change_recommended = 1
+                   AND (password_change_deadline IS NULL OR password_change_deadline < ?)
+                   AND NOT ${PASSWORD_ENFORCEMENT_SQL}`,
+                [passwordChangeDeadline(now), new Date(now).toISOString()]
+            ]] : []),
+            [`INSERT INTO system_configs (config_key, config_value, updated_at)
+              VALUES (?, ?, CURRENT_TIMESTAMP)
+              ON CONFLICT(config_key) DO UPDATE SET config_value = excluded.config_value, updated_at = CURRENT_TIMESTAMP`,
+            [PASSWORD_ENFORCEMENT_CONFIG_KEY, lockEnabled ? '1' : '0']]
+        ]);
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ success: true, ...passwordPolicyBody(lockEnabled), extendedAccounts: lockEnabled ? extended.affectedRows : 0 });
+    } catch (err) {
+        res.status(500).json({ error: "保存密码策略失败: " + err.message });
+    }
+});
+
 // ==========================================
 // 🛠 用户管理操作
 // ==========================================
@@ -1085,6 +1134,17 @@ router.patch('/batch/status', authMiddleware, userManagerOnly, batchAction(async
     ]);
 }));
 
+// Session tokens live 7 days (signToken). A delayed reset must not loosen an
+// immediate cutoff already in force (password change, email correction, an
+// earlier immediate reset) while tokens it rejects could still be alive: there
+// is only one revoke pair, so such accounts are revoked immediately instead.
+const SESSION_TOKEN_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
+const RESET_REVOKE_AT_SQL = `CASE WHEN session_revoke_at <= ? AND session_revoke_before > ? THEN ? ELSE ? END`;
+function resetRevokeAtParams({ revokeBefore, revokeAt }) {
+    const now = revokeBefore.getTime();
+    return [revokeBefore.toISOString(), new Date(now - SESSION_TOKEN_LIFETIME_MS).toISOString(), revokeBefore, revokeAt];
+}
+
 async function resetSchedule(actorId) {
     const [[policy]] = await pool.query(
         'SELECT reset_session_revoke_mode AS revokeMode FROM users WHERE id = ? LIMIT 1', [actorId]
@@ -1099,12 +1159,14 @@ router.patch('/batch/reset-password', authMiddleware, userManagerOnly, batchActi
     const hashes = await Promise.all(batch.targets.map(async target => ({
         id: target.id, hash: await hashPassword(ADMIN_RESET_DEFAULT_PASSWORD)
     })));
-    const { revokeMode, revokeBefore, revokeAt, changeDeadline } = await resetSchedule(batch.actor.id);
+    const schedule = await resetSchedule(batch.actor.id);
+    const { revokeMode, revokeBefore, revokeAt, changeDeadline } = schedule;
     await writeManagedBatch(batch, [
         [`UPDATE users SET password_hash = json_extract(h.value, '$.hash'),
-            session_revoke_before = ?, session_revoke_at = ?, password_change_recommended = 1, password_change_deadline = ?
+            session_revoke_at = ${RESET_REVOKE_AT_SQL}, session_revoke_before = ?,
+            password_change_recommended = 1, password_change_deadline = ?
           FROM json_each(?) h WHERE users.id = json_extract(h.value, '$.id') AND users.id IN (SELECT id FROM targets)`,
-        [revokeBefore, revokeAt, changeDeadline, JSON.stringify(hashes)]]
+        [...resetRevokeAtParams(schedule), revokeBefore, changeDeadline, JSON.stringify(hashes)]]
     ]);
     return { revokeMode, revokeAt: revokeAt.toISOString(), passwordChangeDeadline: changeDeadline };
 }));
@@ -1290,6 +1352,8 @@ router.patch("/:id/device", authMiddleware, async (req, res) => {
     const { userAgent, screenResolution } = req.body;
     try {
         if (req.user.id !== targetId) await getManagedTarget(req.user, targetId);
+        // While impersonating, the device and location are the administrator's.
+        if (req.impersonation) return res.json({ success: true });
         const safeUserAgent = String(userAgent || '').slice(0, 1000);
         const safeResolution = String(screenResolution || '').slice(0, 64);
         const geo = extractGeoFromRequest(req);
@@ -1330,17 +1394,20 @@ router.get("/:id/locations", authMiddleware, userManagerOnly, async (req, res) =
 router.patch("/:id/reset-password", authMiddleware, userManagerOnly, async (req, res) => {
     try {
         await getManagedTarget(req.user, req.params.id);
-        const { revokeMode, revokeBefore, revokeAt, changeDeadline } = await resetSchedule(req.user.id);
+        const schedule = await resetSchedule(req.user.id);
+        const { revokeMode, revokeBefore, revokeAt, changeDeadline } = schedule;
         const resetPassword = ADMIN_RESET_DEFAULT_PASSWORD;
         const hashedPassword = await hashPassword(resetPassword);
         await pool.query(
             `UPDATE users
-             SET password_hash = ?, session_revoke_before = ?, session_revoke_at = ?,
+             SET password_hash = ?, session_revoke_at = ${RESET_REVOKE_AT_SQL}, session_revoke_before = ?,
                  password_change_recommended = 1, password_change_deadline = ?
              WHERE id = ?`,
-            [hashedPassword, revokeBefore, revokeAt, changeDeadline, req.params.id]
+            [hashedPassword, ...resetRevokeAtParams(schedule), revokeBefore, changeDeadline, req.params.id]
         );
-        const changeNotice = `用户需在 ${PASSWORD_CHANGE_GRACE_DAYS} 天内修改密码，逾期后必须修改才能继续使用`;
+        const changeNotice = await readPasswordChangeLock()
+            ? `用户需在 ${PASSWORD_CHANGE_GRACE_DAYS} 天内修改密码，逾期后必须修改才能继续使用`
+            : '用户登录后会收到修改密码的提醒';
         res.setHeader('Cache-Control', 'no-store');
         res.json({
             success: true,

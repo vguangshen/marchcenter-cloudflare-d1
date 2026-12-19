@@ -17,7 +17,7 @@ const actions = {
     disable: { label: '禁用', icon: Ban, note: '禁用后，用户将无法登录。已有权限会保留，之后可以重新启用。' },
     role: { label: '切换身份', icon: UserCog },
     group: { label: '转移用户组', icon: FolderInput },
-    reset: { label: '重置密码', icon: KeyRound, note: '将采用与单个账号相同的重置规则。旧登录按当前会话策略撤销，用户需在规定期限内修改密码。' },
+    reset: { label: '重置密码', icon: KeyRound, note: '将采用与单个账号相同的重置规则。旧登录按当前会话策略撤销，用户登录后会被提醒修改密码（逾期是否锁定由“到期强制改密”开关决定）。' },
     delete: { label: '删除', icon: Trash2, note: '将永久删除账号和关联数据，无法恢复。教师班级仍有学生时，请先转移或删除学生。' }
 };
 

@@ -11,7 +11,7 @@ import { useAgentDrag } from './hooks/useAgentDrag';
 import Navbar from './components/layouts/Navbar';
 import SupportChatWidget from './components/layouts/SupportChatWidget';
 import AnnouncementBanner from './components/views/dashboard/AnnouncementBanner';
-import { AgentGroupBody, GroupNameForm, useAgentDirectory } from './components/views/dashboard/AgentDirectory';
+import { AgentGroupBody, useAgentDirectory } from './components/views/dashboard/AgentDirectory';
 import GiftNotice from './components/views/dashboard/GiftNotice';
 import FeedbackCenter from './components/feedback/FeedbackCenter';
 import { api } from './utils/api';
@@ -762,10 +762,12 @@ export default function Dashboard({ auth, site, appearance }) {
     }, [categoryArrangeEnabled, competitionLinks, groupedLinks]);
 
     const directory = useAgentDirectory(token, isAdmin, links, searchTerm);
-    const [creatingGroup, setCreatingGroup] = useState(false);
+    // The agent creation window opens with "new group" chosen from the section's 新建分组 button.
+    const [taskAppGroupChoice, setTaskAppGroupChoice] = useState('');
     const refreshGroups = () => Promise.all([directory.load(), fetchLinks({ animate: false })]);
     const [agentDrop, setAgentDrop] = useState(null);
-    const dragAgent = useAgentDrag(isAdmin && isCardEditMode && !settingsActive, token, links, setLinks, setAgentDrop);
+    const dragAgent = useAgentDrag(isAdmin && isCardEditMode && !settingsActive, token, links, setLinks, setAgentDrop,
+        () => fetchLinks({ animate: false }));
     const agentPlatformGroups = useMemo(() => {
         const metadata = new Map(agentPlatforms.map(platform => [normalizePlatformKey(platform.softwareUnique), platform]));
         const allItems = new Map();
@@ -996,10 +998,10 @@ export default function Dashboard({ auth, site, appearance }) {
             read: false
         }));
         try {
-            const result = await api.post('/content/gifts', newGifts, { fallback: '礼物发送失败' });
-            const list = [...gifts, ...newGifts];
-            setGifts(list);
-            if (result.revision !== undefined) contentRevisionRef.current.gifts = String(result.revision);
+            await api.post('/content/gifts', newGifts, { fallback: '礼物发送失败' });
+            setGifts(current => [...current, ...newGifts]);
+            // The revision is global: other gift changes may lie between ours and the last poll, so reload.
+            void fetchSharedContent();
             setGiftForm({ title: '', content: '', type: 'link', targetUsers: [] });
             notify('发送成功', 'success');
         } catch (e) { notify(e.message, 'error'); }
@@ -1007,10 +1009,10 @@ export default function Dashboard({ auth, site, appearance }) {
 
     const handleUpdateGift = async (giftId, data) => {
         try {
-            const result = await api.put(`/content/gifts/${giftId}`, data, { fallback: '礼物更新失败' });
-            const list = gifts.map(g => g.id === giftId ? { ...g, ...data } : g);
-            if (result.revision !== undefined) contentRevisionRef.current.gifts = String(result.revision);
-            setGifts(list); setIsEditGiftModalOpen(false);
+            await api.put(`/content/gifts/${giftId}`, data, { fallback: '礼物更新失败' });
+            // The revision is global: other gift changes may lie between ours and the last poll, so reload.
+            void fetchSharedContent();
+            setGifts(current => current.map(g => g.id === giftId ? { ...g, ...data } : g)); setIsEditGiftModalOpen(false);
         } catch (e) { notify(e.message, 'error'); }
     };
     const handleDeleteGift = async (giftId) => {
@@ -1020,9 +1022,10 @@ export default function Dashboard({ auth, site, appearance }) {
             confirmText: '撤回'
         })) return;
         try {
-            const result = await api.delete(`/content/gifts/${giftId}`, { fallback: '礼物撤回失败' });
-            const list = gifts.filter(g => g.id !== giftId); setGifts(list);
-            if (result.revision !== undefined) contentRevisionRef.current.gifts = String(result.revision);
+            await api.delete(`/content/gifts/${giftId}`, { fallback: '礼物撤回失败' });
+            setGifts(current => current.filter(g => g.id !== giftId));
+            // The revision is global: other gift changes may lie between ours and the last poll, so reload.
+            void fetchSharedContent();
         } catch (e) { notify(e.message, 'error'); }
     };
     const markGiftAsRead = async (giftId) => {
@@ -1360,10 +1363,9 @@ export default function Dashboard({ auth, site, appearance }) {
                                         <LoadErrorNotice message={agentPlatformsLoadError} onRetry={() => loadAgentPlatforms().catch(error => setAgentPlatformsLoadError(error.message))} compact />
                                         <div className="flex items-center justify-between">
                                             <h2 className="text-lg font-black text-slate-800 dark:text-white">智能体任务</h2>
-                                            {isAdmin && <button className="mc-button mc-button--secondary mc-button--compact" onClick={() => setCreatingGroup(true)}>＋ 新建分组</button>}
+                                            {isAdmin && <button type="button" className="mc-button mc-button--secondary mc-button--compact" onClick={() => { setEditingLink(null); setTaskAppSoftwareUnique(''); setPlatformToEdit(''); setTaskAppGroupChoice('new'); setIsTaskAppModalOpen(true); }}>＋ 新建分组</button>}
                                             <span className="rounded-full bg-violet-100 px-3 py-1 text-[10px] font-black text-violet-700 dark:bg-violet-950/50 dark:text-violet-300">{agentLinks.length + directory.entries.length} 个任务</span>
                                         </div>
-                                        {isAdmin && creatingGroup && <GroupNameForm onSaved={() => directory.load()} onClose={() => setCreatingGroup(false)} />}
                                         {agentPlatformGroups.map(([key, group]) => (
                                             <section key={key} data-agent-group={key} style={agentPlatformThemeStyle(group.theme)} className="agent-task-module overflow-hidden rounded-[28px] border border-white/70 bg-white/55 p-4 shadow-[0_18px_50px_rgba(80,70,229,0.10)] backdrop-blur-xl sm:p-5 dark:border-violet-900/50 dark:bg-slate-900/55">
                                                 {group.code && <span className="agent-task-module-code" aria-hidden="true">{group.code}</span>}
@@ -1446,7 +1448,7 @@ export default function Dashboard({ auth, site, appearance }) {
                         )} />
                 )}</WindowTransition>
                 <WindowTransition>{isModalOpen && <EditModal isOpen onClose={() => setIsModalOpen(false)} onSave={handleSave} initialData={editingLink} existingCategories={competitionFieldHistory.categories} existingTitles={competitionFieldHistory.titles} ssoConfigs={ssoConfigs} authToken={token} />}</WindowTransition>
-                <WindowTransition>{isTaskAppModalOpen && <TaskAppModal isOpen onClose={() => { setIsTaskAppModalOpen(false); setPlatformToEdit(''); }} onSave={async () => { setEditingLink(null); await fetchLinks(); }} onCatalogRefreshed={fetchLinks} onPlatformsChange={async () => { const platforms = await loadAgentPlatforms(); await fetchLinks({ animate: false }); return platforms; }} platforms={agentPlatforms} initialData={editingLink} initialSoftwareUnique={taskAppSoftwareUnique} initialPlatformSoftwareUnique={platformToEdit} ssoConfigs={ssoConfigs} existingLinks={links} />}</WindowTransition>
+                <WindowTransition>{isTaskAppModalOpen && <TaskAppModal isOpen onClose={() => { setIsTaskAppModalOpen(false); setPlatformToEdit(''); setTaskAppGroupChoice(''); setEditingLink(null); }} agentGroups={directory.groups} initialGroupChoice={taskAppGroupChoice} onGroupsChange={() => directory.load()} onSave={() => fetchLinks()} onCatalogRefreshed={fetchLinks} onPlatformsChange={async () => { const platforms = await loadAgentPlatforms(); await fetchLinks({ animate: false }); return platforms; }} platforms={agentPlatforms} initialData={editingLink} initialSoftwareUnique={taskAppSoftwareUnique} initialPlatformSoftwareUnique={platformToEdit} ssoConfigs={ssoConfigs} existingLinks={links} />}</WindowTransition>
                 <WindowTransition>{isAiModalOpen && <AiGuideModal isOpen onClose={() => setIsAiModalOpen(false)} link={currentAiLink} aiConfig={aiConfig} />}</WindowTransition>
                 <WindowTransition>{isPermissionModalOpen && <PermissionModal isOpen onClose={() => setIsPermissionModalOpen(false)} user={targetUserForPermission} allLinks={links} agentPlatforms={agentPlatforms} currentPermissions={targetUserForPermission?.permissions || []} currentUserTimeRules={targetUserForPermission?.timeRules || {}} onSave={handleSavePermissions} />}</WindowTransition>
                 <WindowTransition>{isProfileModalOpen && <ProfileModal isOpen user={currentUser} onClose={() => setIsProfileModalOpen(false)} onSaved={handleProfileSaved} />}</WindowTransition>

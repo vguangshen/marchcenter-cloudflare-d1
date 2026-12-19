@@ -115,6 +115,37 @@ test('batch import fixes the answer type, is idempotent, and rejects invalid inp
     assert.equal((await harness.rows("SELECT id FROM competitions WHERE paas_v2_plug_flag = 'must-not-save'")).length, 0);
 });
 
+test('batch import places tasks into an existing or a new display group in one step', async () => {
+    await harness.seedConfig({ method: 'paasV2', jumpBaseUrl: 'https://training.example.invalid/enter' });
+    const task = plugFlag => ({ title: `分组任务${plugFlag}`, url: 'https://training.example.invalid/enter', ssoMethod: 'paasV2', paasV2PlugFlag: plugFlag, paasV2SoftwareUnique: 'group-platform' });
+    const groupOf = async plugFlag => (await harness.rows("SELECT agent_group_id AS groupId FROM competitions WHERE paas_v2_plug_flag = ?", plugFlag))[0]?.groupId;
+
+    const created = await harness.api('/api/competitions/batch-paas-v2', { body: { tasks: [task('g1'), task('g2')], group: { title: ' 物流实务 ' } } });
+    assert.equal(created.status, 200, created.text);
+    assert.equal(created.data.created, 2);
+    assert.equal(created.data.group.title, '物流实务');
+    assert.equal(await groupOf('g1'), created.data.group.id);
+    assert.equal(await groupOf('g2'), created.data.group.id);
+
+    const existing = await harness.api('/api/competitions/batch-paas-v2', { body: { tasks: [task('g3')], group: { id: created.data.group.id } } });
+    assert.equal(existing.status, 200, existing.text);
+    assert.equal(await groupOf('g3'), created.data.group.id);
+
+    const plain = await harness.api('/api/competitions/batch-paas-v2', { body: { tasks: [task('g4')] } });
+    assert.equal(plain.data.group, null);
+    assert.equal(await groupOf('g4'), null, 'without a group the task follows its software platform');
+
+    const duplicateName = await harness.api('/api/competitions/batch-paas-v2', { body: { tasks: [task('g5')], group: { title: '物流实务' } } });
+    assert.equal(duplicateName.status, 409);
+    assert.equal((await harness.rows("SELECT id FROM competitions WHERE paas_v2_plug_flag = 'g5'")).length, 0, 'a refused group never imports tasks');
+    const missing = await harness.api('/api/competitions/batch-paas-v2', { body: { tasks: [task('g6')], group: { id: 999999 } } });
+    assert.equal(missing.status, 404);
+    for (const group of [{ title: '' }, { title: 'x'.repeat(51) }, { id: '1' }, []]) {
+        assert.equal((await harness.api('/api/competitions/batch-paas-v2', { body: { tasks: [task('g7')], group } })).status, 400, JSON.stringify(group));
+    }
+    assert.equal((await harness.rows("SELECT id FROM competitions WHERE paas_v2_plug_flag IN ('g6', 'g7')")).length, 0);
+});
+
 test('a student can read platform metadata but cannot mutate cloud platforms or batch-import tasks', async () => {
     await harness.seedUser({ id: 99, username: 'platform-student', role: 'student' });
     const token = await harness.issueToken({ id: 99, username: 'platform-student', role: 'student' });

@@ -16,13 +16,17 @@ export function resetAccountReminder() {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// The deadline only matters while the super administrator has the lock
+// switched on; otherwise the reminder has no due date and never locks.
 export function passwordChangeDue(user, now = Date.now()) {
-    if (!user?.passwordChangeRecommended) return null;
+    if (!user?.passwordChangeRecommended || !user.passwordChangeLockEnabled) return null;
     const due = user.passwordChangeDeadline ? Date.parse(user.passwordChangeDeadline) : NaN;
     return Number.isFinite(due) ? due : now;
 }
 
 export function isPasswordChangeEnforced(user, now = Date.now()) {
+    // The server never locks an impersonation session (the lock is for the owner).
+    if (user?.impersonation) return false;
     if (user?.passwordChangeRecommended && user.passwordChangeEnforced) return true;
     const due = passwordChangeDue(user, now);
     return due !== null && now >= due;

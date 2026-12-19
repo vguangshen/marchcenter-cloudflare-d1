@@ -49,8 +49,14 @@ export function useCompetitionCatalog({ token, currentUser, revealEnabled = true
             setLinksPhase(shouldAnimate ? 'revealing' : 'ready');
         } catch (error) {
             if (error?.name === 'AbortError' || linksRequestRef.current.id !== requestId) return;
-            setLinksLoadError(error.message || '竞赛卡片暂时没有加载成功，请检查网络后重试');
-            setLinksPhase('error');
+            const message = error.message || '竞赛卡片暂时没有加载成功，请检查网络后重试';
+            // A failed background refresh (polls repeat it) keeps the cards already shown.
+            if (animate || !hasLinksRef.current) {
+                setLinksLoadError(message);
+                setLinksPhase('error');
+            } else {
+                console.warn('[cards] background refresh failed:', message);
+            }
         }
     }, [sessionIdentity, token]);
 

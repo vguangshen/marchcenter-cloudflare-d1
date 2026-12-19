@@ -106,12 +106,17 @@ export function attachSsoModuleInitRoutes(router, { resolvePlatformConfig, offic
                 ...officialDependencyOverrides(),
                 moduleInitTimeoutMs: moduleInitTimeoutMs()
             });
-            await pool.query(
-                `INSERT INTO user_class_removals (user_id, competition_id, removed_at)
-                 VALUES (?, ?, CURRENT_TIMESTAMP)
-                 ON CONFLICT(user_id, competition_id) DO UPDATE SET removed_at = CURRENT_TIMESTAMP`,
-                [req.user.id, competitionId]
-            );
+            // Module init wipes every class, account and score on this platform
+            // instance, so no user's "account ready" state for this card is true any more.
+            await pool.batch([
+                [`INSERT INTO user_class_removals (user_id, competition_id, removed_at)
+                  VALUES (?, ?, CURRENT_TIMESTAMP)
+                  ON CONFLICT(user_id, competition_id) DO UPDATE SET removed_at = CURRENT_TIMESTAMP`,
+                [req.user.id, competitionId]],
+                ['DELETE FROM user_platform_account_status WHERE competition_id = ?', [competitionId]],
+                ['DELETE FROM user_competition_expert_student_bindings WHERE competition_id = ?', [competitionId]],
+                ['DELETE FROM user_manual_teacher_credentials WHERE competition_id = ?', [competitionId]]
+            ]);
             return res.json({ success: true, initialized: true });
         } catch (error) {
             console.error('[SSO] 模块初始化失败：', error.message);

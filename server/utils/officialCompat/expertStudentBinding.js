@@ -3,6 +3,8 @@ import { validateConfirmedOfficialBaseUrl } from './officialJumpConfig.js';
 import { buildJavaExpertJumpUrl } from './java/expertJump.js';
 import { buildNetExpertJumpUrl } from './net/expertJump.js';
 
+const EXPERT_TICKET_TIMEOUT_MS = 20_000;
+
 export function buildExpertStudentBindingUrl(method, baseUrl, config, expertName, studentAccountName) {
     if (method === 'java') {
         return buildJavaExpertJumpUrl(baseUrl, studentAccountName, expertName);
@@ -36,9 +38,11 @@ export async function resolveNetExpertTicket({
         allowHttp: config.allowHttp === true,
         fetchImplementation
     });
+    // Bounded: the caller holds the evaluator lock while this runs.
     const response = await safeFetch(endpoint.toString(), {
         method: 'GET',
-        headers: { Accept: 'application/json' }
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(EXPERT_TICKET_TIMEOUT_MS)
     });
     const raw = await response.text();
     let result;

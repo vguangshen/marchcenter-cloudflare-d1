@@ -320,6 +320,11 @@ export function createBaseSoapAdapter(options) {
             groupID: ''
         });
         const group = parseGroupExistence(groupResponse);
+        // A failed lookup (credentials, token, outage) is not "already gone":
+        // hand its result back so the caller reports the platform failure.
+        if (group.status === 'failure') {
+            return Object.freeze({ deleted: false, groupID: null, result: group.result });
+        }
         if (!group.exists) {
             // 班级已不存在视为幂等成功，不产生远端调用。
             return Object.freeze({ deleted: false, groupID: null, result: null });

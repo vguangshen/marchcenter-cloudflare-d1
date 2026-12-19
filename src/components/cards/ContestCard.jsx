@@ -10,6 +10,7 @@ import { THEMES } from '../../constants/themes';
 import { normalizeCardStyle } from '../../constants/cardStyles';
 import { SYSTEM_ICONS } from '../../constants/icons';
 import { confirmAction } from '../../utils/uiFeedback';
+import { effectiveAccessWindow } from '../../utils/permissionTime';
 import { ConnectorLine, StepItem, STEP_HEIGHT, TOTAL_ITEM_HEIGHT } from './CompetitionLaunchProgress';
 import ClassActionOverlay from './ClassActionOverlay';
 import CardStyleDecor from './CardStyleDecor';
@@ -398,10 +399,8 @@ const ContestCard = ({
         }
     }, [isClassRemoved, deleteArmed]);
 
-    const finalUnlockTime = overrideTime?.unlockTime ?? link.unlockTime;
-    const finalLockTime = overrideTime?.lockTime ?? link.lockTime;
-    const unlockDate = finalUnlockTime ? new Date(finalUnlockTime) : null;
-    const lockDate = finalLockTime ? new Date(finalLockTime) : null;
+    // Same window the server enforces (card and personal rule combined, UTC-stored times).
+    const { unlockDate, lockDate } = effectiveAccessWindow(link, overrideTime);
     const isPending = unlockDate && now < unlockDate;
     const isEnded = lockDate && now > lockDate;
     const isLocked = isPending || isEnded;
