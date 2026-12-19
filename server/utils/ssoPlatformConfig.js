@@ -69,8 +69,9 @@ export async function resolvePlatformConfig({ configId, method, classType }, con
         if (method === 'paasV2' && config.method !== 'paasV2') {
             throw Object.assign(new Error('该智能体任务绑定了无效的免密配置'), { status: 409 });
         }
+        // Archived test configs (canaryOnly) are never used for launches.
         if (config.canaryOnly === true) {
-            const error = new Error('专用 canary 配置不能通过普通 SSO 路由执行');
+            const error = new Error('该免密配置为已归档的测试配置，不能用于启动');
             error.status = 403;
             throw error;
         }
@@ -81,8 +82,6 @@ export async function resolvePlatformConfig({ configId, method, classType }, con
         throw error;
     }
 
-    delete config.adapterMode;
-    delete config.instanceVariant;
     const storedEffectiveConfig = { ...config, baseUrl: config.baseUrl || record?.base_url || '' };
     const effectiveConfig = context && Object.prototype.hasOwnProperty.call(context, 'cardUrl')
         ? mapCardAddressToOfficialConfig(storedEffectiveConfig, context.cardUrl)

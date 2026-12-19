@@ -89,7 +89,7 @@ test('agent task scores refresh, persist per user and clear after reset', async 
         harness.platform.queueJava('GetTaskState', [
             success({ finish: 3 }),
             success(JSON.stringify({ finish: 1 })),
-            { code: '50000', message: 'mock-error-body' },
+            { code: '50000', message: 'mock-error-body token=mock-token' },
             success({ finish: 1 })
         ]);
         harness.platform.queueJava('GetTrainingScore', [
@@ -138,7 +138,20 @@ test('agent task scores refresh, persist per user and clear after reset', async 
         assert.deepEqual(await listResult(), completed.data);
         const failure = await query();
         assert.equal(failure.status, 502);
-        assert.doesNotMatch(failure.text, /mock-error-body/);
+        // The issuer's reason is shown with credential-looking values masked;
+        // the full answer (platformDetail) stays in the server log.
+        assert.equal(failure.data.cause, 'platform_rejected');
+        assert.equal(failure.data.side, 'platform');
+        assert.match(failure.data.error, /^成绩暂时无法查询：mock-error-body token=\[已隐藏\]/);
+        assert.doesNotMatch(failure.text, /mock-token|platformDetail/);
+        // The super-admin log gets the specific title and the platform's full words.
+        let logged;
+        for (let attempt = 0; attempt < 50 && !logged; attempt += 1) {
+            [logged] = await harness.rows("SELECT message, details FROM system_logs WHERE source = 'POST /api/paas-v2/result'");
+            if (!logged) await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        assert.equal(logged?.message, '竞赛平台拒绝请求');
+        assert.match(JSON.parse(logged.details).failure.platformDetail, /mock-error-body token=mock-token/);
         assert.deepEqual(await listResult(), completed.data);
 
         const zero = await query();
@@ -147,7 +160,10 @@ test('agent task scores refresh, persist per user and clear after reset', async 
 
         const resetTask = () => harness.api('/api/paas-v2/reset', { body: { competitionId } });
         const unsuccessfulReset = await resetTask();
-        assert.ok(unsuccessfulReset.status >= 400);
+        assert.equal(unsuccessfulReset.status, 502);
+        assert.equal(unsuccessfulReset.data.cause, 'platform_rejected');
+        assert.equal(unsuccessfulReset.data.side, 'platform');
+        assert.match(unsuccessfulReset.data.error, /^重置智能体任务失败：竞赛平台拒绝了请求，没有说明原因/);
         assert.deepEqual(await listResult(), zero.data);
         const reset = await resetTask();
         assert.equal(reset.status, 200, reset.text);
@@ -244,4 +260,28 @@ test('a grading task gets a planned next check, early automatic checks skip the 
     } finally {
         await harness.dispose();
     }
+});
+
+test('a catalog module refresh says whose side failed and why', async () => {
+    const harness = await createProductionHarness({ bindings: { DAYU_COVER_USERNAME: '', DAYU_COVER_PASSWORD: '' } });
+    try {
+        let answer = () => new Response('', { status: 503 });
+        harness.platform.fetch = async () => answer();
+        const refresh = () => harness.api('/api/paas-v2/catalog/modules/refresh', { body: { softwareUnique: 'dzswcjrh' } });
+        const broken = await refresh();
+        assert.equal(broken.status, 502, broken.text);
+        assert.equal(broken.data.cause, 'platform_error');
+        assert.equal(broken.data.side, 'platform');
+        assert.match(broken.data.error, /^云端任务目录读取失败，已保留现有分类。竞赛平台服务器出错了（HTTP 503）/);
+
+        answer = () => Response.json({ code: 1, msg: '软件标识已停用 secret=fixture-secret' });
+        const refused = await refresh();
+        assert.equal(refused.status, 502, refused.text);
+        assert.equal(refused.data.cause, 'platform_rejected');
+        assert.match(refused.data.error, /^云端任务目录读取失败，已保留现有分类：软件标识已停用 secret=\[已隐藏\]/);
+        assert.doesNotMatch(refused.text, /fixture-secret/);
+
+        answer = () => Response.json({ code: 0, data: null });
+        assert.equal((await refresh()).status, 404, 'an unknown software stays a 404');
+    } finally { await harness.dispose(); }
 });

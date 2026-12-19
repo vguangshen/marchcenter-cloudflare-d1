@@ -32,6 +32,12 @@ function endpoint(fallback, handler) {
         try {
             await handler(req, res);
         } catch (error) {
+            const failure = error.platformFailure;
+            if (failure) {
+                // The full platform answer is for the system log only.
+                req.systemLog = { message: failure.title, details: { failure } };
+                return res.status(error.status).json({ error: error.message, cause: failure.cause, side: failure.side });
+            }
             if ([502, 504].includes(error.status) || (error.status >= 400 && error.status < 500)) {
                 return res.status(error.status).json({ error: error.message });
             }

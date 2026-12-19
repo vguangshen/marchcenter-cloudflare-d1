@@ -76,7 +76,7 @@ router.post('/:id/email-correction', authMiddleware, userManagerOnly, emailEndpo
           SELECT ?, actor.id, u.id, u.email FROM users u JOIN users actor ON actor.id = ?
           WHERE u.id = ? AND u.email = ? AND actor.is_disabled = 0 AND actor.id <> u.id AND
           ((actor.role = 'super_admin' AND u.role <> 'super_admin') OR
-           (actor.role = 'admin' AND u.role IN ('teacher','student','user') AND ${GROUP_OWNER_SQL} = actor.id))`,
+           (actor.role = 'admin' AND u.role IN ('teacher','student') AND ${GROUP_OWNER_SQL} = actor.id))`,
         [correctionId, admin.id, target.id, address]],
         [`UPDATE users SET email = NULL, session_revoke_at = ?, session_revoke_before = ?
           WHERE id = ? AND EXISTS (SELECT 1 FROM account_email_corrections WHERE id = ?)`,
@@ -130,14 +130,14 @@ function userPageParams(query) {
 }
 
 // Teachers and students whose group belongs to administrator `?`.
-const IN_ADMIN_GROUP_SQL = "(u.role IN ('teacher', 'student', 'user') AND u.class_id IN (SELECT id FROM classes WHERE created_by = ?))";
+const IN_ADMIN_GROUP_SQL = "(u.role IN ('teacher', 'student') AND u.class_id IN (SELECT id FROM classes WHERE created_by = ?))";
 // Teachers and students not in any administrator's group.
-const DIRECT_GROUP_SQL = `(u.role IN ('teacher', 'student', 'user') AND NOT EXISTS (
+const DIRECT_GROUP_SQL = `(u.role IN ('teacher', 'student') AND NOT EXISTS (
     SELECT 1 FROM classes owner_class JOIN users owner ON owner.id = owner_class.created_by
     WHERE owner_class.id = u.class_id AND owner.role = 'admin') AND NOT EXISTS (
     SELECT 1 FROM classes custom_class WHERE custom_class.id = u.class_id AND custom_class.group_id IS NOT NULL))`;
 // Teachers and students in standalone group `?` (a group not tied to any administrator account).
-const IN_CUSTOM_GROUP_SQL = "(u.role IN ('teacher', 'student', 'user') AND u.class_id IN (SELECT id FROM classes WHERE group_id = ?))";
+const IN_CUSTOM_GROUP_SQL = "(u.role IN ('teacher', 'student') AND u.class_id IN (SELECT id FROM classes WHERE group_id = ?))";
 
 /** Standalone group references look like "g12"; anything else is not one. */
 function customGroupRef(value) {
@@ -151,7 +151,7 @@ function customGroupRef(value) {
  */
 function userVisibility(actor, group) {
     if (actor.role === ROLES.TEACHER) {
-        return { sql: "(u.id = ? OR (u.role IN ('student', 'user') AND u.class_id = ?))", params: [actor.id, actor.class_id] };
+        return { sql: "(u.id = ? OR (u.role = 'student' AND u.class_id = ?))", params: [actor.id, actor.class_id] };
     }
     if (actor.role === ROLES.ADMIN) {
         return { sql: `(u.id = ? OR ${IN_ADMIN_GROUP_SQL})`, params: [actor.id, actor.id] };
@@ -465,7 +465,7 @@ async function readUserGroups(visibility, search, { pageSize, offset }, actor) {
         ), members AS (
             SELECT account.id, COALESCE(teacher.id, account.id) AS rootId, account.matched, account.disabled, account.online
             FROM visible account
-            LEFT JOIN classes owned ON owned.id = account.class_id AND account.role IN ('student', 'user')
+            LEFT JOIN classes owned ON owned.id = account.class_id AND account.role = 'student'
             LEFT JOIN visible teacher ON teacher.id = owned.teacher_user_id AND teacher.role = 'teacher'
         ), groups AS (
             SELECT rootId, COUNT(*) - 1 AS studentCount, SUM(matched) AS matches,
@@ -498,7 +498,7 @@ async function readUserPage(visibility, search, { pageSize, offset }, query, act
         const teacherId = Number(query.teacherId);
         if (!Number.isSafeInteger(teacherId) || teacherId <= 0) throw httpError('无效的教师账号');
         if (actor.role === ROLES.TEACHER && teacherId !== Number(actor.id)) throw httpError('不能查看其他教师的学生', 403);
-        conditions.push("u.role IN ('student', 'user') AND c.teacher_user_id = ?");
+        conditions.push("u.role = 'student' AND c.teacher_user_id = ?");
         params.push(teacherId);
     }
     // The filtered directory and the lightweight select-all request must page
@@ -515,11 +515,10 @@ async function readUserPage(visibility, search, { pageSize, offset }, query, act
         params.push(query.status === 'disabled' ? 1 : 0);
     }
     if (query.role !== undefined && query.role !== '') {
-        // A comma-separated list of roles; legacy 'user' accounts count as students.
+        // A comma-separated list of roles.
         const requested = String(query.role).split(',');
-        if (!requested.every(role => role === 'user' || Object.values(ROLES).includes(role))) throw httpError('无效的身份筛选');
-        const roles = requested.map(normalizeRole);
-        const stored = [...new Set(roles.flatMap(role => role === ROLES.STUDENT ? [role, 'user'] : [role]))];
+        if (!requested.every(role => Object.values(ROLES).includes(role))) throw httpError('无效的身份筛选');
+        const stored = [...new Set(requested)];
         conditions.push(`u.role IN (SELECT value FROM json_each(?))`);
         params.push(jsonList(stored));
     }
@@ -607,7 +606,7 @@ router.get("/classes", authMiddleware, userManagerOnly, async (req, res) => {
                     u.username AS teacherUsername, COUNT(s.id) AS studentCount
              FROM classes c
              JOIN users u ON u.id = c.teacher_user_id
-             LEFT JOIN users s ON s.class_id = c.id AND s.role IN ('student', 'user')
+             LEFT JOIN users s ON s.class_id = c.id AND s.role = 'student'
              ${where}
              GROUP BY c.id, c.name, c.teacher_user_id, c.created_by, c.group_id, u.username
              ORDER BY c.name`,
@@ -627,18 +626,18 @@ router.get('/groups', authMiddleware, userManagerOnly, async (req, res) => {
         if (actor.role === ROLES.TEACHER) throw httpError('教师账号没有用户组', 403);
         const superAdmin = actor.role === ROLES.SUPER_ADMIN;
         const counts = `SUM(CASE WHEN u.role = 'teacher' THEN 1 ELSE 0 END) AS teacherCount,
-                        SUM(CASE WHEN u.role IN ('student', 'user') THEN 1 ELSE 0 END) AS studentCount`;
+                        SUM(CASE WHEN u.role = 'student' THEN 1 ELSE 0 END) AS studentCount`;
         const [[admins], [owned], [direct], [customGroups], [customCounts]] = await Promise.all([
             pool.query(`SELECT id, username, email, is_disabled, group_name FROM users WHERE role = 'admin' ${superAdmin ? '' : 'AND id = ?'}
                         ORDER BY username COLLATE NOCASE, id`, superAdmin ? [] : [actor.id]),
             pool.query(`SELECT owner_class.created_by AS ownerId, ${counts}
                         FROM users u JOIN classes owner_class ON owner_class.id = u.class_id
-                        WHERE u.role IN ('teacher', 'student', 'user') GROUP BY owner_class.created_by`),
+                        WHERE u.role IN ('teacher', 'student') GROUP BY owner_class.created_by`),
             superAdmin ? pool.query(`SELECT ${counts} FROM users u WHERE ${DIRECT_GROUP_SQL}`) : Promise.resolve([[]]),
             superAdmin ? pool.query('SELECT id, name FROM user_groups ORDER BY name COLLATE NOCASE, id') : Promise.resolve([[]]),
             superAdmin ? pool.query(`SELECT owner_class.group_id AS groupId, ${counts}
                         FROM users u JOIN classes owner_class ON owner_class.id = u.class_id
-                        WHERE u.role IN ('teacher', 'student', 'user') AND owner_class.group_id IS NOT NULL
+                        WHERE u.role IN ('teacher', 'student') AND owner_class.group_id IS NOT NULL
                         GROUP BY owner_class.group_id`) : Promise.resolve([[]])
         ]);
         const byCustom = new Map(customCounts.map(row => [Number(row.groupId), row]));
@@ -976,7 +975,7 @@ async function findOccupiedTeacher(teacherIds) {
     const [[teacher]] = await pool.query(
         `SELECT t.username FROM users t JOIN classes c ON c.teacher_user_id = t.id
          WHERE t.id IN (SELECT value FROM json_each(?))
-           AND EXISTS (SELECT 1 FROM users s WHERE s.class_id = c.id AND s.role IN ('student', 'user'))
+           AND EXISTS (SELECT 1 FROM users s WHERE s.class_id = c.id AND s.role = 'student')
          ORDER BY t.id LIMIT 1`,
         [jsonList(teacherIds)]
     );

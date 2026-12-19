@@ -134,7 +134,8 @@ function LogEntry({ entry, expanded, onToggle, onResolve, resolving, disabled })
                             </div>
                         )}
                         {failure?.message && <div className="flex gap-2 sm:col-span-2"><dt className="shrink-0 text-slate-400">用户看到</dt><dd className="min-w-0 break-words">{failure.message}</dd></div>}
-                        {failure?.platformMessage && <div className="flex gap-2 sm:col-span-2"><dt className="shrink-0 text-slate-400">平台原话</dt><dd className="min-w-0 break-words">{failure.platformMessage}</dd></div>}
+                        {failure?.platformDetail && <div className="flex gap-2 sm:col-span-2"><dt className="shrink-0 text-slate-400">平台原文</dt><dd className="min-w-0 whitespace-pre-wrap break-all">{String(failure.platformDetail)}</dd></div>}
+                        {failure?.platformMessage && failure.platformMessage !== failure.platformDetail && <div className="flex gap-2 sm:col-span-2"><dt className="shrink-0 text-slate-400">平台原话</dt><dd className="min-w-0 break-words">{failure.platformMessage}</dd></div>}
                         {failure?.targetHost && <div className="flex min-w-0 gap-2"><dt className="shrink-0 text-slate-400">平台地址</dt><dd className="min-w-0 truncate font-mono">{failure.targetHost}</dd></div>}
                         {failure?.code && <div className="flex min-w-0 gap-2"><dt className="shrink-0 text-slate-400">错误代码</dt><dd className="min-w-0 truncate font-mono">{failure.code}</dd></div>}
                         {entry.resolvedAt && <div className="flex gap-2 sm:col-span-2"><dt className="shrink-0 text-slate-400">处理</dt><dd>{entry.resolvedBy} · {formatLogTime(entry.resolvedAt)}</dd></div>}

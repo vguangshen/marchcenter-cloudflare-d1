@@ -28,7 +28,7 @@ export default function UserAccountRow({ user, currentUser, classes, onLocation,
     const [actionsOpen, setActionsOpen] = useState(false);
     const actionsId = useId();
     const role = ROLE_META[user.role] || ROLE_META.student;
-    const isStudent = user.role === 'student' || user.role === 'user';
+    const isStudent = user.role === 'student';
     const isSelf = Number(currentUser?.id) === Number(user.id);
     const canManage = canManageUser(currentUser, user);
     const canAssignClass = isStudent && ['super_admin', 'admin'].includes(currentUser?.role) && classes?.length > 0;

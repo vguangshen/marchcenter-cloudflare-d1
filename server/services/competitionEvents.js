@@ -4,6 +4,7 @@ import { assertCompetitionAccess, readAccessibleCompetitionIds } from '../utils/
 import { ACCOUNT_CAPABLE_METHODS } from '../utils/competitionMaintenance.js';
 import { competitionName, platformNames, COMPETITION_STUDENT_SUFFIX, isNamedCompetitionStudentAccount } from '../utils/competitionStudentAccounts.js';
 import { withD1Lock } from '../utils/d1Lock.js';
+import { describePlatformFailure } from '../utils/officialCompat/failureCause.js';
 import { validateOfficialDirectUrl } from '../utils/officialCompat/officialJumpConfig.js';
 import { executePlatformCompetitionEntry, preparePlatformCompetition } from '../utils/platformJumpDispatcher.js';
 import { createRequestDeadline } from '../utils/requestDeadline.js';
@@ -81,19 +82,28 @@ function competitionError(status, message) {
     return Object.assign(new Error(message), { status });
 }
 
+// What a failed preparation tells the manager: the step, whose side failed
+// and the platform's own reason. `failure` is log-only (platformDetail).
 function describePreparationFailure(row, error, startedAt) {
-    const operation = error?.operationName || error?.details?.operationName;
+    const described = describePlatformFailure(error);
+    const operation = error?.operationName || error?.details?.operationName || described?.operationName;
     const step = PREPARATION_STEPS.get(operation);
     const resultCode = Number.isSafeInteger(error?.details?.resultCode) ? error.details.resultCode : null;
-    const code = /^OFFICIAL_[A-Z0-9_]{1,72}$/.test(error?.code || '') ? error.code : null;
+    const failure = described?.cause === 'platform_unknown' ? null : described;
     console.warn('[competition-events] preparation failed', {
         eventId: row.id, competitionId: row.competition_id, method: isolatedMethod(row),
-        operation: step ? operation : null, resultCode, code, elapsedMs: Date.now() - startedAt
+        operation: operation || null, resultCode, code: described?.code || error?.code || null,
+        elapsedMs: Date.now() - startedAt, ...(described ? { failure: described } : { message: error?.message })
     });
-    if (operation === 'VerifyCompetitionStudentGroup') return '平台已有同名学生账号，无法确认它属于本场竞赛班级';
-    if (!step) return '平台未能完成竞赛班级或账号准备，可从竞赛记录重试';
+    const reply = (message, status = 502) => ({ message, status, failure });
+    if (operation === 'VerifyCompetitionStudentGroup') return reply('平台已有同名学生账号，无法确认它属于本场竞赛班级');
     const resultHint = resultCode === null ? '' : `（平台返回码 ${resultCode}）`;
-    return `竞赛平台未确认「${step}」成功${resultHint}，可从竞赛记录重试`;
+    const reason = failure?.platformMessage ? `：${failure.platformMessage}。` : '，';
+    if (failure && failure.cause !== 'platform_rejected') {
+        return reply(`${step ? `「${step}」未完成：` : ''}${failure.message}`, Math.max(failure.status, 502));
+    }
+    if (!step) return reply(`平台未能完成竞赛班级或账号准备${resultHint}${reason}可从竞赛记录重试`);
+    return reply(`竞赛平台未确认「${step}」成功${resultHint}${reason}可从竞赛记录重试`);
 }
 
 function isolatedMethod(card) {
@@ -511,12 +521,14 @@ export async function prepareCompetitionEvent(user, eventId, requestSignal) {
                       )`, [startsAt, expiresAt, eventId, row.card_binding]);
                 if (!updated.affectedRows) throw competitionError(409, '竞赛名单或状态已更新，请重新查看竞赛记录');
             } catch (error) {
-                const failure = describePreparationFailure(row, error, now);
+                const outcome = describePreparationFailure(row, error, now);
                 await pool.query(`UPDATE competition_events SET preparation_failed_at = ?
                     WHERE id = ? AND opened_at IS NULL AND closed_at IS NULL`, [Date.now(), eventId]);
                 if (deadline.signal.aborted && deadline.signal.reason?.status === 504) throw deadline.signal.reason;
-                if ([400, 403, 409, 504].includes(error?.status)) throw error;
-                throw competitionError(502, failure);
+                if ([400, 403, 409].includes(error?.status)) throw error;
+                if (error?.status === 504 && !outcome.failure) throw error;
+                throw Object.assign(competitionError(outcome.status, outcome.message),
+                    outcome.failure ? { platformFailure: outcome.failure } : {});
             }
             return (await readManagedCompetitionEvents(user, { eventId }))[0];
         }, { waitMs: 5_000, leaseMs: 120_000, signal: deadline.signal });

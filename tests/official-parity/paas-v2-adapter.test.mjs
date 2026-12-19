@@ -10,6 +10,7 @@ import {
     createOfficialTokenStore,
     PAAS_V2_TOKEN_TTL_MS
 } from '../../server/utils/officialCompat/tokenStore.js';
+import { describePlatformFailure } from '../../server/utils/officialCompat/failureCause.js';
 
 function createTestKeyPair() {
     return crypto.generateKeyPairSync('rsa', {
@@ -172,21 +173,23 @@ test('paasV2 uses only a complete temporary key pair', async () => {
     }
 });
 
-test('paasV2 does not cache an unsuccessful HTTP response or expose its body', async () => {
+test('paasV2 does not cache an unsuccessful HTTP response and keeps its body without the token', async () => {
     const { publicKey } = createTestKeyPair();
     let requests = 0;
     const adapter = createPaasV2Adapter({
         config: createTestConfig(publicKey),
         tokenStore: createOfficialTokenStore(),
         fetchImplementation: async () => ++requests === 1
-            ? Response.json({ code: '10000', data: 'must-not-escape' }, { status: 503 })
+            ? Response.json({ code: '10000', message: '网关维护中', data: 'must-not-escape' }, { status: 503 })
             : Response.json({ code: '10000', data: 'good-token' })
     });
     const context = { user: { id: 1 } };
     await assert.rejects(() => adapter.buildJumpForm({}, context), error => {
         assert.equal(error.code, 'PAAS_V2_TOKEN_HTTP_FAILURE');
         assert.equal(error.details.httpStatus, 503);
-        assert.equal(error.raw, null);
+        assert.equal(error.status, 502);
+        assert.equal(error.raw, '{"code":"10000","message":"网关维护中"}');
+        assert.doesNotMatch(JSON.stringify(error), /must-not-escape/);
         return true;
     });
     assert.equal((await adapter.buildJumpForm({}, context)).fields.platformToken, 'good-token');
@@ -304,7 +307,7 @@ test('paasV2 preserves zero and keeps ungraded results distinct from a score', a
     }
 });
 
-test('paasV2 task score lookup requires an authenticated account and sanitizes issuer failures', async () => {
+test('paasV2 task score lookup requires an authenticated account and reports issuer reasons', async () => {
     const { publicKey } = createTestKeyPair();
     let requests = 0;
     const adapter = createPaasV2Adapter({
@@ -312,7 +315,7 @@ test('paasV2 task score lookup requires an authenticated account and sanitizes i
         fetchImplementation: async (url) => {
             requests++;
             if (url.endsWith('/GetTokenInfo')) return Response.json({ code: 10000, data: 'mock-token' });
-            return Response.json({ code: 10010, message: 'synthetic-issuer-data' });
+            return Response.json({ code: 10010, message: 'synthetic-issuer-data', data: 'mock-token' });
         }
     });
     const parameters = { plugFlag: 'fixture-task' };
@@ -321,8 +324,60 @@ test('paasV2 task score lookup requires an authenticated account and sanitizes i
     await assert.rejects(() => adapter.getTaskResult(parameters, { user: { id: 2 } }), error => {
         assert.equal(error.code, 'PAAS_V2_TASK_RESULT_FAILURE');
         assert.equal(error.stage, 'GetTaskState');
-        assert.equal(error.raw, null);
-        assert.ok(!JSON.stringify(error).includes('synthetic-issuer-data'));
+        assert.equal(error.status, 502);
+        assert.equal(error.details.resultCode, 10010);
+        assert.equal(error.details.resultMessage, 'synthetic-issuer-data');
+        const failure = describePlatformFailure(error);
+        assert.equal(failure.cause, 'platform_rejected');
+        assert.equal(failure.status, 502);
+        assert.equal(failure.platformMessage, 'synthetic-issuer-data');
+        assert.equal(failure.platformDetail, 'synthetic-issuer-data');
+        assert.doesNotMatch(JSON.stringify({ error, raw: error.raw, failure }), /mock-token/);
+        return true;
+    });
+});
+
+test('paasV2 token refusals carry the issuer reason but never the token', async () => {
+    const { publicKey } = createTestKeyPair();
+    const adapter = createPaasV2Adapter({
+        config: createTestConfig(publicKey),
+        fetchImplementation: async () => Response.json({ code: 10002, message: '公钥不匹配', data: 'leaked-token' })
+    });
+    await assert.rejects(() => adapter.buildJumpForm({}, { user: { id: 3 } }), error => {
+        assert.equal(error.code, 'PAAS_V2_TOKEN_RESULT_FAILURE');
+        assert.equal(error.status, 502);
+        assert.equal(error.raw, '{"code":10002,"message":"公钥不匹配"}');
+        const failure = describePlatformFailure(error);
+        assert.equal(failure.cause, 'platform_credentials');
+        assert.equal(failure.platformMessage, '公钥不匹配');
+        assert.doesNotMatch(JSON.stringify({ error, raw: error.raw, failure }), /leaked-token/);
+        return true;
+    });
+});
+
+test('paasV2 reset refusals and unreadable replies are the platform side', async () => {
+    const { publicKey } = createTestKeyPair();
+    const reset = createPaasV2Adapter({
+        config: createTestConfig(publicKey),
+        fetchImplementation: async url => (url.endsWith('/GetTokenInfo')
+            ? Response.json({ code: 10000, data: 'mock-token' })
+            : Response.json({ code: 10020, message: '任务不可重置' }))
+    });
+    await assert.rejects(() => reset.resetTaskData({ plugFlag: 'fixture-task' }), error => {
+        assert.equal(error.code, 'PAAS_V2_RESET_RESULT_FAILURE');
+        assert.equal(error.status, 502);
+        assert.equal(describePlatformFailure(error).platformMessage, '任务不可重置');
+        return true;
+    });
+    const broken = createPaasV2Adapter({
+        config: createTestConfig(publicKey),
+        fetchImplementation: async () => new Response('<html>oops</html>', { status: 200 })
+    });
+    await assert.rejects(() => broken.buildJumpForm({}, {}), error => {
+        assert.equal(error.code, 'PAAS_V2_RESPONSE_JSON_ERROR');
+        assert.equal(error.status, 502);
+        assert.equal(error.raw, '<html>oops</html>');
+        assert.equal(describePlatformFailure(error).platformDetail, '<html>oops</html>');
         return true;
     });
 });

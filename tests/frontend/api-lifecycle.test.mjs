@@ -94,6 +94,33 @@ test('invalid success JSON is rejected while upstream error messages remain comp
     await assert.rejects(api.get('/failure', { retry: 0 }), { message: 'upstream failed', status: 503, code: 'upstream_failure' });
 });
 
+test('a non-JSON 5xx page names the MCGo server, not the user network or the caller fallback', async () => {
+    for (const status of [500, 502, 503]) {
+        globalThis.fetch = async () => new Response('<html>Error 1101</html>', { status, headers: { 'Content-Type': 'text/html' } });
+        await assert.rejects(api.get('/page', { retry: 0, fallback: '加载失败' }), {
+            status, code: 'server_error_page',
+            message: `MCGo 服务器暂时出错（HTTP ${status}）。这不是你的网络问题，请稍后重试`
+        });
+        await assert.rejects(api.blob('/file', { method: 'POST', fallback: '备份失败' }), { status, code: 'server_error_page' });
+    }
+    // A non-JSON 4xx keeps the caller fallback.
+    globalThis.fetch = async () => new Response('nope', { status: 404, headers: { 'Content-Type': 'text/plain' } });
+    await assert.rejects(api.get('/missing', { retry: 0, fallback: '加载失败' }), { status: 404, message: '加载失败', code: '' });
+});
+
+test('an internal error carries a short request reference the user can report', async () => {
+    globalThis.fetch = async () => Response.json({
+        error: '服务器内部错误', code: 'internal_error', requestId: '0123abcd-ef45-6789-abcd-ef0123456789'
+    }, { status: 500 });
+    await assert.rejects(api.get('/boom', { retry: 0 }), {
+        message: '服务器内部错误（编号 0123abcd）', code: 'internal_error',
+        requestId: '0123abcd-ef45-6789-abcd-ef0123456789'
+    });
+    // Other JSON errors are unchanged, even with a request id.
+    globalThis.fetch = async () => Response.json({ error: '平台拒绝', code: 'platform_rejected', requestId: 'r1' }, { status: 502 });
+    await assert.rejects(api.get('/other', { retry: 0 }), { message: '平台拒绝', code: 'platform_rejected' });
+});
+
 test('stream timeout and caller cancellation remain active while reading events', { timeout: 2000 }, async () => {
     let observed = stallBody('text/event-stream', 'event: progress\ndata: {"phase":"loading"}\n\n');
     const events = [];

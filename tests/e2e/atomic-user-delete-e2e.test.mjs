@@ -141,13 +141,12 @@ test('batch deletion retains self, hierarchy, teacher-class and occupied-class r
     assert.equal(await rangeCount('users', 'id', otherStudent, otherStudent), 1);
 });
 
-test('legacy students protect their teacher from single and batch deletion until the class is empty', async () => {
+test('students protect their teacher from single and batch deletion until the class is empty', async () => {
     const teacherId = 6000;
     await harness.seedUser({ id: teacherId, username: 'legacy-class-owner', role: 'teacher' });
     await harness.run("INSERT INTO classes (id, name, teacher_user_id) VALUES (?, 'Legacy class', ?)", teacherId, teacherId);
     await harness.run('UPDATE users SET class_id = ? WHERE id = ?', teacherId, teacherId);
     const [studentId] = await seedStudents(6001, 1, teacherId);
-    await harness.run("UPDATE users SET role = 'user' WHERE id = ?", studentId);
     const previousRevision = await revision();
 
     const single = await harness.api(`/api/users/${teacherId}`, { method: 'DELETE' });

@@ -9,7 +9,7 @@ test('the directory pages teachers once, searches their students and preserves c
             (2, 'teacher-a', 'teacher', 'placeholder', 20),
             (3, 'teacher-b', 'teacher', 'placeholder', 30),
             (4, 'new-student', 'student', 'placeholder', 20),
-            (5, 'legacy-student', 'user', 'placeholder', 20),
+            (5, 'legacy-student', 'student', 'placeholder', 20),
             (6, 'no-class', 'student', 'placeholder', NULL),
             (7, 'no-teacher', 'student', 'placeholder', 40),
             (8, 'peer-super-account', 'super_admin', 'placeholder', NULL)`);

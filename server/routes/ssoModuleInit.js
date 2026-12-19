@@ -3,6 +3,7 @@ import pool from '../config/db.js';
 import { getEnv } from '../config/runtime.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { assertCompetitionAccess } from '../utils/accessControl.js';
+import { describePlatformFailure } from '../utils/officialCompat/failureCause.js';
 import { initializePlatformModule } from '../utils/platformJumpDispatcher.js';
 import { normalizeRole, ROLES } from '../utils/roleAccess.js';
 
@@ -14,6 +15,37 @@ function moduleInitTimeoutMs() {
     return Number.isFinite(configured) && configured >= 30_000 && configured <= 300_000
         ? configured
         : DEFAULT_MODULE_INIT_TIMEOUT_MS;
+}
+
+// Upstream platform failures (OFFICIAL_* codes) are a bad gateway, not a McGo server error.
+export function platformErrorStatus(error) {
+    for (const value of [error?.status, error?.statusCode]) {
+        if (Number(value) >= 400 && Number(value) < 600) return Number(value);
+    }
+    return String(error?.code || '').startsWith('OFFICIAL_') ? 502 : 500;
+}
+
+/**
+ * The answer for a failed platform action outside the launch flow. A business
+ * 4xx keeps its words; a classified platform failure names its cause and whose
+ * side it is. Launch wording ("这次登录") does not fit these actions, so a
+ * refusal keeps the action's own words plus the platform's reason.
+ * The full description (with platformDetail) goes to the system log only.
+ */
+export function platformFailureReply(req, error, fallback) {
+    const status = platformErrorStatus(error);
+    const own = error?.message || fallback;
+    const described = status >= 500 ? describePlatformFailure(error) : null;
+    if (!described) return { status, body: { error: own } };
+    if (described.cause === 'platform_unknown') {
+        req.systemLog = { details: { failure: described } };
+        return { status, body: { error: own } };
+    }
+    req.systemLog = { message: described.title, details: { failure: described } };
+    const message = described.cause !== 'platform_rejected' ? described.message
+        : `${own}${described.platformMessage ? `：${described.platformMessage}` : '，竞赛平台没有说明原因'}`;
+    // A plain 500 is masked for non-administrators, which would hide the reason.
+    return { status: Math.max(described.status, 502), body: { error: message, cause: described.cause, side: described.side } };
 }
 
 function moduleInitializerOnly(req, res, next) {
@@ -120,10 +152,8 @@ export function attachSsoModuleInitRoutes(router, { resolvePlatformConfig, offic
             return res.json({ success: true, initialized: true });
         } catch (error) {
             console.error('[SSO] 模块初始化失败：', error.message);
-            const status = Number(error.status) >= 400 && Number(error.status) < 600
-                ? Number(error.status)
-                : (String(error.code || '').startsWith('OFFICIAL_') ? 502 : 500);
-            return res.status(status).json({ error: error.message || '模块初始化失败' });
+            const { status, body } = platformFailureReply(req, error, '模块初始化失败');
+            return res.status(status).json(body);
         }
     });
 }

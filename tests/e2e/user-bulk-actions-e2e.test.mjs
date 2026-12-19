@@ -14,7 +14,7 @@ before(async () => {
     harness = await createProductionHarness();
     await harness.run(`INSERT INTO users (id, username, role, password_hash, class_id) VALUES
         (2, 'group-admin', 'admin', 'unused', NULL), (3, 'class-owner', 'teacher', 'unused', 30),
-        (4, 'pupil-a', 'student', 'unused', 30), (5, 'pupil-b', 'user', 'unused', 30),
+        (4, 'pupil-a', 'student', 'unused', 30), (5, 'pupil-b', 'student', 'unused', 30),
         (6, 'other-teacher', 'teacher', 'unused', 60), (7, 'pupil-c', 'student', 'unused', 60),
         (8, 'peer', 'super_admin', 'unused', NULL), (9, 'pupil-d', 'student', 'unused', 30)`);
     await harness.run(`INSERT INTO classes (id, name, teacher_user_id, created_by) VALUES (30, 'First', 3, 2), (60, 'Second', 6, 1)`);

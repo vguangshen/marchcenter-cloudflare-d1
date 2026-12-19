@@ -273,14 +273,22 @@ export const parseApiResponse = async (response, fallback = '请求失败') => {
                 status: response.status, code: 'invalid_response', cause: error
             });
         }
+        // A 5xx page that is not our JSON (Cloudflare error page, Worker
+        // crash) is still the server's side, not the user's network.
+        if (response.status >= 500) {
+            throw new ApiError(`MCGo 服务器暂时出错（HTTP ${response.status}）。这不是你的网络问题，请稍后重试`, {
+                status: response.status, code: 'server_error_page', cause: error
+            });
+        }
         data = {};
     }
     if (!response.ok) {
-        throw new ApiError(data.error || data.message || fallback, {
-            status: response.status,
-            code: data.code || '',
-            requestId: data.requestId || ''
-        });
+        const body = data && typeof data === 'object' ? data : {};
+        const requestId = String(body.requestId || '');
+        let message = body.error || body.message || fallback;
+        // A short reference lets the user report which failure they saw.
+        if (body.code === 'internal_error' && requestId) message = `${message}（编号 ${requestId.slice(0, 8)}）`;
+        throw new ApiError(message, { status: response.status, code: body.code || '', requestId });
     }
     return data;
 };
@@ -320,20 +328,8 @@ export const apiStream = async (input, options = {}, onEvent = () => {}) => {
             timeoutMs: 0,
             signal: requestSignal.signal
         });
-        if (!response.ok) {
-            const serverPage = response.status >= 500
-                && !String(response.headers.get('Content-Type') || '').includes('json');
-            try {
-                return await parseApiResponse(response, fallback);
-            } catch (error) {
-                // A 5xx page that is not our JSON (Cloudflare error page, Worker
-                // crash) is still the server's side, not the user's network.
-                if (!serverPage || !(error instanceof ApiError) || error.code) throw error;
-                throw new ApiError(`MCGo 服务器暂时出错（HTTP ${response.status}）。这不是你的网络问题，请稍后重试`, {
-                    status: response.status, code: 'server_error_page', cause: error
-                });
-            }
-        }
+        // parseApiResponse also turns a non-JSON 5xx page into server_error_page.
+        if (!response.ok) return await parseApiResponse(response, fallback);
         if (!response.body) throw new ApiError('服务器未返回阶段流', { code: 'empty_stream' });
 
         reader = response.body.getReader();

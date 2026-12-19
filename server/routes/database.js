@@ -1,5 +1,5 @@
 import express from '../compat/express.js';
-import pool, { getDatabaseConfig, testDatabaseConfig } from '../config/db.js';
+import pool, { getDatabaseConfig } from '../config/db.js';
 import { authMiddleware, adminOnly } from '../middleware/auth.js';
 import { BRAND_NAME } from '../../src/constants/brand.js';
 
@@ -24,22 +24,6 @@ router.get('/status', authMiddleware, adminOnly, async (_req, res) => {
     } catch (error) {
         res.status(503).json({ connected: false, ...getDatabaseConfig(), error: error.message });
     }
-});
-
-router.post('/test', authMiddleware, adminOnly, async (_req, res) => {
-    try {
-        const result = await testDatabaseConfig();
-        res.json({ success: true, latencyMs: result.latencyMs, version: result.version, databaseName: result.databaseName });
-    } catch (error) {
-        res.status(503).json({ success: false, error: error.message || 'D1 连接测试失败' });
-    }
-});
-
-router.put('/config', authMiddleware, adminOnly, async (_req, res) => {
-    res.status(400).json({
-        success: false,
-        error: 'D1 连接由 wrangler.jsonc 中的 DB binding 管理，网页端不能修改主机、端口或密码'
-    });
 });
 
 function identifier(value) {
@@ -111,6 +95,11 @@ function stagedValue(value, key, append) {
     return `(SELECT COALESCE(group_concat(value, ''), '') FROM (SELECT value FROM ${STAGING_TABLE} WHERE value_key = ${key} ORDER BY part))`;
 }
 
+// Too large for the Worker to build online: a 413 keeps the export hint visible.
+function tooLargeForOnlineBackup(message) {
+    return Object.assign(new Error(message), { status: 413, code: 'backup_too_large' });
+}
+
 router.post('/backup', authMiddleware, adminOnly, async (_req, res) => {
     try {
         const maxBytes = 20 * 1024 * 1024;
@@ -119,7 +108,7 @@ router.post('/backup', authMiddleware, adminOnly, async (_req, res) => {
         const append = chunk => {
             byteLength += byteSize(chunk);
             if (byteLength > maxBytes) {
-                throw new Error('在线数据备份超过 20MB，请使用 npm run db:export:remote 导出完整 D1 数据');
+                throw tooLargeForOnlineBackup('在线数据备份超过 20MB，请使用 npm run db:export:remote 导出完整 D1 数据');
             }
             chunks.push(chunk);
         };
@@ -166,7 +155,7 @@ router.post('/backup', authMiddleware, adminOnly, async (_req, res) => {
                         if (byteSize(`(${literals.join(', ')})`) <= budget) break;
                         const value = row[names[index]];
                         if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
-                            throw new Error(`${tableName}.${names[index]} 的二进制数据过大，请使用 npm run db:export:remote 导出`);
+                            throw tooLargeForOnlineBackup(`${tableName}.${names[index]} 的二进制数据过大，请使用 npm run db:export:remote 导出`);
                         }
                         stagedValues += 1;
                         literals[index] = stagedValue(value, stagedValues, append);
@@ -192,7 +181,9 @@ router.post('/backup', authMiddleware, adminOnly, async (_req, res) => {
         res.setHeader('Cache-Control', 'no-store');
         res.send(output);
     } catch (error) {
-        if (!res.headersSent) res.status(500).json({ error: error.message || 'D1 数据备份失败' });
+        if (!res.headersSent) {
+            res.status(error.status || 500).json({ error: error.message || 'D1 数据备份失败', ...(error.code ? { code: error.code } : {}) });
+        }
     }
 });
 

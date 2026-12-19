@@ -249,13 +249,10 @@ const SsoManager = ({ configs = [], token, fetchConfigs, onBindingsChange, loadE
             return;
         }
         const parsed = safeParse(target.configData);
-        const parsedConfig = { ...parsed };
-        delete parsedConfig.adapterMode;
-        delete parsedConfig.instanceVariant;
         setConfig({
             ...DEFAULT_CONFIG,
             ...credentialValuesFor(config.method, credentialDefaults),
-            ...parsedConfig,
+            ...parsed,
             method: config.method,
             serviceName: METHODS.find(item => item.id === config.method)?.serviceName || parsed.serviceName,
             // Credential identifiers are visible to administrators. Password fields
@@ -337,7 +334,7 @@ const SsoManager = ({ configs = [], token, fetchConfigs, onBindingsChange, loadE
         setSaving(true);
         try {
             const persistedConfig = { ...config };
-            ['baseUrl', 'teacherLoginPassword', 'adapterMode', 'instanceVariant', 'hasSecrets', 'configuredSecrets']
+            ['baseUrl', 'teacherLoginPassword', 'hasSecrets', 'configuredSecrets']
                 .forEach(key => delete persistedConfig[key]);
             const payload = {
                 name: configName.trim() || `${method.name}配置`,

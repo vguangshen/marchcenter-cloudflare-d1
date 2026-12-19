@@ -1,5 +1,5 @@
 import pool from '../config/db.js';
-import { waitUntil } from '../config/runtime.js';
+import { getEnv, waitUntil } from '../config/runtime.js';
 
 /**
  * Backend error log for the super administrator.
@@ -28,22 +28,52 @@ export const LOG_CATEGORIES = Object.freeze({
 });
 
 const MAX_MESSAGE = 1000;
-const MAX_STRING = 600;
+const MAX_STRING = 2000;
 const MAX_ARRAY = 20;
 const MAX_DEPTH = 4;
-const MAX_DETAILS_BYTES = 8000;
-// Keys whose values must never reach the log.
-const SECRET_KEY = /pass(word)?|secret|token|authori[sz]ation|cookie|credential|cipher|private|signature|api[-_]?key|^key$/i;
+const MAX_DETAILS_BYTES = 16000;
+const MAX_STACK = 2000;
+const MAX_CAUSES = 5;
+// Exact key names (any case) whose values must never reach the log. Matching
+// whole names keeps passRate, bypass, tokenExpiresAt and the like readable.
+const SECRET_KEYS = new Set([
+    'password', 'passwd', 'pwd', 'newpassword', 'oldpassword', 'currentpassword',
+    'secret', 'clientsecret', 'signingsecret', 'secretkey', 'apikey', 'api_key', 'x-api-key',
+    'accesstoken', 'refreshtoken', 'token', 'tokennumber', 'tokenpassword', 'soappassword',
+    'authorization', 'cookie', 'set-cookie', 'privatekey'
+]);
+const isSecretKey = key => SECRET_KEYS.has(String(key).toLowerCase()) || /ciphertext$/i.test(key);
 // Request fields worth keeping; everything else in a request body is dropped.
 const REQUEST_FIELDS = ['competitionId', 'configId', 'method', 'loginRole', 'studentIndex', 'competitionEventId', 'eventId', 'userId'];
 
-const RESOLVED_RETENTION_DAYS = 30;
-const MAX_RETENTION_DAYS = 90;
-const MAX_ROWS = 5000;
+// Retention, overridable through Worker variables.
+const RETENTION_DEFAULTS = Object.freeze({
+    SYSTEM_LOG_RESOLVED_RETENTION_DAYS: 30,
+    SYSTEM_LOG_MAX_RETENTION_DAYS: 90,
+    SYSTEM_LOG_MAX_ROWS: 5000
+});
+
+function retentionSetting(name) {
+    const value = Number(getEnv(name, ''));
+    return Number.isSafeInteger(value) && value > 0 ? value : RETENTION_DEFAULTS[name];
+}
 
 function clip(value, limit) {
     const text = String(value ?? '');
     return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+}
+
+// The chain of causes behind an error, outermost first.
+function causeChain(error) {
+    const chain = [];
+    const seen = new Set([error]);
+    for (let cause = error?.cause; cause != null && chain.length < MAX_CAUSES && !seen.has(cause); cause = cause?.cause) {
+        seen.add(cause);
+        chain.push(typeof cause === 'object'
+            ? { name: cause.name, code: cause.code, message: cause.message }
+            : { message: String(cause) });
+    }
+    return chain;
 }
 
 /** A copy of `value` safe to store: no secrets, bounded size. */
@@ -51,7 +81,12 @@ export function sanitizeLogDetails(value, depth = 0) {
     if (value == null || typeof value === 'boolean' || typeof value === 'number') return value ?? null;
     if (typeof value === 'string') return clip(value, MAX_STRING);
     if (value instanceof Error) {
-        return sanitizeLogDetails({ name: value.name, message: value.message, code: value.code, status: value.status }, depth);
+        const causes = causeChain(value);
+        return sanitizeLogDetails({
+            name: value.name, message: value.message, code: value.code, status: value.status,
+            stack: value.stack ? clip(value.stack, MAX_STACK) : undefined,
+            cause: causes.length ? causes : undefined
+        }, depth);
     }
     if (depth >= MAX_DEPTH) return '[…]';
     if (Array.isArray(value)) {
@@ -63,7 +98,10 @@ export function sanitizeLogDetails(value, depth = 0) {
         const result = {};
         for (const [key, item] of Object.entries(value)) {
             if (item === undefined || typeof item === 'function') continue;
-            result[key] = SECRET_KEY.test(key) ? '[已隐藏]' : sanitizeLogDetails(item, depth + 1);
+            // A secret-named object (say token: { expiresAt }) is searched, not blanked.
+            result[key] = isSecretKey(key) && (item === null || typeof item !== 'object')
+                ? '[已隐藏]'
+                : sanitizeLogDetails(item, depth + 1);
         }
         return result;
     }
@@ -163,21 +201,30 @@ export function recordServerError({ req, route, requestId, status, message, erro
     }
     const competitionId = positiveInt(body.competitionId)
         ?? (/^\/api\/competitions\/:id\b/.test(route) ? positiveInt(req?.params?.id) : null);
+    // A route that classified its own failure leaves a specific title and
+    // details here (req.systemLog) for the router's 5xx hook to record.
+    const routeLog = req?.systemLog && typeof req.systemLog === 'object' ? req.systemLog : null;
+    const routeFailure = routeLog?.details?.failure;
     recordSystemLog({
         level: status >= 500 && status !== 503 ? 'error' : 'warning',
         category: categoryForRoute(route),
         source: `${req?.method || 'GET'} ${route}`,
-        message,
+        message: routeLog?.message || message,
         statusCode: status,
         requestId,
         user: req?.user,
         competitionId,
-        key,
+        // One open row per card and platform error code, as the launch stream does.
+        // Event routes carry the event id as :id, which still separates rows.
+        key: key ?? (routeFailure?.code
+            ? `${competitionId ?? req?.params?.competitionId ?? (req?.params?.id ? `#${req.params.id}` : '')}|${routeFailure.code}`
+            : null),
         details: {
             ...(Object.keys(request).length ? { request } : {}),
             ...(Object.keys(req?.params || {}).length ? { params: req.params } : {}),
+            ...(routeLog?.details && typeof routeLog.details === 'object' ? routeLog.details : {}),
             ...(extraDetails && typeof extraDetails === 'object' ? extraDetails : {}),
-            ...(error ? { error: { name: error.name, code: error.code, stack: clip(error.stack, 1500) } } : {})
+            ...(error ? { error } : {})
         }
     });
 }
@@ -284,11 +331,21 @@ export async function deleteResolvedSystemLogs() {
     return result.affectedRows;
 }
 
-/** Daily: drop old handled entries, very old entries, and anything past the cap. */
+/**
+ * Daily: drop old handled entries, very old entries, and anything past the
+ * cap. Over the cap, handled entries go first, then open warnings and info,
+ * and open errors only last.
+ */
 export async function pruneSystemLogs() {
     await pool.batch([
-        [`DELETE FROM system_logs WHERE resolved_at IS NOT NULL AND resolved_at < datetime('now', ?)`, [`-${RESOLVED_RETENTION_DAYS} days`]],
-        [`DELETE FROM system_logs WHERE last_seen_at < datetime('now', ?)`, [`-${MAX_RETENTION_DAYS} days`]],
-        [`DELETE FROM system_logs WHERE id NOT IN (SELECT id FROM system_logs ORDER BY last_seen_at DESC, id DESC LIMIT ?)`, [MAX_ROWS]]
+        [`DELETE FROM system_logs WHERE resolved_at IS NOT NULL AND resolved_at < datetime('now', ?)`,
+            [`-${retentionSetting('SYSTEM_LOG_RESOLVED_RETENTION_DAYS')} days`]],
+        [`DELETE FROM system_logs WHERE last_seen_at < datetime('now', ?)`,
+            [`-${retentionSetting('SYSTEM_LOG_MAX_RETENTION_DAYS')} days`]],
+        [`DELETE FROM system_logs WHERE id NOT IN (
+             SELECT id FROM system_logs
+             ORDER BY CASE WHEN resolved_at IS NOT NULL THEN 2 WHEN level = 'error' THEN 0 ELSE 1 END,
+                      last_seen_at DESC, id DESC
+             LIMIT ?)`, [retentionSetting('SYSTEM_LOG_MAX_ROWS')]]
     ]);
 }

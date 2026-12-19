@@ -77,7 +77,7 @@ export function useBulkSelection({ users, currentUser, deletedAccountIds, filter
         const classes = new Map();
         for (const user of selected) {
             const teacherId = user.class_teacher_id ?? user.teacherId;
-            if (!teacherId || !['student', 'user'].includes(user.role)) continue;
+            if (!teacherId || user.role !== 'student') continue;
             if (!classes.has(teacherId)) classes.set(teacherId, []);
             classes.get(teacherId).push(user);
         }

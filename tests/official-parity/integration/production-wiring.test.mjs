@@ -240,16 +240,28 @@ test('direct preflight and planning perform zero network, credentials, or ticket
     assert.equal(report.method, 'direct'); assert.equal(plan.platform, 'direct'); assert.equal(sideEffects, 0);
 });
 
-test('official error metadata and preflight output never expose secrets', async () => {
+test('official error logs keep the diagnosis and mask only injected credentials', async () => {
     const logs = [];
     const deps = officialDependencies({
         logger: { info() {}, error(value) { logs.push(value); } },
-        trainingEntrance: { async executeNew() { throw Object.assign(new Error('fixture-password'), { code: 'REMOTE' }); } }
+        trainingEntrance: {
+            async executeNew() {
+                throw Object.assign(new Error('tokenInfo 拒绝 fixture-number / fixture-password'), {
+                    code: 'REMOTE', raw: 'token=fixture-password reason=签名错误'
+                });
+            }
+        }
     });
     await assert.rejects(executePlatformJump(officialConfig(), { user: USER }, {
         urlValidator: async () => undefined, officialDependencies: deps
     }));
-    assert.doesNotMatch(JSON.stringify(logs), /fixture-password|fixture-number|platformToken|ticket/i);
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0].code, 'REMOTE');
+    assert.equal(logs[0].targetUrl, BASE);
+    assert.equal(logs[0].message, 'tokenInfo 拒绝 [已隐藏] / [已隐藏]');
+    assert.equal(logs[0].raw, 'token=[已隐藏] reason=签名错误');
+    assert.deepEqual(logs[0].causes, [{ name: 'Error', code: 'REMOTE', message: 'tokenInfo 拒绝 [已隐藏] / [已隐藏]' }]);
+    assert.doesNotMatch(JSON.stringify(logs), /fixture-password|fixture-number/);
 });
 
 test('production SSO route imports only the official dispatcher and neutral manual target helper', async () => {
@@ -259,7 +271,7 @@ test('production SSO route imports only the official dispatcher and neutral manu
     assert.match(source, /deletePlatformStudent[^;]+platformJumpDispatcher\.js/);
 });
 
-test('ordinary SSO route excludes dedicated canary-only configurations', async () => {
+test('ordinary SSO route excludes archived canaryOnly test configurations', async () => {
     const [route, source, configs] = await Promise.all([
         readFile(new URL('../../../server/routes/sso.js', import.meta.url), 'utf8'),
         readFile(new URL('../../../server/utils/ssoPlatformConfig.js', import.meta.url), 'utf8'),
@@ -269,5 +281,5 @@ test('ordinary SSO route excludes dedicated canary-only configurations', async (
     assert.match(source, /config\.canaryOnly === true/);
     assert.match(source, /\(await readDefaultSsoConfigs\(\)\)\.get\(method\)/);
     assert.match(configs, /config\.canaryOnly !== true/);
-    assert.match(source, /专用 canary 配置不能通过普通 SSO 路由执行/);
+    assert.match(source, /该免密配置为已归档的测试配置，不能用于启动/);
 });

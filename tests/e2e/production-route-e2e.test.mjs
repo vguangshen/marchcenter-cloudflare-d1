@@ -789,6 +789,43 @@ test('silent batch does not publish ready markers for an incomplete student crea
     assert.deepEqual(await statusRows(), []);
 });
 
+// The mock platform answers HTTP 500 when a queued answer throws.
+test('a silent check that hits a platform server error keeps its text and says whose side failed', async () => {
+    const { competitionId } = await routeConfig(officialConfig('net'));
+    assert.equal((await execute(competitionId)).status, 200);
+    assert.equal((await harness.api(`/api/competitions/${competitionId}/complete`, { body: {} })).status, 200);
+    harness.platform.queueSoap('IsGroupExisted', new Error('fixture platform unavailable'));
+    const response = await harness.api('/api/sso/prepare', { body: { competitionId, loginRole: 'teacher' } });
+    assert.equal(response.status, 502, response.text);
+    assert.deepEqual(response.data, { error: '平台账号检查未完成', cause: 'platform_error', side: 'platform' });
+});
+
+test('adding a student account names the platform side when the platform server fails', async () => {
+    const { competitionId } = await routeConfig(officialConfig('java'));
+    harness.platform.queueJava('getUserName', new Error('fixture platform unavailable'));
+    const response = await harness.api(`/api/sso/student-accounts/${competitionId}`, { body: {} });
+    assert.equal(response.status, 502, response.text);
+    assert.equal(response.data.cause, 'platform_error');
+    assert.equal(response.data.side, 'platform');
+    assert.match(response.data.error, /竞赛平台服务器出错了（HTTP 500）.*不是你的网络问题/);
+    assert.equal(response.data.platformDetail, undefined);
+    assert.deepEqual(await harness.rows(
+        'SELECT * FROM user_competition_student_accounts WHERE competition_id = ?', competitionId), []);
+});
+
+test('a refused student delete keeps the action words and says the platform gave no reason', async () => {
+    const { competitionId } = await routeConfig(officialConfig('java'));
+    await harness.run(`INSERT INTO user_competition_student_accounts (user_id, competition_id, student_index, account_name, status)
+        VALUES (1, ?, 2, 'student-child-2', 'ready')`, competitionId);
+    harness.platform.queueJava('delStudentDataQueue', { code: 10010, succ: false, data: null });
+    const response = await harness.api(`/api/sso/student-accounts/${competitionId}/2`, { method: 'DELETE' });
+    assert.equal(response.status, 502, response.text);
+    assert.deepEqual(response.data, {
+        error: '远程学生删除失败，竞赛平台没有说明原因', cause: 'platform_rejected', side: 'platform'
+    });
+    assert.equal((await harness.rows('SELECT * FROM user_competition_student_accounts WHERE competition_id = ?', competitionId)).length, 1);
+});
+
 for (const method of ['net', 'java']) {
     test(`ITMC官方 ${method} refuses background requests and verifies on every click`, async () => {
         const { competitionId } = await routeConfig(officialConfig(method));

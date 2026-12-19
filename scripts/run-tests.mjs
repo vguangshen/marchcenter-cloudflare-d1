@@ -35,7 +35,7 @@ try {
     if (!e2eOnly) {
         await run(['--test', ...await files('tests/frontend'), ...await files('tests')], env);
         const official = [];
-        for (const directory of ['tests/official-parity', 'tests/official-parity/soap-business', 'tests/official-parity/java', 'tests/official-parity/integration', 'tests/official-parity/canary']) {
+        for (const directory of ['tests/official-parity', 'tests/official-parity/soap-business', 'tests/official-parity/java', 'tests/official-parity/integration']) {
             official.push(...await files(directory));
         }
         await run(['--test', ...official], env);

@@ -8,6 +8,7 @@ import { decodeStoredConfig } from '../utils/configSecrets.js';
 import { withD1Lock } from '../utils/d1Lock.js';
 import { mapCardAddressToOfficialConfig, validateOfficialTransportAddress } from '../utils/officialCompat/cardAddress.js';
 import { mapMarchCenterToOfficialParameters, selectOfficialBaseUrl } from '../utils/officialCompat/officialJumpConfig.js';
+import { describePlatformFailure } from '../utils/officialCompat/failureCause.js';
 import { createOfficialSafeFetch } from '../utils/officialCompat/safeTransport.js';
 import { createPaasV2Adapter, PAAS_V2_ANSWER_TYPE } from '../utils/officialCompat/paasV2/paasV2Adapter.js';
 import { deletePlatformAndTasks, findPlatform, listPlatforms, normalizePlatformInput, parseSavedCatalog, platformKey } from '../utils/paasV2Platforms.js';
@@ -377,12 +378,22 @@ async function fetchPlatformTaskRows(softwareUnique, externalSignal) {
     let payload;
     try {
         const response = await fetch(SYNC_ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `token=${encodeURIComponent(softwareUnique)}`, redirect: 'manual', signal: catalogDeadline.signal });
-        if (!response.ok) throw new Error(`任务目录请求失败：HTTP ${response.status}`);
+        // Platform-layer codes let failureCause name whose side failed.
+        if (!response.ok) {
+            throw Object.assign(new Error(`任务目录请求失败：HTTP ${response.status}`), {
+                code: 'PAAS_V2_TASK_HTTP_FAILURE', details: { httpStatus: response.status }
+            });
+        }
         try {
             payload = parseCatalogPayload(await response.text());
-        } catch { throw new Error('任务目录返回格式无效'); }
+        } catch { throw Object.assign(new Error('任务目录返回格式无效'), { code: 'PAAS_V2_RESPONSE_JSON_ERROR' }); }
     } finally { catalogDeadline.dispose(); }
-    if (String(payload.code) !== '0') throw new Error(payload.msg || '任务目录返回异常');
+    if (String(payload.code) !== '0') {
+        throw Object.assign(new Error(payload.msg || '任务目录返回异常'), {
+            code: 'PAAS_V2_TASK_RESULT_FAILURE',
+            details: typeof payload.msg === 'string' && payload.msg ? { resultMessage: payload.msg } : {}
+        });
+    }
     if (!payload.data) throw Object.assign(new Error('未找到该 softwareUnique 对应的软件任务目录'), { notFound: true });
     return toTaskRows(payload.data);
 }
@@ -445,13 +456,33 @@ router.get('/catalog', authMiddleware, adminOnly, async (req, res) => {
             const fallback = latest.rows[0];
             const message = error.message || '任务目录获取失败';
             if (fallback) return res.json({ ...data, ...publicCatalog(parseSavedCatalog(fallback.tasks_json)), source: 'database-fallback', syncedAt: fallback.updated_at, refreshError: message });
-            return res.status(502).json({ error: message });
+            const failure = error.notFound ? null : describePaasV2Failure(req, error, '任务目录获取失败');
+            return res.status(failure?.status || 502).json(failure?.body || { error: message });
         }
     } catch (error) {
         console.error('[paas-v2-catalog]', error.message);
         return res.status(500).json({ error: error.message || '任务目录获取失败' });
     }
 });
+
+/**
+ * A failed platform call: say whose side failed and why. A refusal keeps the
+ * action's own words plus the platform's (masked) reason. The full platform
+ * answer (platformDetail) goes to the system log only, never to the client.
+ */
+function describePaasV2Failure(req, error, action) {
+    const described = describePlatformFailure(error);
+    if (!described) return null;
+    if (described.cause === 'platform_unknown') {
+        req.systemLog = { details: { failure: described } };
+        return null;
+    }
+    req.systemLog = { message: described.title, details: { failure: described } };
+    const message = described.cause !== 'platform_rejected' ? `${action}。${described.message}`
+        : `${action}：${described.platformMessage || '竞赛平台拒绝了请求，没有说明原因'}。一直出现请联系管理员。`;
+    // Keep 5xx a gateway answer: a plain 500 would hide the reason from students.
+    return { status: Math.max(described.status, 502), body: { error: message, cause: described.cause, side: described.side } };
+}
 
 const catalogModuleFields = ['moduleId', 'moduleTitle', 'moduleOrder', 'taskOrder'];
 const hasCatalogModuleTitle = task => typeof task?.moduleTitle === 'string' && task.moduleTitle.trim() !== '';
@@ -551,7 +582,13 @@ router.post('/catalog/modules/refresh', authMiddleware, adminOnly, async (req, r
         try {
             sourceTasks = await fetchPlatformTaskRows(platform.software_unique, req.raw.signal);
         } catch (error) {
-            return res.status(error.notFound ? 404 : 502).json({ error: '云端任务目录读取失败，已保留现有分类' });
+            if (error.notFound) return res.status(404).json({ error: '云端任务目录读取失败，已保留现有分类' });
+            const failure = describePaasV2Failure(req, error, '云端任务目录读取失败，已保留现有分类');
+            console.error('[paas-v2-catalog-modules]', error.code || error.name, req.systemLog?.details?.failure ?? error.message);
+            if (failure) return res.status(failure.status).json(failure.body);
+            // Admin-only: the source's own words say why (HTTP status, its msg).
+            const reason = error.message ? `：${error.message}` : '';
+            return res.status(502).json({ error: `云端任务目录读取失败，已保留现有分类${reason}` });
         }
         const sourceByFlag = new Map(sourceTasks.filter(hasCatalogModuleTitle)
             .map(task => [platformKey(task.plugFlag), task]));
@@ -705,8 +742,11 @@ router.post('/result', authMiddleware, async (req, res) => {
         });
         return res.json(result);
     } catch (error) {
-        console.error('[paas-v2-result]', error.code || error.name);
-        const status = error.code?.startsWith('PAAS_V2_') ? 502 : (error.status || 502);
+        const platform = error.code?.startsWith('PAAS_V2_');
+        const failure = platform || !(error.status < 500) ? describePaasV2Failure(req, error, '成绩暂时无法查询') : null;
+        console.error('[paas-v2-result]', error.code || error.name, req.systemLog?.details?.failure ?? '');
+        if (failure) return res.status(failure.status).json(failure.body);
+        const status = platform ? 502 : (error.status || 502);
         return res.status(status).json({ error: status < 500 && error.message ? error.message : '成绩暂时无法查询，请稍后刷新' });
     }
 });
@@ -748,7 +788,10 @@ router.post('/reset', authMiddleware, async (req, res) => {
         });
         return res.json({ success: true });
     } catch (error) {
-        console.error('[paas-v2-reset]', error.code || error.name);
+        const failure = error.code?.startsWith('PAAS_V2_') || !(error.status < 500)
+            ? describePaasV2Failure(req, error, '重置智能体任务失败') : null;
+        console.error('[paas-v2-reset]', error.code || error.name, req.systemLog?.details?.failure ?? '');
+        if (failure) return res.status(failure.status).json(failure.body);
         return res.status(error.status || 500).json({ error: error.message || '重置智能体任务失败' });
     }
 });

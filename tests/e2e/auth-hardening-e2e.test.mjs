@@ -286,11 +286,13 @@ test('the saved reset session policy decides when earlier sessions end', async (
     }
 });
 
-test('a Worker deployed before the revoked-session migration keeps sessions working', async () => {
+test('a missing revoked-session table fails closed instead of trusting every session', async () => {
     const harness = await createProductionHarness();
     try {
         await harness.run('DROP TABLE revoked_sessions');
-        assert.equal((await harness.api('/api/auth/me')).status, 200);
+        const me = await harness.api('/api/auth/me');
+        assert.equal(me.status, 503);
+        assert.equal(me.data.code, 'auth_backend_unavailable');
         assert.equal((await harness.api('/api/ready')).status, 503, 'readiness reports the missing migration');
         assert.equal((await harness.api('/api/auth/logout', { body: {} })).status, 503);
     } finally {

@@ -49,7 +49,7 @@ import {
     buildExpertStudentBindingUrl,
     resolveNetExpertTicket
 } from '../utils/officialCompat/expertStudentBinding.js';
-import { attachSsoModuleInitRoutes } from './ssoModuleInit.js';
+import { attachSsoModuleInitRoutes, platformFailureReply } from './ssoModuleInit.js';
 import { hasCompetitionPlatformIdentity, launchCompetitionEvent } from '../services/competitionEvents.js';
 import { REMOTE_CLASS_ACCOUNTS } from '../services/competitionExpiryCleanup.js';
 import { recordServerError } from '../services/systemLogs.js';
@@ -57,13 +57,6 @@ import { describePlatformFailure } from '../utils/officialCompat/failureCause.js
 
 const router = express.Router();
 
-// Upstream platform failures (OFFICIAL_* codes) are a bad gateway, not a McGo server error.
-function platformErrorStatus(error) {
-    for (const value of [error?.status, error?.statusCode]) {
-        if (Number(value) >= 400 && Number(value) < 600) return Number(value);
-    }
-    return String(error?.code || '').startsWith('OFFICIAL_') ? 502 : 500;
-}
 const CLASS_DELETE_METHODS = ACCOUNT_CAPABLE_METHODS;
 // A cold .NET class lookup can take 18s. Keep the overall launch deadline
 // and allow each SOAP call to finish without retrying account creation.
@@ -188,7 +181,7 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
         if (typeof onStage === 'function') await onStage(stage, message);
     };
     let trustedConfig = { configId, method };
-    // Super administrators may still specify ordinary accounts for official canary checks.
+    // Super administrators may specify ordinary accounts for diagnostics.
     const requestedContext = isSuperAdmin(req.user) ? context : { studentIndex: context?.studentIndex };
     const trustedContext = { ...requestedContext, user: req.user, onStage: reportStage, soapReturnUrl: dashboardUrl(req).href };
     let accountWasReady = false;
@@ -469,7 +462,15 @@ router.post('/prepare', authMiddleware, async (req, res) => {
         return res.json(prepared);
     } catch (error) {
         const failure = deadline.signal.aborted ? deadline.signal.reason : error;
-        return res.status(failure?.status || 502).json({ error: '平台账号检查未完成' });
+        const own = Number(failure?.status) || 502;
+        // A business answer (403, 409...) keeps its status; a platform failure
+        // says whose side it is, and its full description goes to the log.
+        const described = own >= 500 ? describePlatformFailure(failure) : null;
+        if (described) req.systemLog = { message: described.title, details: { failure: described } };
+        return res.status(described ? Math.max(described.status, 502) : own).json({
+            error: '平台账号检查未完成',
+            ...(described ? { cause: described.cause, side: described.side } : {})
+        });
     } finally {
         deadline.dispose();
     }
@@ -547,6 +548,8 @@ router.post('/execute', authMiddleware, async (req, res) => {
     } catch (error) {
         const failure = deadline.signal.aborted ? deadline.signal.reason : error;
         console.error('[SSO] 执行失败：', failure?.message);
+        const described = describePlatformFailure(failure);
+        if (described) req.systemLog = { message: described.title, details: { failure: described } };
         return res.status(failure?.status || 500).json({ error: failure?.message || '免密登录执行失败', code: failure?.code });
     } finally {
         deadline.dispose();
@@ -804,6 +807,7 @@ router.post('/expert-accounts/:competitionId', authMiddleware, async (req, res) 
     } catch (error) {
         console.error('[SSO] 评委入口失败：', error.message);
         const described = describePlatformFailure(error);
+        if (described) req.systemLog = { message: described.title, details: { failure: described } };
         const status = described?.status || Number(error.statusCode || error.status) || 500;
         return res.status(status >= 400 && status < 600 ? status : 500).json({
             error: described?.message || error.message || '评委入口准备失败',
@@ -1199,7 +1203,8 @@ router.post('/student-accounts/:competitionId', authMiddleware, async (req, res)
             await pool.query("DELETE FROM user_competition_student_accounts WHERE id = ? AND status = 'creating'", [reservationId]).catch(() => {});
         }
         console.error('[SSO] 新增学生失败：', error.message);
-        return res.status(platformErrorStatus(error)).json({ error: error.message || '新增学生账号失败' });
+        const { status, body } = platformFailureReply(req, error, '新增学生账号失败');
+        return res.status(status).json(body);
     }
 });
 
@@ -1264,7 +1269,8 @@ router.delete('/student-accounts/:competitionId/:studentIndex', authMiddleware, 
         return res.json({ success: true, accountName: accounts[0].accountName, studentIndex });
     } catch (error) {
         console.error('[SSO] 删除学生失败：', error.message);
-        return res.status(platformErrorStatus(error)).json({ error: error.message || '删除学生账号失败' });
+        const { status, body } = platformFailureReply(req, error, '删除学生账号失败');
+        return res.status(status).json(body);
     }
 });
 
@@ -1372,12 +1378,8 @@ router.post('/class/remove', authMiddleware, async (req, res) => {
         });
     } catch (error) {
         console.error('[SSO] 删除班级失败：', error.message);
-        const status = Number(error.status) >= 400 && Number(error.status) < 600
-            ? Number(error.status)
-            : (Number(error.statusCode) >= 400 && Number(error.statusCode) < 600
-                ? Number(error.statusCode)
-                : (String(error.code || '').startsWith('OFFICIAL_') ? 502 : 500));
-        return res.status(status).json({ error: error.message || '删除班级失败' });
+        const { status, body } = platformFailureReply(req, error, '删除班级失败');
+        return res.status(status).json(body);
     }
 });
 
@@ -1401,7 +1403,8 @@ router.post('/class/restore', authMiddleware, async (req, res) => {
         return res.json({ success: true });
     } catch (error) {
         console.error('[SSO] 恢复班级失败：', error.message);
-        return res.status(platformErrorStatus(error)).json({ error: error.message || '恢复班级失败' });
+        const { status, body } = platformFailureReply(req, error, '恢复班级失败');
+        return res.status(status).json(body);
     }
 });
 

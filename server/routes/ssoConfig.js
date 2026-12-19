@@ -3,11 +3,6 @@ import pool from "../config/db.js";
 import { authMiddleware, adminOnly } from "../middleware/auth.js";
 import { decodeStoredConfig, encodeStoredConfig, publicConfig } from '../utils/configSecrets.js';
 import { getEnv } from '../config/runtime.js';
-import {
-    validateConfirmedOfficialBaseUrl,
-    validateOfficialDirectUrl
-} from '../utils/officialCompat/officialJumpConfig.js';
-import { resolveOfficialInstance } from '../utils/officialCompat/instanceCatalog.js';
 
 const router = express.Router();
 const ALLOWED_METHODS = new Set([
@@ -17,14 +12,9 @@ const ALLOWED_METHODS = new Set([
 
 function canonicalOfficialConfig(value = {}) {
     const result = { ...(value || {}) };
-    // These were dual-mode/variant UI implementation details. Runtime profile
-    // selection is now fixed by method and the card supplies the only address.
-    delete result.adapterMode;
-    delete result.instanceVariant;
-    if (result.canaryOnly !== true) {
-        delete result.officialBaseUrl;
-        delete result.officialBaseUrlConfirmed;
-    }
+    // The card's jump-link field is the sole official address.
+    delete result.officialBaseUrl;
+    delete result.officialBaseUrlConfirmed;
     return result;
 }
 
@@ -33,13 +23,6 @@ export function validateConfig(parsed) {
         const error = new Error('不支持的新版免密接口类型');
         error.status = 400;
         throw error;
-    }
-    resolveOfficialInstance(parsed);
-    // The card's jump-link field is the sole visible official address. A
-    // template may be saved before any card is bound to it.
-    if (parsed.officialBaseUrl !== undefined && parsed.officialBaseUrl !== null && parsed.officialBaseUrl !== '') {
-        if (parsed.method === 'direct') validateOfficialDirectUrl(parsed.officialBaseUrl);
-        else validateConfirmedOfficialBaseUrl(parsed.officialBaseUrl);
     }
 }
 
@@ -63,32 +46,12 @@ router.get('/', authMiddleware, adminOnly, async (req, res) => {
     try {
         const [rows] = await pool.query("SELECT * FROM sso_configs ORDER BY id DESC");
 
-        const formatted = rows.map(r => {
-            const storedConfig = typeof r.config_data === 'string'
-                ? JSON.parse(r.config_data || '{}')
-                : { ...(r.config_data || {}) };
-            const plaintextSecretFields = [
-                'tokenNumber', 'tokenPassword', 'soapUsername', 'soapPassword',
-                'studentInitialPassword', 'secretKey', 'password'
-            ];
-            const needsMigration = plaintextSecretFields.some(key => Boolean(storedConfig[key]));
-            const decoded = canonicalOfficialConfig(decodeStoredConfig({
-                ...storedConfig
-            }));
-            const protectedConfig = needsMigration ? encodeStoredConfig(decoded) : storedConfig;
-            const configDataStr = JSON.stringify(publicConfig(decoded), null, 2);
-            if (needsMigration) {
-                pool.query('UPDATE sso_configs SET config_data = ? WHERE id = ?',
-                    [JSON.stringify(protectedConfig), r.id]).catch(() => {});
-            }
-
-            return {
-                id: r.id,
-                name: r.name,
-                baseUrl: r.base_url,
-                configData: configDataStr
-            };
-        });
+        const formatted = rows.map(r => ({
+            id: r.id,
+            name: r.name,
+            baseUrl: r.base_url,
+            configData: JSON.stringify(publicConfig(canonicalOfficialConfig(decodeStoredConfig(r.config_data || {}))), null, 2)
+        }));
 
         res.json(formatted);
     } catch (err) {
@@ -127,6 +90,7 @@ router.post('/', authMiddleware, adminOnly, async (req, res) => {
 
     try {
         validateConfig(parsed);
+        // Archived test configs (canaryOnly) are outside the one-per-method rule.
         if (parsed.canaryOnly !== true) {
             const [rows] = await pool.query('SELECT id, config_data FROM sso_configs ORDER BY id DESC');
             const duplicate = rows.find(row => {

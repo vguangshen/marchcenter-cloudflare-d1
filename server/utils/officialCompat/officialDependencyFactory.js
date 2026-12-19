@@ -44,9 +44,9 @@ function noOpLogger() {
     return Object.freeze({
         info() {},
         error(metadata) {
-            // The executor only passes its fixed, redacted metadata shape here.
-            // Keeping this visible makes production-route failures diagnosable
-            // without ever logging credentials, request bodies or tickets.
+            // The executor passes its full diagnostic record here (error chain,
+            // platform reply, target URL); only the credential values MCGo
+            // itself injected are masked out of it.
             console.error('[official-compat]', metadata);
         }
     });

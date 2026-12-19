@@ -7,8 +7,6 @@ export function canManageUser(actor, user) {
     return Number(actor?.id) !== Number(user.id) && (ROLE_RANK[actor?.role] ?? -1) > (ROLE_RANK[user.role] ?? 0);
 }
 
-export const roleOf = user => user.role === 'user' ? 'student' : user.role;
-
 /**
  * The group a teacher belongs to, as the group picker names it: "g12" for a
  * standalone group, the administrator's id for an administrator's group, or
@@ -22,7 +20,7 @@ export function teacherGroupKey(user, groups = []) {
 
 // `option` is the new role for "role", or the destination group key for "group".
 export function actionTargets(users, action, option, groups) {
-    if (action === 'role') return users.filter(user => roleOf(user) !== option);
+    if (action === 'role') return users.filter(user => user.role !== option);
     if (action === 'group') return users.filter(user => user.role === 'teacher' && (!option || teacherGroupKey(user, groups) !== option));
     if (action === 'disable') return users.filter(user => !user.is_disabled);
     if (action === 'enable') return users.filter(user => user.is_disabled);

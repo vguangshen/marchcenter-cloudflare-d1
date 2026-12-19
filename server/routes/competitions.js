@@ -210,6 +210,7 @@ async function persistOfficialCardAddress(data) {
     const record = rows.find(row => {
         try {
             const candidate = decodeStoredConfig(row.config_data || {});
+            // Archived test configs (canaryOnly) are never auto-bound.
             return candidate.method === method && candidate.canaryOnly !== true;
         } catch { return false; }
     }) || null;

@@ -25,30 +25,21 @@ const PASSWORD_CHANGE_ALLOWED = new Set([
 ]);
 
 async function readSessionUser(userId, token) {
-    const select = signedOut => `SELECT u.id, u.username, u.role, u.is_disabled, u.class_id,
+    // A missing revoked_sessions table is a failure (503), never "not revoked".
+    const [rows] = await pool.query(
+        `SELECT u.id, u.username, u.role, u.is_disabled, u.class_id,
                 u.session_revoke_at, u.session_revoke_before,
                 u.password_change_recommended, u.password_change_deadline,
                 ${PASSWORD_ENFORCEMENT_SQL} AS password_change_enforcement,
                 c.name AS class_name, t.username AS class_teacher_username,
-                ${signedOut} AS session_signed_out
+                EXISTS (SELECT 1 FROM revoked_sessions rs WHERE rs.token_hash = ?) AS session_signed_out
          FROM users u
          LEFT JOIN classes c ON c.id = u.class_id
          LEFT JOIN users t ON t.id = c.teacher_user_id
-         WHERE u.id = ? LIMIT 1`;
-    try {
-        const [rows] = await pool.query(
-            select('EXISTS (SELECT 1 FROM revoked_sessions rs WHERE rs.token_hash = ?)'),
-            [await sessionTokenHash(token), userId]
-        );
-        return rows[0];
-    } catch (error) {
-        // A Worker deployed before migration 0046 must keep everyone signed in;
-        // only server-side logout is unavailable until the table exists.
-        if (error.code !== 'ER_NO_SUCH_TABLE' || !/revoked_sessions/.test(error.message)) throw error;
-        console.error('revoked_sessions is missing; apply D1 migration 0046');
-        const [rows] = await pool.query(select('0'), [userId]);
-        return rows[0];
-    }
+         WHERE u.id = ? LIMIT 1`,
+        [await sessionTokenHash(token), userId]
+    );
+    return rows[0];
 }
 
 // A 401 here means the McGo login itself is invalid; the browser logs out.

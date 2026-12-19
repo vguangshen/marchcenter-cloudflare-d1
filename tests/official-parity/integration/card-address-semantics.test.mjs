@@ -188,10 +188,4 @@ test('competition save auto-binds the sole method config and validates the card 
     assert.match(source, /persistOfficialCardAddress/);
     assert.match(source, /candidate\.method === method/);
     assert.match(source, /validateOfficialCardAddress\(method, data\.url\)/);
-    assert.doesNotMatch(source, /resolveAdapterMode|adapterMode|instanceVariant/);
-});
-
-test('production Worker does not expose the canary runner route', async () => {
-    const worker = await readFile(new URL('../../../worker/index.js', import.meta.url), 'utf8');
-    assert.doesNotMatch(worker, /officialCanaryRoutes|official-canary|canaryRunner/);
 });

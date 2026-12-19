@@ -127,16 +127,4 @@ export function getDatabaseConfig() {
     };
 }
 
-export async function testDatabaseConfig() {
-    const started = Date.now();
-    const [[row]] = await runQuery("SELECT 'D1 SQLite' AS version, 'marchcenter-db' AS databaseName");
-    return { ...row, latencyMs: Date.now() - started, config: getDatabaseConfig() };
-}
-
-export async function applyDatabaseConfig() {
-    const error = new Error('D1 数据库通过 Cloudflare 绑定管理，不能在网页中切换连接');
-    error.status = 400;
-    throw error;
-}
-
 export default pool;

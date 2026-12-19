@@ -30,7 +30,7 @@ function assertExactTarget(base, value) {
 
 /**
  * Fetch-compatible transport for the default production composition. An
- * explicitly injected fetch (notably canary targetPolicy) remains authoritative
+ * explicitly injected fetch (e.g. tests) remains authoritative
  * and is never bypassed by this module. Response limits and deadlines are also
  * enforced by the JAVA/SOAP clients consuming this response.
  */
@@ -45,11 +45,11 @@ export function createOfficialSafeFetch(options = {}) {
     const base = new URL(baseUrl);
     // Cloudflare fetch cannot reliably reach the vendor's HTTP services on
     // arbitrary high ports. Keep the normal injected fetch authoritative for
-    // tests/canary, but use the existing bounded TCP HTTP client for the
+    // tests, but use the existing bounded TCP HTTP client for the
     // production composition when the card root is an explicit IP literal.
     const useRawIpTransport = options.fetchImplementation === undefined
         && isRawIpHttpUrl(base.toString())
-        // Miniflare and local canary platforms are deliberately supplied as
+        // Miniflare and local test platforms are deliberately supplied as
         // loopback services. Keep them on workerd fetch so their explicit
         // service boundary remains intact; raw TCP is only needed for the
         // vendor-style non-loopback HTTP/IP targets used in production.

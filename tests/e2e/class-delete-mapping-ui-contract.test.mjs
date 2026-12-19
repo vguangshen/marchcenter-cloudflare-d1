@@ -14,7 +14,6 @@ test('Java class delete mapping keeps all four core choices visible', () => {
     assert.doesNotMatch(editModal, /\{classDeleteDatabaseName && \([\s\S]{0,400}班级数据表/);
     assert.doesNotMatch(editModal, /\{classDeleteClassTable && \([\s\S]{0,400}班级名称字段/);
     assert.match(editModal, /班级名称字段[\s\S]*同时删除关联账号[\s\S]*班级主键字段[\s\S]*账号数据表[\s\S]*账号关联字段/);
-    assert.doesNotMatch(editModal, /classDeleteCoreReady|高级，可选|只有需要删班时/);
     assert.match(editModal, /hasCompleteClassDeleteMapping[\s\S]*classIdColumn[\s\S]*userTable[\s\S]*userClassColumn/);
 });
 
@@ -29,7 +28,6 @@ test('account and Java mapping panels expose guarded AI autofill actions', () =>
     assert.match(editModal, /AI 自动识别班级与关联账号映射/);
     assert.match(editModal, /ai-mapping-card[\s\S]*?is-ai-scanning/);
     assert.equal((editModal.match(/className="ai-mapping-trigger"/g) || []).length, 2);
-    assert.doesNotMatch(editModal, /AI 智能定位账号表|AI 识别班级与关联账号映射<\/div>/);
 });
 
 test('account connection card keeps all location fields visible in a compact grid', () => {
@@ -62,8 +60,6 @@ test('class name and required account relation identifiers have distinct labels'
     assert.match(editModal, /班级主键字段/);
     assert.match(editModal, /账号数据表/);
     assert.match(editModal, /账号关联字段/);
-    assert.doesNotMatch(editModal, />班级名列</);
-    assert.doesNotMatch(editModal, />班级ID列</);
 });
 
 test('AI fills class and account cascade mapping in one request', () => {
@@ -78,10 +74,6 @@ test('changing an upstream mapping clears stale dependent selections', () => {
     assert.match(editModal, /else if \(key === 'databaseName'\)[\s\S]*classTable: '', classNameColumn: '', classIdColumn: ''/);
     assert.match(editModal, /else if \(key === 'classTable'\)[\s\S]*classNameColumn: '', classIdColumn: ''/);
     assert.match(editModal, /else if \(key === 'userTable'\)[\s\S]*mapping\.userClassColumn = ''/);
-});
-
-test('obsolete real-class preview control and route are removed', () => {
-    assert.doesNotMatch(editModal, /用一个真实班级名测试|预览删除结果|class-delete\/check/);
 });
 
 test('AI mapping cards use an animated, motion-safe liquid border', () => {

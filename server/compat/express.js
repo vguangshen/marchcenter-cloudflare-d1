@@ -4,6 +4,8 @@
  * route params, async middleware, res.status/json/send/setHeader and JSON bodies.
  */
 
+import { normalizeRole, ROLES } from '../utils/roleAccess.js';
+
 function normalizePath(path) {
     if (!path) return '/';
     const normalized = `/${String(path).replace(/^\/+|\/+$/g, '')}`;
@@ -46,12 +48,22 @@ function compilePath(path) {
  */
 export const SESSION_REJECTED_HEADER = 'X-Session-Rejected';
 
+// Only the super administrator sees the real reason behind a 5xx (it can name
+// tables and columns); everyone else gets the generic text plus the request id.
+const INTERNAL_DETAIL_ROLES = new Set([ROLES.SUPER_ADMIN]);
+
+function internalErrorBody(message, requestId, user) {
+    const detail = String(message || '').trim();
+    const visible = detail && user && INTERNAL_DETAIL_ROLES.has(normalizeRole(user.role));
+    return { error: visible ? detail : '服务器内部错误', code: 'internal_error', requestId };
+}
+
 function upstreamAuthFailure(value) {
     const body = value && typeof value === 'object' && !Array.isArray(value) ? value : { error: String(value ?? '') };
     return { ...body, error: body.error || body.message || '外部服务拒绝了访问凭据', code: body.code || 'upstream_auth_failed' };
 }
 
-function responseFacade(requestId) {
+function responseFacade(requestId, getUser = () => null) {
     let statusCode = 200;
     const headers = new Headers();
     let payload = null;
@@ -82,11 +94,7 @@ function responseFacade(requestId) {
                     requestId,
                     error: value?.error || value?.message || 'Unknown internal error'
                 });
-                responseValue = {
-                    error: '服务器内部错误',
-                    code: 'internal_error',
-                    requestId
-                };
+                responseValue = internalErrorBody(serverError, requestId, getUser());
             }
             payload = JSON.stringify(responseValue);
             sent = true;
@@ -267,7 +275,7 @@ function createRouter() {
 
             if (!matched) return null;
             req.params = params;
-            const res = responseFacade(requestId);
+            const res = responseFacade(requestId, () => req.user);
             const handlers = [...globalMiddleware, ...matched.handlers];
 
             const dispatch = async index => {
@@ -294,10 +302,9 @@ function createRouter() {
                 console.error('[Worker router]', { requestId, error });
                 if (!res.headersSent) {
                     const status = Number(error.status) || 500;
-                    res.status(status).json({
-                        error: status >= 500 ? '服务器内部错误' : (error.message || '请求失败'),
-                        ...(status >= 500 ? { code: 'internal_error', requestId } : {})
-                    });
+                    res.status(status).json(status >= 500
+                        ? internalErrorBody(error?.message || String(error), requestId, req.user)
+                        : { error: error.message || '请求失败' });
                 }
             }
             if (onServerError && res.headersSent && res.statusCode >= 500) {

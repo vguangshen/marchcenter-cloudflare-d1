@@ -1,6 +1,5 @@
 import {
     mapMarchCenterToOfficialParameters,
-    resolveOfficialInstance,
     resolveOfficialPlatform,
     selectOfficialBaseUrl,
     selectOfficialCommonMethod,
@@ -73,7 +72,6 @@ function urlRule(method, commonMethod) {
 /** Synchronous, network-free structural validation. Returned data contains no credentials. */
 export function validateOfficialJumpConfiguration(config = {}, context = {}) {
     const { method, serviceName } = resolveOfficialPlatform(config.method);
-    const instance = resolveOfficialInstance(config);
     validateOfficialBaseUrlConfirmation(config);
     const suppliedBaseUrl = selectOfficialBaseUrl(config, context);
     if (method === 'paasV2') {
@@ -99,8 +97,6 @@ export function validateOfficialJumpConfiguration(config = {}, context = {}) {
             adapter: 'official-compat',
             method,
             serviceName,
-            instanceVariant: instance.id,
-            instanceLabel: instance.label,
             commonMethod: null,
             target: safeTarget(baseUrl),
             jumpTarget: safeTarget(jumpBaseUrl),
@@ -135,8 +131,6 @@ export function validateOfficialJumpConfiguration(config = {}, context = {}) {
         adapter: 'official-compat',
         method,
         serviceName,
-        instanceVariant: instance.id,
-        instanceLabel: instance.label,
         commonMethod,
         target: safeTarget(baseUrl),
         urlRule: urlRule(method, commonMethod),

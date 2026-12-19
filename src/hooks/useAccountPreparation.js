@@ -111,7 +111,7 @@ function createQueue(token, publish, setLinks, setAccounts) {
                 if (isItmcOfficial(card) || Number(card.classRemoved) || !methods.has(card.ssoMethod)
                     || !active(card, now) || !active(card._overrideTime, now)) continue;
                 const binding = bindingOf(card);
-                const student = role === 'student' || role === 'user';
+                const student = role === 'student';
                 const batch = !student && card.ssoMethod !== 'java';
                 const visited = opened.has(id) && Number(card.has_executed) === 1;
                 const add = (loginRole, studentIndex = 1) => {

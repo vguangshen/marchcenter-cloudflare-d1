@@ -6,7 +6,6 @@
 // that table's named CHECK aborts the whole transaction (migration 0082).
 import { ROLE_RANK } from './roleAccess.js';
 
-const STUDENT_ROLES_SQL = "('student', 'user')";
 // The stored role as normalizeRole reads it: legacy and unknown values are students.
 const NORMALIZED_ROLE_SQL = `CASE WHEN role IN (${Object.keys(ROLE_RANK).map(name => `'${name}'`).join(', ')}) THEN role ELSE 'student' END`;
 
@@ -16,7 +15,7 @@ const jsonIds = ids => JSON.stringify([...new Set(ids.map(Number))]);
 export function teacherClassesEmpty(teacherIds) {
     return [
         `INSERT INTO batch_guards (reason) SELECT 'class_has_students' WHERE EXISTS (
-            SELECT 1 FROM classes c JOIN users s ON s.class_id = c.id AND s.role IN ${STUDENT_ROLES_SQL}
+            SELECT 1 FROM classes c JOIN users s ON s.class_id = c.id AND s.role = 'student'
             WHERE c.teacher_user_id IN (SELECT value FROM json_each(?)))`,
         [jsonIds(teacherIds)]
     ];

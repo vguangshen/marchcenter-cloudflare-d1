@@ -193,50 +193,65 @@ test('plan rejects unconfirmed full SOAP interface instead of trimming it', () =
     }), { code: 'OFFICIAL_BASE_URL_UNSUPPORTED' });
 });
 
-test('logged official errors contain only safe routing metadata', async () => {
+test('logged official errors keep the real error and cause chain for diagnosis', async () => {
     const subject = harness();
+    const network = Object.assign(new TypeError('fetch failed'), { code: 'ECONNRESET' });
     subject.dependencies.trainingEntrance.executeNew = async () => {
-        throw Object.assign(new Error('secret failure'), { code: 'REMOTE_FAILED', stage: 'soap-http' });
+        throw Object.assign(new Error('IsStuExisted 网络请求失败', { cause: network }), {
+            code: 'REMOTE_FAILED', stage: 'soap-http', raw: `<soap>${'r'.repeat(5000)}</soap>`,
+            details: { endpoint: `${BASE}/NormWebService.asmx`, operationName: 'IsStuExisted', timedOut: false, attempt: 2 }
+        });
     };
-    await assert.rejects(executeOfficialJump({ method: 'net', officialBaseUrl: BASE }, {}, subject.dependencies), {
-        code: 'REMOTE_FAILED'
+    await assert.rejects(executeOfficialJump({ method: 'net', officialBaseUrl: BASE }, {}, subject.dependencies), error => {
+        assert.equal(error.code, 'REMOTE_FAILED');
+        // The adapter's details survive the wrapper, with routing alongside.
+        assert.equal(error.details.operationName, 'IsStuExisted');
+        assert.equal(error.details.attempt, 2);
+        assert.equal(error.details.targetHost, 'vendor.invalid');
+        assert.equal(error.details.method, 'net');
+        return true;
     });
-    assert.deepEqual(subject.logs, [{
-        adapter: 'official-compat',
-        method: 'net',
-        serviceName: 'NetGeneralStandardInterfaceUtilService', operationStage: 'soap-http',
-        targetHost: 'vendor.invalid', commonMethod: 'commonReturnStudentBaseInfo', code: 'REMOTE_FAILED'
-    }]);
-    assert.doesNotMatch(JSON.stringify(subject.logs), /password|token|ticket|secret failure/i);
+    assert.equal(subject.logs.length, 1);
+    const [log] = subject.logs;
+    assert.equal(log.adapter, 'official-compat');
+    assert.equal(log.method, 'net');
+    assert.equal(log.serviceName, 'NetGeneralStandardInterfaceUtilService');
+    assert.equal(log.operationStage, 'soap-http');
+    assert.equal(log.targetHost, 'vendor.invalid');
+    assert.equal(log.targetUrl, BASE);
+    assert.equal(log.endpoint, `${BASE}/NormWebService.asmx`);
+    assert.equal(log.code, 'REMOTE_FAILED');
+    assert.equal(log.message, 'IsStuExisted 网络请求失败');
+    assert.equal(log.operationName, 'IsStuExisted');
+    assert.equal(log.timedOut, false);
+    assert.deepEqual(log.causes, [
+        { name: 'Error', code: 'REMOTE_FAILED', message: 'IsStuExisted 网络请求失败' },
+        { name: 'TypeError', code: 'ECONNRESET', message: 'fetch failed' }
+    ]);
+    assert.equal(log.raw.length, 4097);
+    assert.ok(log.raw.startsWith('<soap>rrr'));
+    assert.equal(log.details.attempt, 2);
 });
 
-test('failed SOAP Result logs its operation and safe diagnostic fields', async () => {
+test('failed SOAP Result logs the platform reason in full, masking only injected credentials', async () => {
     const subject = harness();
-    const failure = {
-        code: 10010,
-        succ: false,
-        message: '对不起，您无权调用此接口！ password=super-secret token: hidden-token',
-        data: 'SENSITIVE-TICKET'
-    };
+    // 'LOCAL' is the harness credentials' password; soapPassword comes from the card.
+    const reason = `对不起，您无权调用此接口！ password=soap-pass-123 pwd=LOCAL token: platform-said-this ${'m'.repeat(2100)}`;
+    const failure = { code: 10010, succ: false, message: reason, data: 'SENSITIVE-TICKET' };
     Object.defineProperty(failure, 'operationName', { value: 'IsGroupExisted', enumerable: false });
     subject.dependencies.trainingEntrance.executeNew = async () => failure;
 
-    await assert.rejects(executeOfficialJump({ method: 'net', officialBaseUrl: BASE }, {}, subject.dependencies), {
-        code: 'OFFICIAL_JUMP_RESULT_FAILURE'
-    });
+    await assert.rejects(executeOfficialJump({
+        method: 'net', officialBaseUrl: BASE, soapPassword: 'soap-pass-123'
+    }, {}, subject.dependencies), { code: 'OFFICIAL_JUMP_RESULT_FAILURE' });
 
-    assert.deepEqual(subject.logs, [{
-        adapter: 'official-compat',
-        method: 'net',
-        serviceName: 'NetGeneralStandardInterfaceUtilService',
-        operationStage: 'jump-execution',
-        targetHost: 'vendor.invalid',
-        commonMethod: 'commonReturnStudentBaseInfo',
-        code: 'OFFICIAL_JUMP_RESULT_FAILURE',
-        operationName: 'IsGroupExisted',
-        resultCode: 10010,
-        resultSucc: false,
-        resultMessage: '对不起，您无权调用此接口！ password=[REDACTED] token: [REDACTED]'
-    }]);
-    assert.doesNotMatch(JSON.stringify(subject.logs), /super-secret|hidden-token|SENSITIVE-TICKET/i);
+    assert.equal(subject.logs.length, 1);
+    const [log] = subject.logs;
+    assert.equal(log.code, 'OFFICIAL_JUMP_RESULT_FAILURE');
+    assert.equal(log.operationName, 'IsGroupExisted');
+    assert.equal(log.resultCode, 10010);
+    assert.equal(log.resultSucc, false);
+    assert.equal(log.resultMessage.length, 2001);
+    assert.ok(log.resultMessage.startsWith('对不起，您无权调用此接口！ password=[已隐藏] pwd=[已隐藏] token: platform-said-this mmm'));
+    assert.doesNotMatch(JSON.stringify(subject.logs), /soap-pass-123|LOCAL|SENSITIVE-TICKET/);
 });

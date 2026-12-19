@@ -92,8 +92,8 @@ test('a super administrator can impersonate an account, with limits and an audit
         await harness.run('UPDATE impersonation_sessions SET expires_at = ? WHERE ended_at IS NULL', Date.now() - 1);
         assert.equal((await call(harness, '/api/auth/me', { token: second.data.token })).status, 401);
 
-        // The dialog's browsable list: filtered by role, legacy 'user' accounts count as students.
-        await harness.seedUser({ id: 6, username: 'legacy-student', role: 'user' });
+        // The dialog's browsable list: filtered by role.
+        await harness.seedUser({ id: 6, username: 'legacy-student', role: 'student' });
         const list = async query => (await call(harness, `/api/users?view=candidates&${query}`, { token: adminToken })).data;
         const browsable = await list('role=student,teacher,admin&pageSize=20');
         assert.deepEqual(browsable.users.map(user => user.username).sort(), ['disabled-user', 'legacy-student', 'plain-admin', 'teacher-one']);

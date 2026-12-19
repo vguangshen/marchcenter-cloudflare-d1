@@ -4,7 +4,7 @@ import { api } from '../../../utils/api';
 import { notify } from '../../../utils/uiFeedback';
 import { useModalAccessibility } from '../../../hooks/useModalAccessibility';
 import AccountReviewList, { ROLE_LABELS } from './AccountReviewList';
-import { actionTargets, roleOf } from './userBatch';
+import { actionTargets } from './userBatch';
 
 const ROLE_OPTIONS = [
     { value: 'student', label: '学生', icon: GraduationCap, description: '加入一个教师班级，使用教师分配的模块。' },
@@ -43,7 +43,7 @@ function BatchReview({ targets, role, destination, acknowledged, onAcknowledge, 
 export default function RoleSwitchDialog({ user, users, classes = [], groups = [], onClose, onSwitched, onBatchSubmit, busy = false, progress, error }) {
     const titleId = useId();
     const batch = Array.isArray(users);
-    const currentRole = batch ? '' : roleOf(user);
+    const currentRole = batch ? '' : user.role;
     const [role, setRole] = useState(currentRole);
     const [reviewedAccounts, setReviewedAccounts] = useState(null);
     const [acknowledged, setAcknowledged] = useState(false);
@@ -59,7 +59,7 @@ export default function RoleSwitchDialog({ user, users, classes = [], groups = [
     const targets = batch ? actionTargets(users, 'role', role) : [user];
     const skipped = batch ? users.length - targets.length : 0;
     // If only failed accounts remain after a partial save, review that list again.
-    const accountKey = targets.map(account => `${account.id}:${roleOf(account)}`).join(',');
+    const accountKey = targets.map(account => `${account.id}:${account.role}`).join(',');
     const reviewing = reviewedAccounts === accountKey;
     const targetIds = new Set(targets.map(account => Number(account.id)));
     const adminGroups = groups.filter(group => group.id !== 'direct' && (group.kind === 'custom' || !targetIds.has(Number(group.id))));

@@ -103,7 +103,7 @@ const CODE_CAUSES = new Map(Object.entries({
         'OFFICIAL_CREDENTIALS_REQUIRED', 'OFFICIAL_JAVA_CREDENTIALS_REQUIRED', 'OFFICIAL_BASE_URL_UNSUPPORTED',
         'OFFICIAL_HTTP_NOT_ALLOWED', 'OFFICIAL_TRANSPORT_TARGET_REJECTED', 'OFFICIAL_TRANSPORT_HOST_REJECTED',
         'OFFICIAL_TRANSPORT_REDIRECT_REJECTED', 'OFFICIAL_JUMP_CONFIG_ERROR', 'OFFICIAL_JUMP_PARAMETER_REQUIRED',
-        'OFFICIAL_JUMP_PARAMETER_INVALID', 'OFFICIAL_JUMP_NOT_IMPLEMENTED', 'OFFICIAL_INSTANCE_METHOD_NOT_REGISTERED',
+        'OFFICIAL_JUMP_PARAMETER_INVALID', 'OFFICIAL_JUMP_NOT_IMPLEMENTED',
         'OFFICIAL_ADAPTER_METHOD_NOT_IMPLEMENTED', 'OFFICIAL_ADAPTER_METHOD_NOT_ALLOWED', 'OFFICIAL_ADAPTER_PARAMETER_ERROR',
         'OFFICIAL_SOAP_ENDPOINT_UNSUPPORTED', 'OFFICIAL_SOAP_SCHEMA_ERROR', 'OFFICIAL_URL_BUILD_ERROR',
         'OFFICIAL_JUMP_LONG_UNSAFE', 'OFFICIAL_JUMP_LONG_OUT_OF_RANGE', 'OFFICIAL_COMPETITION_CLASS_INVALID',
@@ -121,7 +121,10 @@ const TIMEOUT_TEXT = /超时|timed? ?out/i;
 const CLOUDFLARE_UNREACHABLE = new Set([521, 522, 523, 525, 526, 530]);
 const CLOUDFLARE_TIMEOUT = new Set([524]);
 const PLATFORM_LAYER_CODE = /^(?:OFFICIAL_|PAAS_V2_)/;
-const MAX_PLATFORM_MESSAGE = 120;
+const MAX_PLATFORM_MESSAGE = 300;
+const MAX_PLATFORM_DETAIL = 2000;
+const DETAIL_CAUSES = new Set(['platform_rejected', 'platform_credentials', 'platform_error', 'platform_bad_response']);
+const MESSAGE_CAUSES = new Set(['platform_rejected', 'platform_credentials', 'platform_error']);
 const HTTP_STATUS_ERRORS = new Set(['OFFICIAL_SOAP_HTTP_ERROR', 'OFFICIAL_JAVA_HTTP_ERROR']);
 
 function chainOf(error) {
@@ -156,6 +159,41 @@ export function cleanPlatformMessage(value) {
         );
     if (!text) return null;
     return text.length > MAX_PLATFORM_MESSAGE ? `${text.slice(0, MAX_PLATFORM_MESSAGE)}…` : text;
+}
+
+/** The platform's full text for the log: one line, unmasked, up to 2000 chars. */
+export function platformDetailText(value) {
+    let text = value;
+    if (text !== null && typeof text === 'object') {
+        try { text = JSON.stringify(text); } catch { return null; }
+    }
+    if (typeof text !== 'string') return null;
+    const line = text.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    if (!line) return null;
+    return line.length > MAX_PLATFORM_DETAIL ? `${line.slice(0, MAX_PLATFORM_DETAIL)}…` : line;
+}
+
+// A raw reply's `data` can be a login ticket or token (Java tokenInfo,
+// trainingExamPaper): never keep it, even in the log.
+function withoutData(raw) {
+    let parsed = raw;
+    if (typeof raw === 'string') {
+        try { parsed = JSON.parse(raw); } catch { return raw; }
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Object.hasOwn(parsed, 'data')) return raw;
+    const rest = { ...parsed };
+    delete rest.data;
+    return rest;
+}
+
+// The platform's own reason as it wrote it.
+function platformReasonOf(link) {
+    const details = detailsOf(link);
+    if (typeof details.resultMessage === 'string' && details.resultMessage) return details.resultMessage;
+    // These carry the platform's reason as their own words.
+    if (link.code === 'OFFICIAL_JAVA_USER_SYNC_FAILURE') return link.message;
+    if (link.code === 'OFFICIAL_SOAP_FAULT') return link.faultString || null;
+    return null;
 }
 
 function causeKeyOf(error) {
@@ -207,15 +245,13 @@ export function describePlatformFailure(error) {
     if (CLOUDFLARE_UNREACHABLE.has(httpStatus)) key = 'platform_unreachable';
     if (CLOUDFLARE_TIMEOUT.has(httpStatus)) key = 'platform_timeout';
     const cause = CAUSES[key];
-    const platformMessage = ['platform_rejected', 'platform_credentials', 'platform_error'].includes(key)
-        ? cleanPlatformMessage(firstOf(chain, link => {
-            const details = detailsOf(link);
-            if (typeof details.resultMessage === 'string') return details.resultMessage;
-            // These carry the platform's reason as their own words.
-            if (link.code === 'OFFICIAL_JAVA_USER_SYNC_FAILURE') return link.message;
-            if (link.code === 'OFFICIAL_SOAP_FAULT') return link.faultString || null;
-            return null;
-        }))
+    const reason = DETAIL_CAUSES.has(key) ? firstOf(chain, platformReasonOf) : null;
+    const platformMessage = MESSAGE_CAUSES.has(key) ? cleanPlatformMessage(reason) : null;
+    // Log-only: the platform's whole answer, unmasked. Routes must never put
+    // it in a response body; users see platformMessage (masked) at most.
+    const platformDetail = DETAIL_CAUSES.has(key)
+        ? platformDetailText(reason !== null ? decodeIfEncoded(reason)
+            : withoutData(firstOf(chain, link => detailsOf(link).raw ?? link.raw ?? null)))
         : null;
     const code = found.link.code || error?.code || null;
     const operationName = firstOf(chain, link => link.operationName || detailsOf(link).operationName || null);
@@ -230,6 +266,7 @@ export function describePlatformFailure(error) {
         code,
         ...(httpStatus ? { httpStatus } : {}),
         ...(platformMessage ? { platformMessage } : {}),
+        ...(platformDetail ? { platformDetail } : {}),
         ...(typeof operationName === 'string' ? { operationName: operationName.slice(0, 80) } : {}),
         ...(typeof targetHost === 'string' ? { targetHost: targetHost.slice(0, 200) } : {})
     };

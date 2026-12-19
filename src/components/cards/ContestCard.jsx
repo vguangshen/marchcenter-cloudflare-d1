@@ -233,7 +233,7 @@ const ContestCard = ({
     }));
     const copyFeedbackTimerRef = useRef(null);
     const deleteStageRef = useRef('idle'); // 'idle' | 'initiating' | 'in_progress'
-    const isStudentUser = userRole === 'student' || userRole === 'user';
+    const isStudentUser = userRole === 'student';
     const isClassRemoved = link.classRemoved === true || Number(link.classRemoved) === 1;
     const isTeacherOpening = openingCompetitionKeys.has(`${link.id}:teacher:`);
     const isStudentOpening = openingCompetitionKeys.has(`${link.id}:student:`);

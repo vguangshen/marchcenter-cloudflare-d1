@@ -62,8 +62,7 @@ test('a student is not placed into a class that was deleted after the check', as
 });
 
 test('a class move or role switch stops when the account changed role after the check', async () => {
-    // A legacy 'user' row reads as a student.
-    await harness.run("INSERT INTO users (id, username, email, password_hash, role) VALUES (5201, 'guard-legacy', 'gl@example.invalid', 'unused', 'user')");
+    await harness.run("INSERT INTO users (id, username, email, password_hash, role) VALUES (5201, 'guard-legacy', 'gl@example.invalid', 'unused', 'student')");
     await run([accountStillHasRole(5201, 'student'), ['UPDATE users SET is_disabled = 0 WHERE id = ?', [5201]]]);
 
     // Promoted to teacher by someone else before the move runs.

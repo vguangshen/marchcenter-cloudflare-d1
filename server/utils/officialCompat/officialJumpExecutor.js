@@ -8,7 +8,6 @@ import {
 import {
     mapMarchCenterToOfficialParameters,
     resolveOfficialPlatform,
-    resolveOfficialInstance,
     selectOfficialBaseUrl,
     selectOfficialCommonMethod,
     validateConfirmedOfficialBaseUrl,
@@ -22,73 +21,138 @@ const SOAP_METHODS = new Set([
     'net', 'marketing', 'commerce', 'managementAccounting',
     'crossBorderCommerce', 'enterpriseManagement'
 ]);
-const SAFE_OPERATION_NAME = /^[A-Za-z][A-Za-z0-9]{0,79}$/;
-const MAX_RESULT_MESSAGE_LENGTH = 240;
+const MAX_LOG_TEXT = 2000;
+const MAX_LOG_RAW = 4096;
+const MAX_CAUSE_CHAIN = 8;
+// Values shorter than this are too common to mask without wrecking the log.
+const MIN_MASKED_SECRET = 4;
+const MASKED = '[已隐藏]';
+const SECRET_CONFIG_FIELDS = ['tokenNumber', 'tokenPassword', 'soapPassword', 'secretKey', 'password'];
+const SECRET_CREDENTIAL_FIELDS = ['password', 'tokenNum', 'tokenNumber', 'token', 'secret'];
+const HTTP_ERROR_CODES = new Set(['OFFICIAL_SOAP_HTTP_ERROR', 'OFFICIAL_JAVA_HTTP_ERROR']);
+const LIFTED_DETAILS = new Set([
+    'httpStatus', 'timedOut', 'resultCode', 'resultSucc', 'resultMessage', 'operationName', 'endpoint', 'url', 'raw',
+    'adapter', 'method', 'serviceName', 'commonMethod', 'targetHost', 'code'
+]);
 
 function targetHost(value) {
     try { return new URL(value).hostname; }
     catch { return '[invalid-host]'; }
 }
 
-function safeOperationName(value) {
-    const text = typeof value === 'string' ? value.trim() : '';
-    return SAFE_OPERATION_NAME.test(text) ? text : null;
+// Masks before cutting, so a cut can never leave part of a secret behind.
+function clip(value, max, secrets = []) {
+    if (value === null || value === undefined) return null;
+    let text = value;
+    if (typeof text !== 'string') {
+        try { text = JSON.stringify(text); } catch { text = String(text); }
+    }
+    if (typeof text !== 'string' || !text) return null;
+    text = maskSecrets(text, secrets);
+    return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
-function safeResultCode(value) {
-    const code = Number(value);
-    return Number.isInteger(code) ? code : null;
+function detailsOf(error) {
+    return error?.details && typeof error.details === 'object' ? error.details : {};
 }
 
-function safeResultSuccess(value) {
-    if (value === true || value === false) return value;
-    if (value === 'true') return true;
-    if (value === 'false') return false;
+function chainOf(error) {
+    const chain = [];
+    for (let link = error; link && typeof link === 'object' && chain.length < MAX_CAUSE_CHAIN; link = link.cause) {
+        if (chain.includes(link)) break;
+        chain.push(link);
+    }
+    return chain;
+}
+
+function firstOf(chain, read) {
+    for (const link of chain) {
+        const value = read(link);
+        if (value !== null && value !== undefined && value !== '') return value;
+    }
     return null;
 }
 
-function safeResultMessage(value) {
-    if (typeof value !== 'string') return null;
-    const normalized = value
-        .replace(/[\r\n\t]+/g, ' ')
-        .replace(/\s{2,}/g, ' ')
-        .trim();
-    if (!normalized) return null;
-    return normalized
-        .replace(
-            /((?:password|pwd|token|authorization|credential|密码|令牌|授权)\s*(?:["']?\s*[:=：]\s*["']?))[^,;，；\s<>"']+/gi,
-            '$1[REDACTED]'
-        )
-        .slice(0, MAX_RESULT_MESSAGE_LENGTH);
+// Only the exact credential values MCGo itself injected are masked; the
+// platform's own words stay readable for diagnosis.
+function injectedSecrets(config, credentials) {
+    const values = [
+        ...SECRET_CONFIG_FIELDS.map(key => config?.[key]),
+        ...(credentials && typeof credentials === 'object'
+            ? SECRET_CREDENTIAL_FIELDS.map(key => credentials[key]) : [])
+    ];
+    return [...new Set(values.filter(value => typeof value === 'string' && value.length >= MIN_MASKED_SECRET))]
+        .sort((a, b) => b.length - a.length);
 }
 
-function safeFailureDetails(error) {
-    const details = error?.details && typeof error.details === 'object' ? error.details : {};
-    const resultCode = safeResultCode(details.resultCode);
-    const resultSucc = safeResultSuccess(details.resultSucc);
-    const resultMessage = safeResultMessage(details.resultMessage);
-    const operationName = safeOperationName(error?.operationName || details.operationName);
-    const httpStatus = Number(error?.status);
-    return {
-        ...(operationName ? { operationName } : {}),
-        ...(resultCode !== null ? { resultCode } : {}),
-        ...(resultSucc !== null ? { resultSucc } : {}),
-        ...(resultMessage ? { resultMessage } : {}),
-        ...(Number.isInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599 ? { httpStatus } : {})
-    };
+function maskSecrets(value, secrets) {
+    if (!secrets.length) return value;
+    if (typeof value === 'string') {
+        return secrets.reduce((text, secret) => text.split(secret).join(MASKED), value);
+    }
+    if (Array.isArray(value)) return value.map(item => maskSecrets(item, secrets));
+    if (value && typeof value === 'object') {
+        return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, maskSecrets(item, secrets)]));
+    }
+    return value;
 }
 
-function safeMetadata({ method, serviceName, baseUrl, commonMethod, error }) {
-    return {
+function scalarDetails(details, secrets) {
+    const entries = Object.entries(details)
+        .filter(([, value]) => value !== undefined && value !== null && typeof value !== 'function')
+        .map(([key, value]) => [key, typeof value === 'object' || typeof value === 'string'
+            ? clip(value, MAX_LOG_TEXT, secrets) : value]);
+    return Object.fromEntries(entries);
+}
+
+/** Full diagnostic record for the server log (never a response body). */
+function failureLog({ method, serviceName, baseUrl, commonMethod, error, secrets }) {
+    const chain = chainOf(error);
+    const read = key => firstOf(chain, link => link?.[key] ?? detailsOf(link)[key] ?? null);
+    const code = error?.code || 'OFFICIAL_JUMP_EXECUTION_ERROR';
+    const httpStatus = firstOf(chain, link => {
+        const value = Number(detailsOf(link).httpStatus ?? (HTTP_ERROR_CODES.has(link.code) ? link.status : null));
+        return Number.isInteger(value) && value >= 100 && value <= 599 ? value : null;
+    });
+    const timedOut = firstOf(chain, link => (typeof detailsOf(link).timedOut === 'boolean' ? detailsOf(link).timedOut : null));
+    const resultCode = read('resultCode');
+    const resultSucc = read('resultSucc');
+    const resultMessage = read('resultMessage');
+    const operationName = read('operationName');
+    const endpoint = firstOf(chain, link => detailsOf(link).endpoint || detailsOf(link).url || null);
+    const raw = firstOf(chain, link => link?.raw ?? detailsOf(link).raw ?? null);
+    // Every link's details, outer links winning, minus the fields lifted above.
+    const details = scalarDetails(Object.fromEntries(Object.entries(
+        Object.assign({}, ...[...chain].reverse().map(detailsOf))
+    ).filter(([key]) => !LIFTED_DETAILS.has(key))), secrets);
+    const log = {
         adapter: 'official-compat',
         method,
         serviceName,
         operationStage: error?.stage || 'jump-execution',
         targetHost: targetHost(baseUrl),
+        targetUrl: baseUrl,
+        ...(endpoint ? { endpoint: clip(endpoint, MAX_LOG_TEXT, secrets) } : {}),
         commonMethod,
-        code: error?.code || 'OFFICIAL_JUMP_EXECUTION_ERROR',
-        ...safeFailureDetails(error)
+        code,
+        message: clip(error?.message, MAX_LOG_TEXT, secrets),
+        ...(typeof operationName === 'string' ? { operationName: clip(operationName, 200, secrets) } : {}),
+        ...(httpStatus !== null ? { httpStatus } : {}),
+        ...(Number.isInteger(error?.status) ? { status: error.status } : {}),
+        ...(timedOut !== null ? { timedOut } : {}),
+        ...(resultCode !== null ? { resultCode } : {}),
+        ...(resultSucc !== null ? { resultSucc } : {}),
+        ...(resultMessage !== null ? { resultMessage: clip(resultMessage, MAX_LOG_TEXT, secrets) } : {}),
+        causes: chain.map(link => ({
+            name: link.name || null,
+            ...(link.code ? { code: link.code } : {}),
+            message: clip(link.message, MAX_LOG_TEXT, secrets)
+        })),
+        ...(raw !== null ? { raw: clip(raw, MAX_LOG_RAW, secrets) } : {}),
+        ...(Object.keys(details).length ? { details } : {})
     };
+    // Catches the fields not clipped above (URL, names).
+    return maskSecrets(log, secrets);
 }
 
 function assertSuccessfulResult(result, metadata, prepareOnly) {
@@ -125,7 +189,6 @@ function assertSuccessfulResult(result, metadata, prepareOnly) {
 export async function executeOfficialJump(config, context = {}, dependencies, { strictAccountSync = false } = {}) {
     if (!dependencies) throw new TypeError('official dependencies 必须显式注入');
     const { method, serviceName } = resolveOfficialPlatform(config.method);
-    const instance = resolveOfficialInstance(config);
     const suppliedBaseUrl = selectOfficialBaseUrl(config, context);
     const reportStage = async (stage, message) => {
         if (typeof context?.onStage === 'function') await context.onStage(stage, message);
@@ -162,9 +225,9 @@ export async function executeOfficialJump(config, context = {}, dependencies, { 
     });
     const metadata = {
         adapter: 'official-compat', method, serviceName,
-        instanceVariant: instance.id, instanceLabel: instance.label,
         commonMethod, targetHost: targetHost(baseUrl)
     };
+    let credentials = null;
     try {
         await reportStage('check_connection', '正在校验 official-compat 平台配置…');
         if (SOAP_METHODS.has(method) && context.accountWasReady === true && context.forceProvision !== true) {
@@ -181,7 +244,7 @@ export async function executeOfficialJump(config, context = {}, dependencies, { 
             await reportStage('prepare_entry', '账号已就绪，正在通过快速通道准备入口…');
             return soapUrl(ticket);
         }
-        const credentials = await dependencies.credentialsProvider.getCredentials({ method, config });
+        credentials = await dependencies.credentialsProvider.getCredentials({ method, config });
         const entrance = dependencies.trainingEntrance || createTrainingEntrance();
         if (context.showLaunchProgress) await reportStage('check_class', '正在核对平台班级…');
         const result = await entrance.executeNew({
@@ -215,14 +278,23 @@ export async function executeOfficialJump(config, context = {}, dependencies, { 
         await reportStage('prepare_entry', '账号与班级已就绪，正在准备入口…');
         return redirectUrl;
     } catch (cause) {
-        const safe = safeMetadata({ method, serviceName, baseUrl, commonMethod, error: cause });
-        dependencies.logger.error(safe);
+        dependencies.logger.error(failureLog({
+            method, serviceName, baseUrl, commonMethod, error: cause,
+            secrets: injectedSecrets(config, credentials)
+        }));
         if (cause instanceof OfficialJumpExecutionError) throw cause;
+        // The adapter's own details stay; routing metadata rides alongside.
+        const code = cause?.code || 'OFFICIAL_JUMP_EXECUTION_ERROR';
+        const stage = cause?.stage || 'jump-execution';
         throw new OfficialJumpExecutionError('official-compat 执行失败', {
             cause,
-            code: cause?.code || 'OFFICIAL_JUMP_EXECUTION_ERROR',
-            stage: cause?.stage || 'jump-execution',
-            details: safe
+            code,
+            stage,
+            details: {
+                ...detailsOf(cause),
+                adapter: 'official-compat', method, serviceName, commonMethod,
+                operationStage: stage, targetHost: targetHost(baseUrl), code
+            }
         });
     }
 }
@@ -258,7 +330,6 @@ function plannedSteps(method, commonMethod, parameters) {
 /** Pure planning only: no credentials, ticket generation, adapter invocation or network. */
 export function planOfficialJump(config, context = {}) {
     const { method, serviceName } = resolveOfficialPlatform(config.method);
-    const instance = resolveOfficialInstance(config);
     const suppliedBaseUrl = selectOfficialBaseUrl(config, context);
     const baseUrl = method === 'direct' ? suppliedBaseUrl
         : method === 'paasV2' ? validateOfficialPaasV2Address(suppliedBaseUrl, 'paasV2 apiBaseUrl/trainPath')
@@ -280,8 +351,6 @@ export function planOfficialJump(config, context = {}) {
         adapter: 'official-compat',
         platform: method,
         serviceName,
-        instanceVariant: instance.id,
-        instanceLabel: instance.label,
         commonMethod,
         parameters,
         expectedSteps: Object.freeze(plannedSteps(method, commonMethod, parameters)),

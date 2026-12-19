@@ -33,7 +33,6 @@ try {
 } finally {
   globalThis.caches = originalCaches;
 }
-assert.equal('cache delete failure 不影响版本切换', 'cache delete failure 不影响版本切换');
 
 // ============ 3. _headers 静态资源缓存规则 ============
 

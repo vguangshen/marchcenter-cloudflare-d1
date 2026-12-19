@@ -3,6 +3,54 @@ import { OfficialAdapterParameterError, OfficialJumpConfigError } from '../error
 
 const RSA_CHUNK_SIZE = 117;
 export const PAAS_V2_ANSWER_TYPE = '1';
+const MAX_RAW_LENGTH = 2048;
+
+// What the platform answered, for the log: its JSON without `data` (which can
+// hold the platform token), or its text, cut to 2 KB.
+function platformRaw(text) {
+    if (typeof text !== 'string' || !text) return null;
+    let raw = text;
+    try {
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            raw = JSON.stringify({ ...parsed, data: undefined });
+        }
+    } catch { /* not JSON: keep the text */ }
+    return raw.length > MAX_RAW_LENGTH ? `${raw.slice(0, MAX_RAW_LENGTH)}…` : raw;
+}
+
+async function responseText(response) {
+    try { return await response.text(); } catch { return ''; }
+}
+
+// A failure on the platform's side: never the caller's 400.
+function platformFailure(message, options) {
+    const error = new OfficialJumpConfigError(message, options);
+    error.status = 502;
+    return error;
+}
+
+function httpFailure(message, code, operationName, response, text) {
+    return platformFailure(message, {
+        code,
+        stage: operationName,
+        raw: platformRaw(text),
+        details: { httpStatus: response.status, operationName }
+    });
+}
+
+function resultFailure(message, code, operationName, result, text) {
+    return platformFailure(message, {
+        code,
+        stage: operationName,
+        raw: platformRaw(text),
+        details: {
+            operationName,
+            resultCode: result?.code ?? null,
+            resultMessage: typeof result?.message === 'string' ? result.message : null
+        }
+    });
+}
 
 function toPublicKeyPem(value) {
     const text = String(value || '').trim();
@@ -38,14 +86,15 @@ export function encryptRsaChunks(text, publicKeyPem) {
 }
 
 function parseJson(text, operationName) {
-    if (!text) throw new OfficialJumpConfigError('paasV2 接口返回为空', {
-        code: 'PAAS_V2_RESPONSE_EMPTY', stage: operationName
+    if (!text) throw platformFailure('paasV2 接口返回为空', {
+        code: 'PAAS_V2_RESPONSE_EMPTY', stage: operationName, details: { operationName }
     });
     try {
         return JSON.parse(text);
     } catch {
-        throw new OfficialJumpConfigError('paasV2 接口返回不是有效 JSON', {
-            code: 'PAAS_V2_RESPONSE_JSON_ERROR', stage: operationName
+        throw platformFailure('paasV2 接口返回不是有效 JSON', {
+            code: 'PAAS_V2_RESPONSE_JSON_ERROR', stage: operationName,
+            raw: platformRaw(text), details: { operationName }
         });
     }
 }
@@ -116,9 +165,10 @@ function parseTaskResultData(data, operationName) {
     const value = typeof data === 'string' ? (data.trim() ? parseJson(data, operationName) : null) : data;
     if (value == null) return null;
     if (typeof value === 'object' && !Array.isArray(value)) return value;
-    throw new OfficialJumpConfigError('paasV2 任务结果格式无效', {
+    throw platformFailure('paasV2 任务结果格式无效', {
         code: 'PAAS_V2_TASK_DATA_INVALID',
-        stage: operationName
+        stage: operationName,
+        details: { operationName }
     });
 }
 
@@ -207,19 +257,14 @@ export function createPaasV2Adapter(options = {}) {
             body
         });
         if (!response.ok) {
-            throw new OfficialJumpConfigError('paasV2 GetTokenInfo 请求失败', {
-                code: 'PAAS_V2_TOKEN_HTTP_FAILURE',
-                stage: 'GetTokenInfo',
-                details: { httpStatus: response.status }
-            });
+            throw httpFailure('paasV2 GetTokenInfo 请求失败', 'PAAS_V2_TOKEN_HTTP_FAILURE',
+                'GetTokenInfo', response, await responseText(response));
         }
         const text = await response.text();
         const result = parseJson(text, 'GetTokenInfo');
         if (String(result.code) !== '10000' || typeof result.data !== 'string' || result.data.length === 0) {
-            throw new OfficialJumpConfigError('paasV2 GetTokenInfo 返回失败', {
-                code: 'PAAS_V2_TOKEN_RESULT_FAILURE',
-                stage: 'GetTokenInfo'
-            });
+            throw resultFailure('paasV2 GetTokenInfo 返回失败', 'PAAS_V2_TOKEN_RESULT_FAILURE',
+                'GetTokenInfo', result, text);
         }
         if (cacheKey !== null) tokenStore.set(cacheKey, result.data);
         return result.data;
@@ -257,28 +302,22 @@ export function createPaasV2Adapter(options = {}) {
     async function readTaskOperation(operationName, params, platformToken) {
         const response = await postTaskOperation(operationName, params, platformToken);
         if (!response.ok) {
-            throw new OfficialJumpConfigError('paasV2 任务查询请求失败', {
-                code: 'PAAS_V2_TASK_HTTP_FAILURE',
-                stage: operationName,
-                details: { httpStatus: response.status }
-            });
+            throw httpFailure('paasV2 任务查询请求失败', 'PAAS_V2_TASK_HTTP_FAILURE',
+                operationName, response, await responseText(response));
         }
-        const result = parseJson(await response.text(), operationName);
+        const text = await response.text();
+        const result = parseJson(text, operationName);
         if (String(result?.code) === '10011') {
-            throw new OfficialJumpConfigError('paasV2 任务查询令牌已过期', {
-                code: 'PAAS_V2_TASK_TOKEN_EXPIRED',
-                stage: operationName
-            });
+            throw resultFailure('paasV2 任务查询令牌已过期', 'PAAS_V2_TASK_TOKEN_EXPIRED',
+                operationName, result, text);
         }
         if (operationName === 'GetTaskState' && String(result?.message || '').includes('任务不存在')
             && String(result?.code) !== '10000') {
             return { finish: 2 };
         }
         if (String(result?.code) !== '10000') {
-            throw new OfficialJumpConfigError('paasV2 平台未返回任务结果', {
-                code: 'PAAS_V2_TASK_RESULT_FAILURE',
-                stage: operationName
-            });
+            throw resultFailure('paasV2 平台未返回任务结果', 'PAAS_V2_TASK_RESULT_FAILURE',
+                operationName, result, text);
         }
         return parseTaskResultData(result.data, operationName);
     }
@@ -312,9 +351,10 @@ export function createPaasV2Adapter(options = {}) {
         case '3':
             return { status: 'scoring', score: null };
         default:
-            throw new OfficialJumpConfigError('paasV2 任务完成状态无效', {
+            throw platformFailure('paasV2 任务完成状态无效', {
                 code: 'PAAS_V2_TASK_STATE_INVALID',
-                stage: 'GetTaskState'
+                stage: 'GetTaskState',
+                details: { operationName: 'GetTaskState', finish: state?.finish ?? null }
             });
         }
     }
@@ -327,18 +367,14 @@ export function createPaasV2Adapter(options = {}) {
         };
         const response = await postTaskOperation('ResetTaskData', params, platformToken);
         if (!response.ok) {
-            throw new OfficialJumpConfigError('paasV2 ResetTaskData 请求失败', {
-                code: 'PAAS_V2_RESET_HTTP_FAILURE',
-                stage: 'ResetTaskData',
-                details: { httpStatus: response.status }
-            });
+            throw httpFailure('paasV2 ResetTaskData 请求失败', 'PAAS_V2_RESET_HTTP_FAILURE',
+                'ResetTaskData', response, await responseText(response));
         }
-        const result = parseJson(await response.text(), 'ResetTaskData');
+        const text = await response.text();
+        const result = parseJson(text, 'ResetTaskData');
         if (String(result?.code) !== '10000') {
-            throw new OfficialJumpConfigError('paasV2 ResetTaskData 返回失败', {
-                code: 'PAAS_V2_RESET_RESULT_FAILURE',
-                stage: 'ResetTaskData'
-            });
+            throw resultFailure('paasV2 ResetTaskData 返回失败', 'PAAS_V2_RESET_RESULT_FAILURE',
+                'ResetTaskData', result, text);
         }
         return true;
     }

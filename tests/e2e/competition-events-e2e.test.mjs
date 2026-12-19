@@ -507,8 +507,12 @@ test('an unconfirmed provider account blocks invitations and retry reuses the sa
     harness.platform.queueSoap('AddTeacher', { code: 10000, succ: true, message: 'no account confirmed', data: [] });
     const rejected = await call('admin', API, input);
     assert.equal(rejected.status, 502, rejected.text);
-    assert.match(rejected.data.error, /创建教师账号.*平台返回码 10000/);
-    assert.doesNotMatch(rejected.data.error, /no account confirmed|AddTeacher/);
+    // The platform's own (masked) words reach the manager; the operation name does not.
+    assert.match(rejected.data.error, /创建教师账号.*平台返回码 10000.*no account confirmed/);
+    assert.doesNotMatch(rejected.data.error, /AddTeacher/);
+    assert.equal(rejected.data.cause, 'platform_rejected');
+    assert.equal(rejected.data.side, 'platform');
+    assert.equal(rejected.data.platformDetail, undefined);
 
     const [failed] = await events('admin', '/manage');
     assert.ok(failed, 'failed provisioning must be recorded for recovery');
@@ -593,8 +597,25 @@ test('SOAP does not treat an existing platform account as a member of a new grou
     const response = await call('admin', API, eventInput(card));
     assert.equal(response.status, 502, response.text);
     assert.match(response.data.error, /已有同名学生账号/);
+    assert.equal(response.data.cause, 'platform_rejected');
+    assert.equal(response.data.side, 'platform');
     assert.equal(harness.platform.state.groups.size, 0);
     assert.deepEqual(await events('teacher', '/mine'), []);
+});
+
+// The mock platform answers HTTP 500 when a queued answer throws.
+test('a platform server error during preparation names the step and side and keeps the event retryable', async () => {
+    const card = await cardFor('net');
+    harness.platform.queueSoap('AddTeacher', new Error('fixture platform unavailable'));
+    const response = await call('admin', API, eventInput(card));
+    assert.equal(response.status, 502, response.text);
+    assert.match(response.data.error, /^「创建教师账号」未完成：竞赛平台服务器出错了（HTTP 500）.*不是你的网络问题/);
+    assert.equal(response.data.cause, 'platform_error');
+    assert.equal(response.data.side, 'platform');
+    assert.equal(response.data.platformDetail, undefined);
+    const [failed] = await events('admin', '/manage');
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.canRetry, true);
 });
 
 test('ordinary card access cannot impersonate a contest teacher or student account', async () => {

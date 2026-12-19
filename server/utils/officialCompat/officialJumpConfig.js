@@ -2,7 +2,6 @@ import {
     OfficialJumpConfigError,
     OfficialJumpNotImplementedError
 } from './errors.js';
-import { resolveOfficialInstance } from './instanceCatalog.js';
 
 export const OFFICIAL_PLATFORM_SERVICES = Object.freeze({
     direct: 'jump',
@@ -36,10 +35,6 @@ export function resolveOfficialPlatform(method) {
     }
     return Object.freeze({ method, serviceName: OFFICIAL_PLATFORM_SERVICES[method] });
 }
-
-// Keep the fixed method/profile lookup in one place. Every public method has
-// exactly one executable official profile.
-export { resolveOfficialInstance };
 
 /** Only the base URL form dynamically confirmed for the official adapters is accepted. */
 export function validateConfirmedOfficialBaseUrl(value) {
@@ -148,7 +143,7 @@ function currentIdentity(config, context) {
     // vendor naming contract for that request (mc{username}/mcs{username}N)
     // even when an old stored template still contains teacherUserName="teacher"
     // or className="默认班级". Explicit context values remain available for
-    // local canary/adapter tests and other deliberate callers.
+    // local adapter tests and other deliberate callers.
     const classOwner = user.classTeacherUsername !== undefined
         && user.classTeacherUsername !== null
         && user.classTeacherUsername !== ''
