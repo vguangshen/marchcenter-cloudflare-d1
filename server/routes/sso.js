@@ -619,8 +619,9 @@ router.post('/expert-accounts/:competitionId', authMiddleware, async (req, res) 
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Pragma', 'no-cache');
 
-    if (normalizeRole(req.user.role) === ROLES.STUDENT) {
-        return res.status(403).json({ error: '学生账号不能进入评委端' });
+    // The judge entry belongs to administrators and super administrators only.
+    if (![ROLES.ADMIN, ROLES.SUPER_ADMIN].includes(normalizeRole(req.user.role))) {
+        return res.status(403).json({ error: '只有管理员可以进入评委端' });
     }
 
     const competitionId = Number(req.params.competitionId);

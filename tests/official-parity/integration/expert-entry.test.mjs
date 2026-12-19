@@ -137,7 +137,7 @@ test('evaluator targets use the selected card platform accounts instead of March
             `INSERT INTO user_permissions (user_id, competition_id) VALUES (?, ?)`,
             teacher.id, competitionId
         );
-        const teacherToken = await harness.issueToken(teacher);
+        let teacherToken = await harness.issueToken(teacher);
         const requestAsTeacher = async (pathname, options = {}) => {
             const response = await harness.miniflare.dispatchFetch(`http://marchcenter.local${pathname}`, {
                 method: options.method || (options.body === undefined ? 'GET' : 'POST'),
@@ -150,10 +150,21 @@ test('evaluator targets use the selected card platform accounts instead of March
             return { response, status: response.status, data: await response.json() };
         };
 
+        // Only administrators judge: the teacher is turned away before anything is prepared.
+        const refused = await requestAsTeacher(`/api/sso/expert-accounts/${competitionId}`, {
+            body: { studentIndex: 3 }
+        });
+        assert.equal(refused.status, 403);
+        assert.equal(refused.data.error, '只有管理员可以进入评委端');
+        assert.equal((await harness.rows('SELECT COUNT(*) AS n FROM user_competition_expert_accounts WHERE user_id = ?', teacher.id))[0].n, 0);
+
+        // The same account, now an administrator, judges with its platform accounts.
+        await harness.run("UPDATE users SET role = 'admin' WHERE id = ?", teacher.id);
+        teacherToken = await harness.issueToken({ ...teacher, role: 'admin' });
         const selected = await requestAsTeacher(`/api/sso/expert-accounts/${competitionId}`, {
             body: { studentIndex: 3 }
         });
-        assert.equal(selected.status, 200);
+        assert.equal(selected.status, 200, JSON.stringify(selected.data));
         assert.equal(selected.data.account.selectedStudentIndex, 3);
         assert.equal(selected.data.account.studentAccountName, 'remote-teacher-3');
         assert.deepEqual(selected.data.account.studentAccountNames, [

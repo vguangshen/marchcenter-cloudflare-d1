@@ -573,7 +573,10 @@ const ContestCard = ({
         && onOpenAdminEntry
     );
     const adminEntryLabel = link.ssoMethod === 'java' ? 'Admin' : 'Root';
-    const expertEntryAvailable = supportsExpertLogin && !isLocked && !isClassRemoved;
+    // Only administrators and super administrators judge; teachers no longer see the entry.
+    const expertEntryAvailable = supportsExpertLogin && ['admin', 'super_admin'].includes(userRole) && !isLocked && !isClassRemoved;
+    // Without Admin/Root or judge entries (an ordinary teacher) 教师端 is a plain button.
+    const teacherMenuHasEntries = adminEntryAvailable || expertEntryAvailable;
 
     useEffect(() => {
         if (!manualCredentialEnabled || !link.manualCredentialActive) setManualCredential(null);
@@ -1182,9 +1185,9 @@ const ContestCard = ({
                             >
                                     {!isStudentUser && <div
                                         className="relative"
-                                        onMouseEnter={() => setTeacherMenuOpen(true)}
+                                        onMouseEnter={() => { if (teacherMenuHasEntries) setTeacherMenuOpen(true); }}
                                         onMouseLeave={() => { if (touchRoleMenu !== 'teacher') setTeacherMenuOpen(false); }}
-                                        onFocus={() => setTeacherMenuOpen(true)}
+                                        onFocus={() => { if (teacherMenuHasEntries) setTeacherMenuOpen(true); }}
                                         onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && touchRoleMenu !== 'teacher') setTeacherMenuOpen(false); }}
                                     >
                                         {adminEntryAvailable && (
@@ -1239,15 +1242,15 @@ const ContestCard = ({
                                         <button
                                             type="button"
                                             onClick={(e) => handleRoleTriggerClick(e, 'teacher')}
-                                            onPointerDown={(e) => startRoleMenuPress('teacher', e)}
+                                            onPointerDown={teacherMenuHasEntries ? (e) => startRoleMenuPress('teacher', e) : undefined}
                                             onPointerUp={cancelRoleMenuPress}
                                             onPointerCancel={cancelRoleMenuPress}
                                             onPointerLeave={cancelRoleMenuPress}
                                             disabled={isTeacherOpening}
                                             aria-busy={isTeacherOpening}
-                                            aria-haspopup="menu"
-                                            aria-expanded={teacherMenuOpen}
-                                            aria-label="教师端；短按进入，长按展开更多入口"
+                                            aria-haspopup={teacherMenuHasEntries ? 'menu' : undefined}
+                                            aria-expanded={teacherMenuHasEntries ? teacherMenuOpen : undefined}
+                                            aria-label={teacherMenuHasEntries ? '教师端；短按进入，长按展开更多入口' : '教师端'}
                                             onContextMenu={(e) => e.preventDefault()}
                                             className="contest-card-action contest-card-action--teacher contest-card-role-trigger w-[72px] h-7 flex items-center justify-center gap-1 text-[10px] font-bold rounded-xl border border-blue-200 bg-blue-50/95 text-blue-700 hover:bg-blue-600 hover:text-white hover:border-blue-600 transition-all shadow-sm shadow-blue-100/60 disabled:cursor-wait disabled:opacity-70"
                                         >

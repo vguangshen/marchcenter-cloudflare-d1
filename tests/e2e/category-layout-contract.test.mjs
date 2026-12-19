@@ -189,7 +189,8 @@ test('Java Admin and .NET Root both use their platform-native automatic login en
     assert.match(contestCard, /<Sparkles className="mr-1 h-3 w-3 shrink-0" \/>[\s\S]*<span>攻略<\/span>/);
     assert.match(styles, /\.contest-card-guide-action \{[\s\S]*transition-duration:\s*300ms[\s\S]*cubic-bezier\(\.22, 1, \.36, 1\)/);
     assert.match(styles, /\.contest-card-guide-action--exiting \{[\s\S]*translate3d\(-100%, 0, 0\)/);
-    assert.match(contestCard, /expertEntryAvailable = supportsExpertLogin && !isLocked && !isClassRemoved/);
+    assert.match(contestCard, /expertEntryAvailable = supportsExpertLogin && \['admin', 'super_admin'\]\.includes\(userRole\) && !isLocked && !isClassRemoved/);
+    assert.match(contestCard, /teacherMenuHasEntries = adminEntryAvailable \|\| expertEntryAvailable/);
     assert.match(contestCard, /absolute left-full top-0[\s\S]*pl-1\.5[\s\S]*contest-card-action--expert/);
     assert.match(contestCard, /aria-hidden=\{!teacherMenuOpen\}[\s\S]*tabIndex=\{teacherMenuOpen \? undefined : -1\}[\s\S]*teacherMenuOpen \? 'contest-card-expert-action--visible' : ''/);
     assert.match(contestCard, /w-\[72px\] pt-1\.5[\s\S]*teacherMenuOpen \? 'visible translate-y-0 opacity-100'/);
