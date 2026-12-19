@@ -41,6 +41,10 @@ const AgentTaskCard = ({
     const isCompleted = status === 'completed';
     const hasStarted = hasEntered || isCompleted || status === 'scoring';
     const hasScore = isCompleted && Number.isFinite(scoreResult.score);
+    // Once a scored round has been reset, the card shows two figures: the
+    // current round and the best round so far (which this round may raise).
+    const previousBest = Number.isFinite(link.agentBestScore) ? link.agentBestScore : null;
+    const bestScore = previousBest === null ? null : hasScore ? Math.max(previousBest, scoreResult.score) : previousBest;
     const scoreStatus = !hasStarted ? '未开始' : scoreError ? '查分失败' : scoreLoading ? '查询中' : status === 'scoring' ? '评分中'
         : status === 'in_progress' ? '未完成' : status === 'completed' ? '暂无得分' : '未查分';
     const refreshLabel = scoreLoading ? '查询中' : scoreError ? '重试查分' : scoreResult ? '刷新得分' : '查询得分';
@@ -91,6 +95,22 @@ const AgentTaskCard = ({
 
                 <div className="mt-auto pt-2.5">
                     <div className="agent-task-score flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-xl border px-2.5 py-1">
+                        {bestScore !== null ? (
+                            <div role="status" className="flex min-h-8 min-w-0 items-center gap-2" title={scoreError || undefined}>
+                                <Award aria-hidden="true" className="agent-task-score-label h-3.5 w-3.5 shrink-0" />
+                                <span className="agent-task-score-stat">
+                                    <span className="agent-task-score-label">本轮</span>
+                                    {hasScore
+                                        ? <span className="agent-task-score-value text-sm font-extrabold tabular-nums">{scoreFormatter.format(scoreResult.score)}<span className="ml-px text-[9px] font-semibold">分</span></span>
+                                        : <span className={`text-[11px] font-semibold ${scoreError ? 'text-rose-700 dark:text-rose-300' : status === 'scoring' ? 'text-amber-700 dark:text-amber-300' : 'text-slate-600 dark:text-slate-300'}`}>{scoreStatus}</span>}
+                                </span>
+                                <span aria-hidden="true" className="agent-task-score-divider" />
+                                <span className="agent-task-score-stat">
+                                    <span className="agent-task-score-label">历史最高</span>
+                                    <span className="agent-task-score-value text-sm font-extrabold tabular-nums">{scoreFormatter.format(bestScore)}<span className="ml-px text-[9px] font-semibold">分</span></span>
+                                </span>
+                            </div>
+                        ) : (
                         <div role="status" className="flex min-h-8 min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5" title={scoreError || undefined}>
                             <span className="agent-task-score-label inline-flex items-center gap-1 text-[11px] font-semibold"><Award aria-hidden="true" className="h-3.5 w-3.5" />得分</span>
                             {hasScore ? (
@@ -103,8 +123,9 @@ const AgentTaskCard = ({
                             )}
                             {isCompleted && <span className="agent-task-badge rounded-full px-1.5 py-0.5 text-[10px] font-semibold">已完成</span>}
                         </div>
+                        )}
                         {hasStarted && onRefreshScore && (
-                            <button type="button" onClick={() => onRefreshScore(link)} disabled={scoreLoading || resetting || isOpening} aria-busy={scoreLoading} className="mc-button mc-button--ghost agent-task-score-action ml-auto !min-h-8 !gap-1 !rounded-lg !px-1.5 !py-1 !text-[10px]">
+                            <button type="button" onClick={() => onRefreshScore(link)} disabled={scoreLoading || resetting || isOpening} aria-busy={scoreLoading} className="mc-button mc-button--ghost agent-task-score-action ml-auto !min-h-7 !gap-1 !rounded-full !px-2 !py-1 !text-[10px]">
                                 <RefreshCw aria-hidden="true" className={`h-3 w-3 shrink-0 ${scoreLoading ? 'animate-spin' : ''}`} />
                                 {refreshLabel}
                             </button>
@@ -112,12 +133,12 @@ const AgentTaskCard = ({
                     </div>
                     <div className="mt-2 flex min-w-0 items-center gap-1.5">
                         {onReset && (
-                            <button type="button" onClick={resetTask} disabled={resetting || isOpening} aria-busy={resetting} className="mc-button mc-button--secondary mc-button--compact !min-h-10 shrink-0 !rounded-xl !px-2 !text-[11px]">
+                            <button type="button" onClick={resetTask} disabled={resetting || isOpening} aria-busy={resetting} className="mc-button mc-button--secondary mc-button--compact agent-task-pill agent-task-reset-button shrink-0 !gap-1 !px-2.5 !text-[11px] !font-bold">
                                 {resetting ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />}
                                 {resetting ? '重置中' : '重置任务'}
                             </button>
                         )}
-                        <button type="button" onClick={openTask} disabled={isOpening || resetting || (isCompleted && scoreLoading)} aria-busy={isOpening} title={openLabel} className={`mc-button ${isCompleted ? 'agent-task-details-button' : 'mc-button--accent agent-task-enter-button text-white shadow-sm'} !min-h-10 min-w-0 flex-1 !gap-1.5 !rounded-xl !px-2 !text-[11px] !font-black`}>
+                        <button type="button" onClick={openTask} disabled={isOpening || resetting || (isCompleted && scoreLoading)} aria-busy={isOpening} title={openLabel} className={`mc-button ${isCompleted ? 'agent-task-details-button' : 'mc-button--accent agent-task-enter-button text-white shadow-sm'} agent-task-pill min-w-0 flex-1 !gap-1.5 !px-3 !text-[11px] !font-black`}>
                             {isOpening ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 animate-spin" /> : isCompleted ? <ClipboardList aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /> : <ExternalLink aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
                             <span className="truncate">{openLabel}</span>
                         </button>

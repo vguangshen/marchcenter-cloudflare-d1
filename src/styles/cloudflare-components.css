@@ -589,6 +589,57 @@
 .dark .agent-task-score-label,.dark .agent-task-score-value,.dark .agent-task-score-action {
   color:color-mix(in srgb,var(--agent-theme-solid,#7c3aed) 30%,#f8fafc);
 }
+.agent-task-score-stat {
+  display:inline-flex;
+  min-width:0;
+  flex-direction:column;
+  align-items:flex-start;
+  gap:2px;
+  line-height:1
+}
+.agent-task-score-stat .agent-task-score-label {
+  font-size:9px;
+  font-weight:700;
+  letter-spacing:.02em;
+  white-space:nowrap;
+  opacity:.75
+}
+.agent-task-score-stat .agent-task-score-value {
+  line-height:1;
+  white-space:nowrap
+}
+.agent-task-score-divider {
+  align-self:stretch;
+  width:1px;
+  margin-block:4px;
+  background:color-mix(in srgb,var(--agent-theme-border,#ddd6fe) 90%,transparent)
+}
+.dark .agent-task-score-divider {
+  background:color-mix(in srgb,var(--agent-theme-solid,#7c3aed) 35%,transparent)
+}
+/* Pill-shaped actions: slimmer than the regular control, fully rounded ends. */
+.mc-button.agent-task-pill {
+  min-height:2.25rem;
+  height:2.25rem;
+  padding-block:0;
+  border-radius:9999px
+}
+.mc-button.agent-task-reset-button {
+  border-color:color-mix(in srgb,var(--agent-theme-border,#ddd6fe) 85%,transparent);
+  background:var(--mc-color-surface);
+  color:var(--agent-theme-badge-text,#6d28d9);
+  box-shadow:none
+}
+.mc-button.agent-task-reset-button:hover:not(:disabled) {
+  border-color:var(--agent-theme-solid,#7c3aed);
+  background:color-mix(in srgb,var(--agent-theme-soft,#f5f3ff) 80%,var(--mc-color-surface));
+  color:var(--agent-theme-badge-text,#6d28d9)
+}
+.dark .mc-button.agent-task-reset-button {
+  border-color:color-mix(in srgb,var(--agent-theme-solid,#7c3aed) 40%,transparent);
+  background:transparent;
+  color:color-mix(in srgb,var(--agent-theme-solid,#7c3aed) 30%,#f8fafc)
+}
 .agent-task-enter-button {
   background-image:var(--agent-theme-button,linear-gradient(90deg, var(--color-indigo-600, #4f46e5), #7c3aed))!important
 }

@@ -21,15 +21,24 @@ test('presentation edits preserve entry and score, and rebinding expires both', 
         await harness.run(`INSERT INTO user_agent_task_results (user_id, competition_id, sso_config_id, target_url,
             task_id, answer_type, software_unique, status, score) VALUES (1, ?, ?, ?, ?, '1', ?, 'completed', 88)`,
         id, configId, url, data.paasV2PlugFlag, data.paasV2SoftwareUnique);
+        await harness.run(`INSERT INTO user_agent_task_best_scores (user_id, competition_id, sso_config_id, target_url,
+            task_id, software_unique, best_score) VALUES (1, ?, ?, ?, ?, ?, 91)`,
+        id, configId, url, data.paasV2PlugFlag, data.paasV2SoftwareUnique);
         assert.deepEqual((await current()).agentResult, { status: 'completed', score: 88 });
+        assert.equal((await current()).agentBestScore, 91);
         const edited = await update({ title: 'New title', description: 'Task introduction' });
         assert.equal(edited.status, 200, edited.text);
         assert.equal(edited.data.has_executed, 1);
         assert.deepEqual((await current()).agentResult, { status: 'completed', score: 88 });
+        assert.equal((await current()).agentBestScore, 91);
         const rebound = await update({ paasV2PlugFlag: 'new-task' });
         assert.equal(rebound.status, 200, rebound.text);
         assert.equal(rebound.data.has_executed, 0);
         assert.equal((await current()).agentResult, null);
+        assert.equal((await current()).agentBestScore, null);
+        assert.equal((await update({ paasV2PlugFlag: 'original-task' })).status, 200);
+        assert.equal((await current()).agentBestScore, null, 'rebinding discards the earlier best score');
+        assert.equal((await update({ paasV2PlugFlag: 'new-task' })).status, 200);
         assert.equal((await update({})).status, 200);
         const restoredBinding = await current();
         assert.equal(restoredBinding.has_executed, 0);
@@ -75,7 +84,8 @@ test('agent task scores refresh, persist per user and clear after reset', async 
         assert.equal(harness.platform.state.requests.length, 0);
         await harness.run('INSERT INTO user_permissions (user_id, competition_id) VALUES (?, ?)', other.id, competitionId);
 
-        harness.platform.queueJava('GetTokenInfo', [success('mock-token'), success('mock-reset-token'), success('mock-reset-retry-token')]);
+        harness.platform.queueJava('GetTokenInfo', [success('mock-token'), success('mock-reset-token'), success('mock-reset-retry-token'),
+            success('mock-reset-second-token'), success('mock-reset-third-token')]);
         harness.platform.queueJava('GetTaskState', [
             success({ finish: 3 }),
             success(JSON.stringify({ finish: 1 })),
@@ -86,7 +96,7 @@ test('agent task scores refresh, persist per user and clear after reset', async 
             success({ objScore: '70.25', subScore: 11.5 }),
             success({ objScore: 0, subScore: 0 })
         ]);
-        harness.platform.queueJava('ResetTaskData', [{ code: '50000' }, success(null)]);
+        harness.platform.queueJava('ResetTaskData', [{ code: '50000' }, success(null), success(null), success(null)]);
 
         const launch = await harness.api('/api/sso/execute', { body: { competitionId } });
         assert.equal(launch.status, 200, launch.text);
@@ -139,10 +149,29 @@ test('agent task scores refresh, persist per user and clear after reset', async 
         const afterReset = await listCard();
         assert.equal(afterReset.has_executed, 0);
         assert.equal(afterReset.agentResult, null);
+        assert.equal(afterReset.agentBestScore, 0, 'the reset round keeps its score as the best so far');
+        assert.equal((await listCard(otherHeaders)).agentBestScore, null);
+
+        // Each reset keeps the higher of the earlier best and the round it ends.
+        const finishRound = score => harness.run(`INSERT INTO user_agent_task_results (user_id, competition_id, sso_config_id,
+            target_url, task_id, answer_type, software_unique, status, score) VALUES (1, ?, ?, ?, ?, ?, ?, 'completed', ?)`,
+        competitionId, configId, jumpBaseUrl, config.plugFlag, config.answerType, config.softwareUnique, score);
+        await finishRound(64.5);
+        const secondRound = await listCard();
+        assert.deepEqual(secondRound.agentResult, { status: 'completed', score: 64.5 });
+        assert.equal(secondRound.agentBestScore, 0);
+        assert.equal((await resetTask()).status, 200);
+        assert.equal((await listCard()).agentBestScore, 64.5);
+        await finishRound(30);
+        assert.equal((await resetTask()).status, 200);
+        const thirdRound = await listCard();
+        assert.equal(thirdRound.agentResult, null);
+        assert.equal(thirdRound.agentBestScore, 64.5);
         assert.deepEqual(
             harness.platform.state.requests.map(request => request.operationName),
             ['GetTokenInfo', 'GetTaskState', 'GetTaskState', 'GetTrainingScore', 'GetTaskState',
-                'GetTaskState', 'GetTrainingScore', 'GetTokenInfo', 'ResetTaskData', 'GetTokenInfo', 'ResetTaskData']
+                'GetTaskState', 'GetTrainingScore', 'GetTokenInfo', 'ResetTaskData', 'GetTokenInfo', 'ResetTaskData',
+                'GetTokenInfo', 'ResetTaskData', 'GetTokenInfo', 'ResetTaskData']
         );
     } finally {
         await harness.dispose();

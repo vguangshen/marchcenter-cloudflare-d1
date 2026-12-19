@@ -679,6 +679,27 @@ router.post('/reset', authMiddleware, async (req, res) => {
             const values = paasV2BindingValues(card);
             const [current] = await pool.batch([
                 [`SELECT EXISTS (${currentPaasV2Binding}) AS matches`, values],
+                // Keep the finished round's score: after a reset the card shows
+                // the best of the earlier rounds next to the new round's score.
+                [`INSERT INTO user_agent_task_best_scores
+                    (user_id, competition_id, sso_config_id, target_url, task_id, software_unique, best_score)
+                 SELECT user_id, competition_id, sso_config_id, target_url, task_id, software_unique, score
+                   FROM user_agent_task_results
+                  WHERE user_id = ? AND competition_id = ? AND status = 'completed' AND score IS NOT NULL
+                    AND sso_config_id IS ? AND target_url IS ? AND NULLIF(task_id, '') IS ?
+                    AND NULLIF(software_unique, '') IS ? AND EXISTS (${currentPaasV2Binding})
+                 ON CONFLICT(user_id, competition_id) DO UPDATE SET
+                    best_score = CASE WHEN user_agent_task_best_scores.sso_config_id IS excluded.sso_config_id
+                            AND user_agent_task_best_scores.target_url IS excluded.target_url
+                            AND NULLIF(user_agent_task_best_scores.task_id, '') IS NULLIF(excluded.task_id, '')
+                            AND NULLIF(user_agent_task_best_scores.software_unique, '') IS NULLIF(excluded.software_unique, '')
+                        THEN MAX(user_agent_task_best_scores.best_score, excluded.best_score)
+                        ELSE excluded.best_score END,
+                    sso_config_id = excluded.sso_config_id,
+                    target_url = excluded.target_url,
+                    task_id = excluded.task_id,
+                    software_unique = excluded.software_unique`,
+                [req.user.id, card.id, ...values.slice(1), ...values]],
                 ...['user_workflow_status', 'user_agent_task_results'].map(table => [
                     `DELETE FROM ${table} WHERE user_id = ? AND competition_id = ? AND EXISTS (${currentPaasV2Binding})`,
                     [req.user.id, card.id, ...values]

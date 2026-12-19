@@ -206,7 +206,7 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
         if (!isCurrentSession()) return notify('请先登录', 'warning');
         if (!await confirmAction({
             title: '重置智能体任务',
-            message: '该操作会清空当前账号在大渔平台的此任务进度和得分，重置后需要重新开始。确定继续吗？',
+            message: '该操作会清空当前账号在大渔平台的此任务进度和得分，重置后需要重新开始；本轮已出的得分会保留在卡片的「历史最高」里。确定继续吗？',
             confirmText: '确认重置'
         })) return;
         const cardId = link.id;
@@ -226,10 +226,17 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
                 fallback: '重置任务失败', signal: controller.signal, retry: 0
             });
             if (!isActive()) return;
+            const shownState = scoreState.session === session ? scoreState.cards[cardId] : null;
+            const shownResult = shownState?.binding === binding ? shownState.result : null;
             updateCardState(cardId, binding, { result: null });
-            setLinks(previous => previous.map(card => card.id === cardId
-                ? { ...card, has_executed: 0, agentResult: null }
-                : card));
+            // The server keeps the reset round's score as the best so far; show
+            // it at once instead of waiting for the list to reload.
+            setLinks(previous => previous.map(card => {
+                if (card.id !== cardId) return card;
+                const scores = [card.agentBestScore, shownResult?.status === 'completed' ? shownResult.score : null,
+                    card.agentResult?.status === 'completed' ? card.agentResult.score : null].filter(Number.isFinite);
+                return { ...card, has_executed: 0, agentResult: null, agentBestScore: scores.length ? Math.max(...scores) : null };
+            }));
             await fetchLinks({ animate: false });
             if (isActive()) notify('已重置任务', 'success');
         } catch (error) {

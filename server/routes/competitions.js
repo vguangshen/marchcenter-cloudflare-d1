@@ -268,6 +268,7 @@ router.get("/", authMiddleware, async (req, res) => {
                         ELSE (SELECT name FROM paas_v2_platforms WHERE id = c.agent_display_platform_id) END AS agentGroupTitle,
                     result.status AS agentResultStatus,
                     result.score AS agentResultScore,
+                    best.best_score AS agentBestScore,
                     c.created_at,
                     CASE WHEN uws.id IS NOT NULL THEN 1 ELSE 0 END AS has_executed,
                     EXISTS(
@@ -307,14 +308,19 @@ router.get("/", authMiddleware, async (req, res) => {
                       AND NULLIF(result.task_id, '') IS NULLIF(c.paas_v2_plug_flag, '')
                       AND result.answer_type = ?
                       AND NULLIF(result.software_unique, '') IS NULLIF(c.paas_v2_software_unique, '')
+                LEFT JOIN user_agent_task_best_scores best
+                       ON c.sso_method = 'paasV2' AND best.user_id = ? AND best.competition_id = c.id
+                      AND best.sso_config_id = c.sso_config_id AND best.target_url = c.url
+                      AND NULLIF(best.task_id, '') IS NULLIF(c.paas_v2_plug_flag, '')
+                      AND NULLIF(best.software_unique, '') IS NULLIF(c.paas_v2_software_unique, '')
                 ${restricted ? "WHERE COALESCE(c.sso_check_state,'') NOT IN ('new','testing')" : ''}
                 ORDER BY c.id DESC
             `;
         const [rows] = await pool.query(query, [
             userId, userId, userId, userId, userId,
-            ...(restricted ? [userId] : []), userId, userId, PAAS_V2_ANSWER_TYPE
+            ...(restricted ? [userId] : []), userId, userId, PAAS_V2_ANSWER_TYPE, userId
         ]);
-        const visibleRows = rows.map(({ agentResultStatus, agentResultScore, ruleUserId, ruleUnlockTime, ruleLockTime, ...row }) => {
+        const visibleRows = rows.map(({ agentResultStatus, agentResultScore, agentBestScore, ruleUserId, ruleUnlockTime, ruleLockTime, ...row }) => {
             const parsed = {
                 ...row,
                 classDeleteMapping: parseClassDeleteMapping(row.classDeleteMapping, row.id),
@@ -323,6 +329,7 @@ router.get("/", authMiddleware, async (req, res) => {
             if (row.ssoMethod === 'paasV2') {
                 parsed.paasV2AnswerType = PAAS_V2_ANSWER_TYPE;
                 parsed.agentResult = agentResultStatus ? { status: agentResultStatus, score: agentResultScore } : null;
+                parsed.agentBestScore = agentBestScore ?? null;
             }
             if (restricted) parsed._overrideTime = ruleUserId == null ? null : { unlockTime: ruleUnlockTime, lockTime: ruleLockTime };
             if (isSuperAdmin(req.user) && row.adminEntryCredentials) {
@@ -530,11 +537,11 @@ router.put("/:id", authMiddleware, adminOnly, async (req, res) => {
         const changedTask = `${changedPlatform} OR (sso_method = 'paasV2' AND (
             NULLIF(paas_v2_plug_flag, '') IS NOT ? OR NULLIF(paas_v2_software_unique, '') IS NOT ?))`;
         const taskBinding = [...platformBinding, plugFlag, softwareUnique];
-        const clearTaskState = ['user_workflow_status', 'user_agent_task_results'].map(table => [
+        const clearTaskState = ['user_workflow_status', 'user_agent_task_results', 'user_agent_task_best_scores'].map(table => [
             `DELETE FROM ${table} WHERE competition_id = ? AND EXISTS (SELECT 1 FROM competitions WHERE id = ? AND ${editable} AND (${changedTask}))`,
             [id, id, ...taskBinding]
         ]);
-        const [, , , updated, status] = await pool.batch([
+        const [updated, status] = (await pool.batch([
             ...clearTaskState,
             [`DELETE FROM user_platform_account_status WHERE competition_id = ? AND EXISTS (
                 SELECT 1 FROM competitions WHERE id = ? AND ${editable} AND (${changedPlatform}))`, [id, id, ...platformBinding]],
@@ -548,7 +555,7 @@ router.put("/:id", authMiddleware, adminOnly, async (req, res) => {
                 id
             ]],
             ['SELECT EXISTS (SELECT 1 FROM user_workflow_status WHERE competition_id = ? AND user_id = ?) AS has_executed', [id, req.user.id]]
-        ]);
+        ])).slice(-2);
         if (!updated.affectedRows) {
             const [[exists]] = await pool.query('SELECT id FROM competitions WHERE id = ? LIMIT 1', [id]);
             return exists

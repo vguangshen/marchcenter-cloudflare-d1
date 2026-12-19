@@ -71,7 +71,7 @@ const BACKUP_TABLES = [
     'user_platform_account_status', 'user_competition_student_accounts',
     'user_competition_expert_accounts', 'user_competition_expert_student_bindings',
     'user_class_removals', 'user_login_locations',
-    'paas_v2_platforms', 'paas_v2_catalogs', 'user_agent_task_results',
+    'paas_v2_platforms', 'paas_v2_catalogs', 'user_agent_task_results', 'user_agent_task_best_scores',
     'announcements', 'user_gifts', 'ai_settings',
     'support_tickets', 'support_ticket_messages', 'support_ticket_attachments',
     'support_chat_conversations', 'support_chat_messages', 'support_chat_attachments', 'support_chat_options',
