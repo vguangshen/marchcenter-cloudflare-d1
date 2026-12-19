@@ -19,6 +19,7 @@ import { leaveClass, queueAccountClassDeletions, startAccountClassDeletions } fr
 import { requestBindingCode, bindVerifiedEmail } from '../services/emailBinding.js';
 import { isValidEmail } from '../services/emailService.js';
 import { normalizeUsername, usernameSpellings } from '../utils/username.js';
+import { accountStillHasRole, classesExist, classGuardError, runGuardedBatch, teacherClassesEmpty } from '../utils/classGuards.js';
 
 const router = express.Router();
 const RESET_REVOKE_DELAYS_MS = Object.freeze({ immediate: 0, '1d': 24 * 60 * 60 * 1000, '7d': 7 * 24 * 60 * 60 * 1000 });
@@ -219,8 +220,11 @@ function userIdChunks(ids) {
     return chunks;
 }
 
-async function deleteUsersAtomically(statements) {
-    const results = await pool.batch([
+// teacherIds: deleted teachers whose classes go with them; the batch aborts if
+// a student joined one of those classes after the check before it.
+async function deleteUsersAtomically(statements, teacherIds = []) {
+    const results = await runGuardedBatch(pool, [
+        ...(teacherIds.length ? [teacherClassesEmpty(teacherIds)] : []),
         ...statements,
         [`INSERT INTO content_revisions (content_type, revision, updated_at)
           VALUES (?, 1, CURRENT_TIMESTAMP)
@@ -370,7 +374,8 @@ async function createUsersBatch(actorUser, inputUsers) {
     }
     const passwordHashes = await Promise.all(normalizedUsers.map(item => hashPassword(item.password)));
     const changeDeadline = passwordChangeDeadline();
-    const statements = [];
+    // The classes checked above must still exist when the accounts are written.
+    const statements = studentClassIds.length ? [classesExist(studentClassIds)] : [];
     normalizedUsers.forEach((item, index) => {
         // The creator knows the initial password, so the new owner is reminded
         // to replace it and is locked once the grace period ends, like a reset.
@@ -420,7 +425,7 @@ async function createUsersBatch(actorUser, inputUsers) {
     });
     // D1 batch is transactional. Keep account, class and selected access rules
     // in one transaction so a later failure cannot leave over-permitted users.
-    await pool.batch(statements);
+    await runGuardedBatch(pool, statements);
     const [createdRows] = await pool.query(
         `SELECT u.id, u.username, u.email, u.role, u.class_id AS classId, c.name AS className
          FROM users u LEFT JOIN classes c ON c.id = u.class_id WHERE u.username IN (SELECT value FROM json_each(?))`,
@@ -787,7 +792,14 @@ router.patch('/:id/role', authMiddleware, adminOnly, async (req, res) => {
         // The platform classes it used so far are named after its current
         // class's owner; a new role puts it in another class from its next entry.
         const roleMovesClass = !(nextRole === ROLES.TEACHER && target.role === ROLES.TEACHER);
-        const statements = roleMovesClass ? leaveClass(target.id) : [];
+        // Rechecked inside the batch: the class being joined still exists, and
+        // the class being dissolved still has no students.
+        const statements = [
+            accountStillHasRole(target.id, target.role),
+            ...(nextRole === ROLES.STUDENT ? [classesExist([classId])] : []),
+            ...(leavesTeacher ? [teacherClassesEmpty([target.id])] : []),
+            ...(roleMovesClass ? leaveClass(target.id) : [])
+        ];
         if (nextRole === ROLES.TEACHER && target.role === ROLES.TEACHER) {
             statements.push(['UPDATE classes SET created_by = ?, group_id = ?, updated_at = CURRENT_TIMESTAMP WHERE teacher_user_id = ?', [groupOwnerId, customGroupId, target.id]]);
         } else if (nextRole === ROLES.TEACHER) {
@@ -804,6 +816,8 @@ router.patch('/:id/role', authMiddleware, adminOnly, async (req, res) => {
         try {
             await pool.batch(statements);
         } catch (error) {
+            const guarded = classGuardError(error);
+            if (guarded) throw guarded;
             if (/UNIQUE/i.test(error.message || '')) throw httpError('已存在同名班级，无法为该账号创建教师班级', 409);
             throw error;
         }
@@ -1022,7 +1036,7 @@ async function deleteUsersBatch(actorUser, inputIds) {
         statements.push(['DELETE FROM classes WHERE teacher_user_id IN (?)', [chunk]]);
     }
     for (const chunk of chunks) statements.push(['DELETE FROM users WHERE id IN (?)', [chunk]]);
-    const giftsRevision = await deleteUsersAtomically(statements);
+    const giftsRevision = await deleteUsersAtomically(statements, teacherIds);
     return { ids, giftsRevision };
 }
 
@@ -1068,7 +1082,7 @@ router.delete("/:id", authMiddleware, userManagerOnly, async (req, res) => {
         }
         statements.push(...queueDeletedUserAttachments([target.id]));
         statements.push(['DELETE FROM users WHERE id = ?', [req.params.id]]);
-        const giftsRevision = await deleteUsersAtomically(statements);
+        const giftsRevision = await deleteUsersAtomically(statements, target.role === ROLES.TEACHER ? [target.id] : []);
         startAccountClassDeletions();
         res.json({ success: true, giftsRevision });
     } catch (err) {
@@ -1262,9 +1276,9 @@ router.patch("/:id/class", authMiddleware, userManagerOnly, async (req, res) => 
         }
         // The platform classes it used so far stay with its old teacher; its
         // next entry syncs its account into the new class.
-        const statements = Number(target.class_id) === classId ? [] : leaveClass(target.id);
+        const statements = [accountStillHasRole(target.id, target.role), classesExist([classId]), ...(Number(target.class_id) === classId ? [] : leaveClass(target.id))];
         statements.push(['UPDATE users SET class_id = ? WHERE id = ?', [classId, target.id]]);
-        await pool.batch(statements);
+        await runGuardedBatch(pool, statements);
         res.json({ success: true, classId, className: classRow.name });
     } catch (err) {
         res.status(err.status || 500).json({ error: err.message });
