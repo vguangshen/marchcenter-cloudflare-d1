@@ -1144,7 +1144,11 @@ test('the security card folds away after 10 seconds unless the user starts filli
         await page.goto(`${origin}/?mode=app&remind=1`);
         const card = page.getByRole('region', { name: '完善账号安全', exact: true });
         await card.waitFor();
+        // The countdown is on the card: a note with the seconds and a ring on the collapse button.
+        await card.getByText('10 秒后自动收起', { exact: false }).waitFor();
+        assert.equal(await card.locator('.acct-timer-ring').count(), 1);
         await page.clock.fastForward(9_000);
+        await card.getByText('1 秒后自动收起', { exact: false }).waitFor();
         assert.equal(await card.count(), 1, 'still open before 10 seconds');
         await page.clock.fastForward(1_500);
         await card.waitFor({ state: 'detached' });
@@ -1154,6 +1158,7 @@ test('the security card folds away after 10 seconds unless the user starts filli
         // Reopened on purpose, it stays open.
         await edgeTab.click();
         await card.waitFor();
+        assert.equal(await card.getByText('秒后自动收起', { exact: false }).count(), 0, 'no countdown on a card the user opened');
         await page.clock.fastForward(30_000);
         assert.equal(await card.count(), 1, 'a card the user opened does not fold itself away');
 
@@ -1163,7 +1168,10 @@ test('the security card folds away after 10 seconds unless the user starts filli
         await card.waitFor();
         await page.clock.fastForward(4_000);
         await card.getByLabel('新密码', { exact: true }).fill('Chosen');
+        await card.getByText('已保持展开', { exact: true }).waitFor();
+        assert.equal(await card.locator('.acct-timer-ring').count(), 0);
         await page.clock.fastForward(30_000);
+        await card.getByText('已保持展开', { exact: true }).waitFor({ state: 'detached' });
         assert.equal(await card.count(), 1, 'a card being filled in stays open');
     } finally { await page.close(); }
 });

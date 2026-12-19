@@ -4898,6 +4898,100 @@ html:has(.dashboard-navbar):not(:has([data-appearance-preview])) {
 .acct-collapse-toggle:hover svg { transform: translateY(2px); }
 .acct-card--exit .acct-collapse-toggle svg { transform: translateY(3px) scale(.85); }
 
+/* Auto-collapse countdown: a ring that drains around the collapse button (the
+   card folds toward it) and a one-line note under the header. */
+.acct-collapse-toggle .acct-timer-ring,
+.acct-collapse-toggle:hover .acct-timer-ring,
+.acct-card--exit .acct-collapse-toggle .acct-timer-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+
+.acct-timer-ring circle {
+  fill: none;
+  stroke-width: 2;
+}
+
+.acct-timer-ring__track { stroke: rgba(148, 163, 184, .25); }
+.dark .acct-timer-ring__track { stroke: rgba(148, 163, 184, .18); }
+
+.acct-timer-ring__bar {
+  stroke: #f59e0b;
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  animation: acct-timer-drain var(--acct-timer-ms, 10s) linear forwards;
+}
+
+.dark .acct-timer-ring__bar { stroke: #fbbf24; }
+
+@keyframes acct-timer-drain {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: 100; }
+}
+
+.acct-timer-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 10px 3px 8px;
+  border: 1px solid rgba(245, 158, 11, .22);
+  border-radius: 999px;
+  background: rgba(255, 251, 235, .55);
+  color: #64748b;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: color 200ms, background-color 200ms, border-color 200ms;
+}
+
+/* The hint gives way first when the card is narrow. */
+.acct-timer-note__hint {
+  display: inline-flex;
+  min-width: 0;
+  gap: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 340px) {
+  .acct-timer-note__hint { display: none; }
+}
+
+.acct-timer-note svg { flex-shrink: 0; color: #d97706; }
+.acct-timer-note b { min-width: 1.1em; color: #b45309; font-weight: 800; text-align: center; }
+
+.acct-timer-note.is-kept {
+  border-color: rgba(16, 185, 129, .28);
+  background: rgba(236, 253, 245, .6);
+  color: #047857;
+}
+
+.acct-timer-note.is-kept svg { color: #059669; }
+
+.dark .acct-timer-note {
+  border-color: rgba(251, 191, 36, .2);
+  background: rgba(251, 191, 36, .08);
+  color: #94a3b8;
+}
+
+.dark .acct-timer-note svg { color: #fbbf24; }
+.dark .acct-timer-note b { color: #fcd34d; }
+
+.dark .acct-timer-note.is-kept {
+  border-color: rgba(52, 211, 153, .25);
+  background: rgba(52, 211, 153, .08);
+  color: #6ee7b7;
+}
+
+.dark .acct-timer-note.is-kept svg { color: #34d399; }
+
 /* Height-animated section (grid 1fr → 0fr) used when a step is completed. */
 .acct-section {
   display: grid;
@@ -4913,6 +5007,8 @@ html:has(.dashboard-navbar):not(:has([data-appearance-preview])) {
 @media (prefers-reduced-motion: reduce) {
   .acct-card--enter, .acct-card--exit { animation-duration: 1ms; }
   .acct-section { transition-duration: 1ms; }
+  /* The seconds in the note still count down. */
+  .acct-timer-ring__bar { animation: none; }
 }
 
 .acct-glass .mc-button--secondary {

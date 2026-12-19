@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, KeyRound, ShieldAlert } from 'lucide-react';
+import { Check, ChevronDown, KeyRound, ShieldAlert, Timer } from 'lucide-react';
 import { EmailBindForm, PasswordChangeForm } from './AccountSecurityForms';
 import { ACCOUNT_REMINDER_COLLAPSED_KEY, passwordChangeDue, remainingDaysLabel } from './accountSecurity';
 
@@ -63,6 +63,12 @@ export default function AccountSecurityReminder({ user, isDarkMode, onUserUpdate
     const [now, setNow] = useState(() => Date.now());
     // True while the card opened by itself and nobody has touched its fields.
     const [autoCollapse, setAutoCollapse] = useState(() => phase === 'enter');
+    // The running countdown ({ run } restarts the ring), its whole seconds left,
+    // and a short "kept open" note once the user starts filling the card in.
+    const [autoTimer, setAutoTimer] = useState(null);
+    const [secondsLeft, setSecondsLeft] = useState(AUTO_COLLAPSE_MS / 1000);
+    const [kept, setKept] = useState(false);
+    const runs = useRef(0);
     const lastDue = useRef(passwordChangeDue(user, now));
     useEffect(() => {
         const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -90,11 +96,24 @@ export default function AccountSecurityReminder({ user, isDarkMode, onUserUpdate
     useEffect(() => {
         if (!autoCollapse || !showing) return undefined;
         let timer = null;
-        const stop = () => { window.clearTimeout(timer); timer = null; };
+        let tick = null;
+        const stop = () => {
+            window.clearTimeout(timer);
+            window.clearInterval(tick);
+            timer = tick = null;
+        };
         const start = () => {
             stop();
-            if (document.visibilityState === 'hidden') return;
+            // Hidden: wait, then give the full time again once it is seen.
+            if (document.visibilityState === 'hidden') return setAutoTimer(null);
+            const endsAt = Date.now() + AUTO_COLLAPSE_MS;
+            runs.current += 1;
+            setAutoTimer({ run: runs.current });
+            setSecondsLeft(AUTO_COLLAPSE_MS / 1000);
+            tick = window.setInterval(() => setSecondsLeft(Math.max(0, Math.ceil((endsAt - Date.now()) / 1000))), 250);
             timer = window.setTimeout(() => {
+                window.clearInterval(tick);
+                setSecondsLeft(0);
                 setPhase(current => (current === 'open' || current === 'enter' ? 'closing' : current));
                 writeCollapsed(user.id, true);
             }, AUTO_COLLAPSE_MS);
@@ -104,8 +123,15 @@ export default function AccountSecurityReminder({ user, isDarkMode, onUserUpdate
         return () => {
             stop();
             document.removeEventListener('visibilitychange', start);
+            setAutoTimer(null);
         };
     }, [autoCollapse, showing, user.id]);
+
+    useEffect(() => {
+        if (!kept) return undefined;
+        const timer = window.setTimeout(() => setKept(false), 1800);
+        return () => window.clearTimeout(timer);
+    }, [kept]);
 
     if (phase === 'gone') return null;
 
@@ -121,8 +147,11 @@ export default function AccountSecurityReminder({ user, isDarkMode, onUserUpdate
     const expand = () => { setAutoCollapse(false); setPhase('enter'); writeCollapsed(user.id, false); };
     // Starting to fill in a field keeps the card open.
     const engage = event => {
-        if (autoCollapse && event.target.matches?.('input, textarea, select')) setAutoCollapse(false);
+        if (!autoCollapse || !event.target.matches?.('input, textarea, select')) return;
+        setAutoCollapse(false);
+        if (autoTimer) setKept(true);
     };
+    const counting = autoCollapse && autoTimer !== null;
     const onCardAnimationEnd = event => {
         if (event.target !== event.currentTarget) return;
         if (phase === 'enter') setPhase('open');
@@ -168,11 +197,29 @@ export default function AccountSecurityReminder({ user, isDarkMode, onUserUpdate
                                 : needsEmail ? '绑定邮箱后，可使用邮箱验证码登录和找回密码。' : '账号安全设置已完成。'}
                         </p>
                     </div>
-                    <button type="button" onClick={collapse} aria-label="收起提醒" title="收起提醒" aria-expanded="true"
-                        className="acct-collapse-toggle -mr-1 -mt-1 grid h-8 w-8 shrink-0 place-items-center rounded-full text-slate-500 transition-colors hover:bg-white/60 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-100">
+                    <button type="button" onClick={collapse} aria-label="收起提醒" title={counting ? `${secondsLeft} 秒后自动收起，点击立即收起` : '收起提醒'} aria-expanded="true"
+                        className="acct-collapse-toggle relative -mr-1 -mt-1 grid h-8 w-8 shrink-0 place-items-center rounded-full text-slate-500 transition-colors hover:bg-white/60 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-100">
+                        {counting && (
+                            // Drains toward the button the card folds into.
+                            <svg key={autoTimer.run} aria-hidden="true" viewBox="0 0 32 32" className="acct-timer-ring" style={{ '--acct-timer-ms': `${AUTO_COLLAPSE_MS}ms` }}>
+                                <circle className="acct-timer-ring__track" cx="16" cy="16" r="14.5" />
+                                <circle className="acct-timer-ring__bar" cx="16" cy="16" r="14.5" pathLength="100" />
+                            </svg>
+                        )}
                         <ChevronDown className="h-4 w-4" />
                     </button>
                 </header>
+
+                <Section show={counting || kept} className="pt-2.5">
+                    {/* Once the user starts filling it in, it stays on that message while it folds away. */}
+                    <p className={`acct-timer-note ${autoCollapse ? '' : 'is-kept'}`}>
+                        {!autoCollapse ? (
+                            <><Check aria-hidden="true" className="h-3 w-3" />已保持展开</>
+                        ) : (
+                            <><Timer aria-hidden="true" className="h-3 w-3" /><b className="tabular-nums">{secondsLeft}</b> 秒后自动收起<span className="acct-timer-note__hint"><span aria-hidden="true" className="opacity-50">·</span>开始填写可保持展开</span></>
+                        )}
+                    </p>
+                </Section>
 
                 <Section show={needsPassword && Boolean(countdown)} className="pt-3">
                     <span className="inline-flex items-center rounded-full border border-amber-200/70 bg-amber-50/70 px-2.5 py-1 text-[11px] font-black text-amber-700 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-300">
