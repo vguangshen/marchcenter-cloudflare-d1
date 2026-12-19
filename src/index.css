@@ -4951,19 +4951,6 @@ html:has(.dashboard-navbar):not(:has([data-appearance-preview])) {
   transition: color 200ms, background-color 200ms, border-color 200ms;
 }
 
-/* The hint gives way first when the card is narrow. */
-.acct-timer-note__hint {
-  display: inline-flex;
-  min-width: 0;
-  gap: 5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-@media (max-width: 340px) {
-  .acct-timer-note__hint { display: none; }
-}
-
 .acct-timer-note svg { flex-shrink: 0; color: #d97706; }
 .acct-timer-note b { min-width: 1.1em; color: #b45309; font-weight: 800; text-align: center; }
 

@@ -216,7 +216,7 @@ export default function AccountSecurityReminder({ user, isDarkMode, onUserUpdate
                         {!autoCollapse ? (
                             <><Check aria-hidden="true" className="h-3 w-3" />已保持展开</>
                         ) : (
-                            <><Timer aria-hidden="true" className="h-3 w-3" /><b className="tabular-nums">{secondsLeft}</b> 秒后自动收起<span className="acct-timer-note__hint"><span aria-hidden="true" className="opacity-50">·</span>开始填写可保持展开</span></>
+                            <><Timer aria-hidden="true" className="h-3 w-3" /><b className="tabular-nums">{secondsLeft}</b> 秒后自动收起</>
                         )}
                     </p>
                 </Section>
