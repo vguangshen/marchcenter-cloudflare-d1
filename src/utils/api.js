@@ -84,15 +84,48 @@ export class ApiError extends Error {
     }
 }
 
+// The browser could not reach MCGo at all: that is the user's own connection.
+const deviceOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+export const USER_NETWORK_MESSAGES = Object.freeze({
+    offline: '你的设备已断开网络，请连接网络后重试',
+    unreachable: '连不上 MCGo 服务器，可能是你的网络不稳定，请检查网络后重试',
+    timeout: '等待 MCGo 服务器响应超时，可能是你的网络不稳定，请检查网络后重试',
+    interrupted: '与 MCGo 的连接中途断开，没有收到结果。可能是你的网络不稳定，请检查网络后重试',
+    serverInterrupted: 'MCGo 服务器处理途中出错，没有返回结果。这不是你的网络问题，请重试；一直出现请联系管理员'
+});
+
+const REACHABILITY_TIMEOUT_MS = 4000;
+
+// A broken stream looks the same whether the user's connection dropped or the
+// server stopped mid-way. One quick probe tells them apart.
+async function interruptedStreamError(code, cause) {
+    if (deviceOffline()) return new ApiError(USER_NETWORK_MESSAGES.offline, { code, cause });
+    let reachable = false;
+    const probe = new AbortController();
+    const timer = setTimeout(() => probe.abort(), REACHABILITY_TIMEOUT_MS);
+    try {
+        // Any answer at all, even a 503 from a struggling server, proves the
+        // user's connection reaches MCGo.
+        const response = await fetch(resolveUrl('/ready'), { cache: 'no-store', signal: probe.signal });
+        reachable = true;
+        await response.body?.cancel().catch(() => {});
+    } catch { /* no answer: the user's side */ }
+    finally { clearTimeout(timer); }
+    return reachable
+        ? new ApiError(USER_NETWORK_MESSAGES.serverInterrupted, { code: 'server_interrupted', cause })
+        : new ApiError(USER_NETWORK_MESSAGES.interrupted, { code, cause });
+}
+
 function requestError(error, requestSignal) {
     if (requestSignal.didTimeout()) {
-        return new ApiError('请求超时，请检查网络后重试', { code: 'request_timeout', cause: error });
+        return new ApiError(USER_NETWORK_MESSAGES.timeout, { code: 'request_timeout', cause: error });
     }
     if (requestSignal.signal.aborted) {
         return new DOMException('请求已取消', 'AbortError');
     }
     if (error?.name === 'AbortError' || error instanceof ApiError) return error;
-    return new ApiError('网络连接失败，请检查网络后重试', { code: 'network_error', cause: error });
+    return new ApiError(deviceOffline() ? USER_NETWORK_MESSAGES.offline : USER_NETWORK_MESSAGES.unreachable,
+        { code: 'network_error', cause: error });
 }
 
 // fetch resolves when headers arrive. Keep the deadline and caller's abort
@@ -287,7 +320,20 @@ export const apiStream = async (input, options = {}, onEvent = () => {}) => {
             timeoutMs: 0,
             signal: requestSignal.signal
         });
-        if (!response.ok) return await parseApiResponse(response, fallback);
+        if (!response.ok) {
+            const serverPage = response.status >= 500
+                && !String(response.headers.get('Content-Type') || '').includes('json');
+            try {
+                return await parseApiResponse(response, fallback);
+            } catch (error) {
+                // A 5xx page that is not our JSON (Cloudflare error page, Worker
+                // crash) is still the server's side, not the user's network.
+                if (!serverPage || !(error instanceof ApiError) || error.code) throw error;
+                throw new ApiError(`MCGo 服务器暂时出错（HTTP ${response.status}）。这不是你的网络问题，请稍后重试`, {
+                    status: response.status, code: 'server_error_page', cause: error
+                });
+            }
+        }
         if (!response.body) throw new ApiError('服务器未返回阶段流', { code: 'empty_stream' });
 
         reader = response.body.getReader();
@@ -316,7 +362,15 @@ export const apiStream = async (input, options = {}, onEvent = () => {}) => {
         };
 
         while (true) {
-            const { value, done } = await reader.read();
+            let chunk;
+            try {
+                chunk = await reader.read();
+            } catch (error) {
+                // The stream opened and then broke.
+                if (requestSignal.signal.aborted) throw error;
+                throw await interruptedStreamError('stream_interrupted', error);
+            }
+            const { value, done } = chunk;
             buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
             let boundary;
             while ((boundary = buffer.indexOf('\n\n')) >= 0) {
@@ -327,7 +381,10 @@ export const apiStream = async (input, options = {}, onEvent = () => {}) => {
             if (done) break;
         }
         if (buffer.trim()) emit(buffer);
-        if (finalData === undefined) throw new ApiError('服务器未返回执行结果', { code: 'missing_stream_result' });
+        // The stream ended cleanly, so MCGo closed it without an answer.
+        if (finalData === undefined) {
+            throw new ApiError(USER_NETWORK_MESSAGES.serverInterrupted, { code: 'missing_stream_result' });
+        }
         return finalData;
     } catch (error) {
         if (requestSignal.didTimeout()) throw requestError(error, requestSignal);

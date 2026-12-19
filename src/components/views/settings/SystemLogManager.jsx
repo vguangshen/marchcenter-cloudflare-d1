@@ -50,8 +50,17 @@ function relativeLogTime(value, now = Date.now()) {
     return days < 30 ? `${days} 天前` : formatLogTime(value);
 }
 
+// Whose side a platform launch failure was on, as the server classified it.
+const FAILURE_SIDE_STYLES = {
+    platform: 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300',
+    config: 'bg-violet-50 text-violet-700 dark:bg-violet-950/50 dark:text-violet-300',
+    client: 'bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300'
+};
+
 function LogEntry({ entry, expanded, onToggle, onResolve, resolving, disabled }) {
     const level = LEVELS[entry.level] || LEVELS.error;
+    const failure = entry.details?.failure && typeof entry.details.failure === 'object' ? entry.details.failure : null;
+    const failureSide = failure && Object.hasOwn(FAILURE_SIDE_STYLES, failure.side) ? failure.side : null;
     const LevelIcon = level.icon;
     const detailsId = `system-log-${entry.id}`;
     const copyRequestId = async () => {
@@ -75,6 +84,11 @@ function LogEntry({ entry, expanded, onToggle, onResolve, resolving, disabled })
                                 <LevelIcon aria-hidden="true" className="h-3 w-3" />{level.label}
                             </span>
                             <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{entry.categoryLabel}</span>
+                            {failureSide && (
+                                <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${FAILURE_SIDE_STYLES[failureSide]}`} title="问题出在哪一方">
+                                    {failure.sideLabel || failureSide}
+                                </span>
+                            )}
                             {entry.occurrences > 1 && (
                                 <span className="rounded-full bg-slate-900 px-2 py-0.5 text-[11px] font-black text-white tabular-nums dark:bg-slate-200 dark:text-slate-900" title={`首次 ${formatLogTime(entry.firstSeenAt)}`}>
                                     ×{entry.occurrences}
@@ -119,6 +133,10 @@ function LogEntry({ entry, expanded, onToggle, onResolve, resolving, disabled })
                                 </button>
                             </div>
                         )}
+                        {failure?.message && <div className="flex gap-2 sm:col-span-2"><dt className="shrink-0 text-slate-400">用户看到</dt><dd className="min-w-0 break-words">{failure.message}</dd></div>}
+                        {failure?.platformMessage && <div className="flex gap-2 sm:col-span-2"><dt className="shrink-0 text-slate-400">平台原话</dt><dd className="min-w-0 break-words">{failure.platformMessage}</dd></div>}
+                        {failure?.targetHost && <div className="flex min-w-0 gap-2"><dt className="shrink-0 text-slate-400">平台地址</dt><dd className="min-w-0 truncate font-mono">{failure.targetHost}</dd></div>}
+                        {failure?.code && <div className="flex min-w-0 gap-2"><dt className="shrink-0 text-slate-400">错误代码</dt><dd className="min-w-0 truncate font-mono">{failure.code}</dd></div>}
                         {entry.resolvedAt && <div className="flex gap-2 sm:col-span-2"><dt className="shrink-0 text-slate-400">处理</dt><dd>{entry.resolvedBy} · {formatLogTime(entry.resolvedAt)}</dd></div>}
                     </dl>
                     {entry.details && (

@@ -155,7 +155,7 @@ export function categoryForRoute(route) {
 }
 
 /** The router hook: one entry for every 5xx answer. */
-export function recordServerError({ req, route, requestId, status, message, error }) {
+export function recordServerError({ req, route, requestId, status, message, error, details: extraDetails = null, key = null }) {
     const body = req?.body && typeof req.body === 'object' ? req.body : {};
     const request = {};
     for (const field of REQUEST_FIELDS) {
@@ -172,9 +172,11 @@ export function recordServerError({ req, route, requestId, status, message, erro
         requestId,
         user: req?.user,
         competitionId,
+        key,
         details: {
             ...(Object.keys(request).length ? { request } : {}),
             ...(Object.keys(req?.params || {}).length ? { params: req.params } : {}),
+            ...(extraDetails && typeof extraDetails === 'object' ? extraDetails : {}),
             ...(error ? { error: { name: error.name, code: error.code, stack: clip(error.stack, 1500) } } : {})
         }
     });

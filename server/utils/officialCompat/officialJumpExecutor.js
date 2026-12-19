@@ -92,6 +92,14 @@ function safeMetadata({ method, serviceName, baseUrl, commonMethod, error }) {
 }
 
 function assertSuccessfulResult(result, metadata, prepareOnly) {
+    // The retry policy hands back null after the platform answered "token
+    // expired" (10011) on every attempt.
+    if (result === null) {
+        throw new OfficialJumpExecutionError('official-compat 令牌连续失效', {
+            code: 'OFFICIAL_JUMP_TOKEN_EXHAUSTED',
+            details: metadata
+        });
+    }
     if (!result || typeof result !== 'object' || Number(result.code) !== 10000 || result.succ !== true) {
         throw new OfficialJumpExecutionError('official-compat 返回非成功 Result', {
             code: 'OFFICIAL_JUMP_RESULT_FAILURE',

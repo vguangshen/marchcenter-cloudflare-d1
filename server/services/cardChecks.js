@@ -26,6 +26,7 @@ function failureReason(error) {
         account_api_timeout: '账号服务超时', account_api_unreachable: '账号服务连接失败',
         account_api_invalid_response: '账号服务回执无效', account_not_found: '未匹配账号',
         OFFICIAL_CLASS_DELETE_FAILED: '平台拒绝删班', OFFICIAL_JUMP_RESULT_FAILURE: '平台拒绝跳转',
+        OFFICIAL_JUMP_TOKEN_EXHAUSTED: '平台令牌反复失效',
         OFFICIAL_TRANSPORT_REDIRECT_REJECTED: '平台重定向异常'
     }[error?.code] || '';
     const numeric = Number(error?.details?.resultCode);

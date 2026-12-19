@@ -40,7 +40,7 @@ export function createAxisSoapClient(options = {}) {
             } catch (cause) {
                 throw new OfficialSoapTransportError(
                     controller.signal.aborted ? 'SOAP 请求超时' : 'SOAP 传输失败',
-                    { cause, details: { endpoint, operationName } }
+                    { cause, details: { endpoint, operationName, timedOut: controller.signal.aborted } }
                 );
             } finally {
                 clearTimeout(timeout);

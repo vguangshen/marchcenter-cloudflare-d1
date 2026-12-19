@@ -53,6 +53,7 @@ import { attachSsoModuleInitRoutes } from './ssoModuleInit.js';
 import { hasCompetitionPlatformIdentity, launchCompetitionEvent } from '../services/competitionEvents.js';
 import { REMOTE_CLASS_ACCOUNTS } from '../services/competitionExpiryCleanup.js';
 import { recordServerError } from '../services/systemLogs.js';
+import { describePlatformFailure } from '../utils/officialCompat/failureCause.js';
 
 const router = express.Router();
 
@@ -72,6 +73,23 @@ const NET_LAUNCH_CALL_TIMEOUT_MS = 30_000;
 
 async function withNamedLock(name, action, signal) {
     return withD1Lock(name, action, { waitMs: 10000, leaseMs: 6 * 60 * 1000, signal });
+}
+
+// What a failed launch tells the user and the log: platform failures are
+// named by their cause and whose side it is; other errors keep their words.
+function launchFailure(failure) {
+    const described = describePlatformFailure(failure);
+    const status = described?.status || failure?.status || 500;
+    return {
+        status,
+        described,
+        body: {
+            error: described?.message || failure?.message || '免密登录执行失败',
+            status,
+            code: failure?.code,
+            ...(described ? { cause: described.cause, side: described.side } : {})
+        }
+    };
 }
 
 function launchDeadline(req) {
@@ -478,14 +496,25 @@ router.post('/execute/stream', authMiddleware, async (req, res) => {
                     send('result', { data: result });
                 } catch (error) {
                     const failure = deadline.signal.aborted ? deadline.signal.reason : error;
-                    const status = failure?.status || 500;
-                    send('error', { error: failure?.message || '免密登录执行失败', status, code: failure?.code });
+                    // The browser went away (tab closed, launch cancelled or the
+                    // user's own connection dropped): nobody is left to answer and
+                    // nothing on the server or platform failed.
+                    const clientGone = closed || (deadline.signal.aborted && failure?.code !== 'sso_timeout');
+                    if (clientGone) return;
+                    const { status, described, body } = launchFailure(failure);
+                    send('error', body);
                     // The stream already answered 200, so the router's 5xx hook
                     // never sees this failure: log it here.
                     if (status >= 500) {
                         recordServerError({
                             req, route: '/api/sso/execute/stream', requestId: null, status,
-                            message: failure?.message || '免密登录执行失败', error: failure
+                            message: described?.title || failure?.message || '免密登录执行失败', error: failure,
+                            // One open row per card and platform reason, so two cards
+                            // failing differently are not folded into one entry.
+                            ...(described ? {
+                                details: { failure: described },
+                                key: `${req.body?.competitionId ?? ''}|${described.code ?? ''}`
+                            } : {})
                         });
                     }
                 } finally {
@@ -581,7 +610,8 @@ router.post('/account-readiness/:competitionId/repair', authMiddleware, async (r
                     repaired.push(target);
                 } catch (error) {
                     req.raw?.signal?.throwIfAborted();
-                    const message = deadline.signal.aborted ? timeoutError.message : error.message || '账号同步失败';
+                    const message = deadline.signal.aborted ? timeoutError.message
+                        : describePlatformFailure(error)?.message || error.message || '账号同步失败';
                     failed.push({ ...target, message });
                 }
             }
@@ -773,9 +803,11 @@ router.post('/expert-accounts/:competitionId', authMiddleware, async (req, res) 
         });
     } catch (error) {
         console.error('[SSO] 评委入口失败：', error.message);
-        const status = Number(error.statusCode || error.status) || 500;
+        const described = describePlatformFailure(error);
+        const status = described?.status || Number(error.statusCode || error.status) || 500;
         return res.status(status >= 400 && status < 600 ? status : 500).json({
-            error: error.message || '评委入口准备失败'
+            error: described?.message || error.message || '评委入口准备失败',
+            ...(described ? { cause: described.cause, side: described.side } : {})
         });
     }
 });

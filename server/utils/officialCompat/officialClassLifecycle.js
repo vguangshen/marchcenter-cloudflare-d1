@@ -61,7 +61,11 @@ export async function prepareOfficialCompetition(config, context, dependencies) 
     }
     const error = new OfficialJumpExecutionError('竞赛平台未确认班级和账号已创建', {
         code: 'OFFICIAL_COMPETITION_CLASS_PREPARATION_FAILED',
-        details: { method, serviceName, operationName: result?.operationName, resultCode: result?.code ?? null }
+        details: {
+            method, serviceName, operationName: result?.operationName, resultCode: result?.code ?? null,
+            // The platform's own reason, when it gave one, for the user and the log.
+            ...(typeof result?.message === 'string' && result.message.trim() ? { resultMessage: result.message } : {})
+        }
     });
     error.status = 502;
     throw error;

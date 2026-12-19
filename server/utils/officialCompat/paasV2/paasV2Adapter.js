@@ -159,8 +159,28 @@ export function createPaasV2Adapter(options = {}) {
     const { issuerPublicKey, applicationPublicKey } = selectPaasV2PublicKeys(config);
     if (!apiBaseUrl) throw new OfficialAdapterParameterError('paasV2 缺少 apiBaseUrl/trainPath');
     if (!jumpBaseUrl) throw new OfficialAdapterParameterError('paasV2 缺少 jumpBaseUrl/trainJumpPath');
-    const fetchImplementation = options.fetchImplementation;
-    if (typeof fetchImplementation !== 'function') throw new TypeError('paasV2 fetchImplementation 必须注入');
+    const rawFetch = options.fetchImplementation;
+    if (typeof rawFetch !== 'function') throw new TypeError('paasV2 fetchImplementation 必须注入');
+    // A request that never got an answer is named, so callers can tell a
+    // platform that is down or slow from one that answered with an error.
+    const fetchImplementation = async (url, init) => {
+        try {
+            return await rawFetch(url, init);
+        } catch (cause) {
+            const timedOut = cause?.name === 'TimeoutError' || /超时|timed? ?out/i.test(String(cause?.message || ''));
+            // Only a request that never got an answer; MCGo's own transport
+            // limits and caller cancellation keep their own errors.
+            if (cause?.name === 'AbortError' || !(timedOut || cause?.name === 'TypeError')) throw cause;
+            const error = new OfficialJumpConfigError(timedOut ? 'paasV2 平台请求超时' : 'paasV2 平台网络请求失败', {
+                code: timedOut ? 'PAAS_V2_TIMEOUT' : 'PAAS_V2_TRANSPORT_ERROR',
+                stage: String(url).split('/').pop() || 'request',
+                cause
+            });
+            // The platform's side, never a 400 for the caller.
+            error.status = timedOut ? 504 : 502;
+            throw error;
+        }
+    };
 
     const encryptForPlatform = text => encryptRsaChunks(text, issuerPublicKey);
     const tokenStore = options.tokenStore;

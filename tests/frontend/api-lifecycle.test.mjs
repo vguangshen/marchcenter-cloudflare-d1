@@ -133,3 +133,73 @@ test('stream HTTP errors read their message before cleanup and retain the deadli
     await assert.rejects(api.stream('/stream', { timeoutMs: 25 }), { code: 'request_timeout' });
     assert.equal(observed.cancelled, true);
 });
+
+// The stream route plus the reachability probe a broken stream triggers.
+function brokenStream(ready) {
+    const probes = [];
+    globalThis.fetch = async (url) => {
+        if (String(url).endsWith('/api/ready')) {
+            probes.push(url);
+            if (ready === 'down') throw new TypeError('Failed to fetch');
+            // A struggling server still answers: the user's network is fine.
+            return ready === 'struggling' ? Response.json({ ready: false }, { status: 503 }) : Response.json({ ready: true });
+        }
+        return new Response(new ReadableStream({
+            start(controller) {
+                controller.enqueue(new TextEncoder().encode('event: stage\ndata: {"stage":"check_connection"}\n\n'));
+                setTimeout(() => controller.error(new TypeError('network error')), 5);
+            }
+        }), { headers: { 'Content-Type': 'text/event-stream' } });
+    };
+    return probes;
+}
+
+test('a dropped connection to MCGo is named as the user network, mid-stream or before it opens', { timeout: 2000 }, async () => {
+    const probes = brokenStream('down');
+    const stages = [];
+    await assert.rejects(api.stream('/stream', { timeoutMs: 1000 }, event => stages.push(event.event)), {
+        code: 'stream_interrupted', message: /与 MCGo 的连接中途断开.*你的网络/
+    });
+    assert.deepEqual(stages, ['stage']);
+    assert.equal(probes.length, 1);
+
+    globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
+    await assert.rejects(api.stream('/stream', { timeoutMs: 1000 }), { code: 'network_error', message: /连不上 MCGo 服务器.*你的网络/ });
+});
+
+test('a stream the server dropped while MCGo is reachable is not blamed on the user', { timeout: 2000 }, async () => {
+    for (const state of ['up', 'struggling']) {
+        brokenStream(state);
+        await assert.rejects(api.stream('/stream', { timeoutMs: 1000 }), {
+            code: 'server_interrupted', message: /MCGo 服务器处理途中出错.*这不是你的网络问题/
+        });
+    }
+
+    // A stream that ended cleanly without an answer was closed by MCGo.
+    let probed = false;
+    globalThis.fetch = async (url) => {
+        if (String(url).endsWith('/api/ready')) { probed = true; throw new TypeError('Failed to fetch'); }
+        return new Response('event: stage\ndata: {}\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+    };
+    await assert.rejects(api.stream('/stream', { timeoutMs: 1000 }), {
+        code: 'missing_stream_result', message: /MCGo 服务器处理途中出错.*这不是你的网络问题/
+    });
+    assert.equal(probed, false);
+
+    globalThis.fetch = async () => new Response('<html>Error 1101 Worker threw exception</html>', {
+        status: 500, headers: { 'Content-Type': 'text/html' }
+    });
+    await assert.rejects(api.stream('/stream', { timeoutMs: 1000, fallback: 'SSO 执行失败' }), {
+        status: 500, code: 'server_error_page', message: /MCGo 服务器暂时出错（HTTP 500）.*这不是你的网络问题/
+    });
+});
+
+test('platform failures in the stream keep the server words and whose side they are', { timeout: 2000 }, async () => {
+    globalThis.fetch = async () => new Response(
+        'event: error\ndata: {"error":"连不上竞赛平台服务器，对方可能暂时宕机或正在维护。这不是你的网络问题，请稍后再试。","status":502,"code":"OFFICIAL_SOAP_TRANSPORT_ERROR","side":"platform"}\n\n',
+        { headers: { 'Content-Type': 'text/event-stream' } }
+    );
+    await assert.rejects(api.stream('/stream', { timeoutMs: 1000 }), {
+        status: 502, code: 'OFFICIAL_SOAP_TRANSPORT_ERROR', message: /这不是你的网络问题/
+    });
+});

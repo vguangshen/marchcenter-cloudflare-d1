@@ -66,7 +66,8 @@ export function createJavaTokenClient(options = {}) {
                 const result = parseJavaResult(raw, 'tokenInfo');
                 if (result.code !== OFFICIAL_SUCCESS) {
                     lastFailure = new OfficialJavaTokenError(`获取实训软件 token 失败: ${result.message}`, {
-                        code: 'OFFICIAL_JAVA_TOKEN_RESULT_FAILURE', raw
+                        code: 'OFFICIAL_JAVA_TOKEN_RESULT_FAILURE', raw,
+                        details: { resultMessage: typeof result.message === 'string' ? result.message : null }
                     });
                     continue;
                 }
