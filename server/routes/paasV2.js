@@ -16,6 +16,7 @@ import { MAX_COVER_BYTES, readLimitedCover, waitForCoverOperation } from '../uti
 import { createRequestDeadline as deadlineSignal } from '../utils/requestDeadline.js';
 
 import { registerAgentGroups } from './agentGroups.js';
+import { describeWait, loadEstimate, nextCheckDelay, sampleStatements, waitSample, waitScopes } from '../services/scoreWait.js';
 
 const router = express.Router();
 registerAgentGroups(router);
@@ -625,7 +626,7 @@ async function withPaasV2Task(req, action) {
                 tokenStore: getRuntime().paasV2TokenStore
             });
             const parameters = mapMarchCenterToOfficialParameters(config, context, baseUrl);
-            return await action({ adapter, parameters, context, card });
+            return await action({ adapter, parameters, context, card, config });
         } finally {
             deadline.dispose();
         }
@@ -642,14 +643,47 @@ function paasV2BindingValues(card) {
 
 router.post('/result', authMiddleware, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    // Automatic checks follow the server's schedule; a person asking (refresh,
+    // returning from the task) always reaches the platform.
+    const automatic = req.body?.reason === 'auto';
     try {
-        const result = await withPaasV2Task(req, async ({ adapter, parameters, context, card }) => {
+        const result = await withPaasV2Task(req, async ({ adapter, parameters, context, card, config }) => {
+            const now = Date.now();
+            const [[previous]] = await pool.query(
+                `SELECT status, score, scoring_started_at, last_checked_at, next_check_at FROM user_agent_task_results
+                 WHERE user_id = ? AND competition_id = ? AND sso_config_id IS ? AND target_url IS ?
+                   AND NULLIF(task_id, '') IS ? AND NULLIF(software_unique, '') IS ?`,
+                [req.user.id, ...paasV2BindingValues(card)]
+            );
+            // Learn per platform and task actually used: a card may inherit them from its config.
+            const scopes = waitScopes(config.softwareUnique, config.plugFlag);
+            const waiting = previous?.status === 'scoring' && previous.scoring_started_at != null;
+            if (automatic && waiting && previous.next_check_at != null && now < Number(previous.next_check_at)) {
+                // Too early: answer from the saved state without asking the platform.
+                const estimate = await loadEstimate(scopes);
+                return { status: 'scoring', score: null, wait: describeWait(Number(previous.scoring_started_at), estimate, Number(previous.next_check_at), now) };
+            }
             const result = await adapter.getTaskResult(parameters, context);
-            const [saved] = await pool.query(
+            // The platform call can take many seconds: time everything from its answer.
+            const checkedAt = Date.now();
+            let wait = null;
+            let startedAt = null;
+            let nextCheckAt = null;
+            const learned = [];
+            if (result.status === 'scoring') {
+                startedAt = waiting ? Number(previous.scoring_started_at) : checkedAt;
+                const estimate = await loadEstimate(scopes);
+                nextCheckAt = checkedAt + nextCheckDelay(checkedAt - startedAt, estimate);
+                wait = describeWait(startedAt, estimate, nextCheckAt, Date.now());
+            } else if (result.status === 'completed') {
+                const sample = waitSample(previous, checkedAt);
+                if (sample !== null) learned.push(...sampleStatements(scopes, sample, checkedAt));
+            }
+            const [saved] = await pool.batch([[
                 `INSERT INTO user_agent_task_results
                     (user_id, competition_id, sso_config_id, target_url, task_id,
-                     answer_type, software_unique, status, score)
-                 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (${currentPaasV2Binding})
+                     answer_type, software_unique, status, score, scoring_started_at, last_checked_at, next_check_at, wait_key)
+                 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (${currentPaasV2Binding})
                  ON CONFLICT(user_id, competition_id) DO UPDATE SET
                     sso_config_id = excluded.sso_config_id,
                     target_url = excluded.target_url,
@@ -657,12 +691,17 @@ router.post('/result', authMiddleware, async (req, res) => {
                     answer_type = excluded.answer_type,
                     software_unique = excluded.software_unique,
                     status = excluded.status,
-                    score = excluded.score`,
+                    score = excluded.score,
+                    scoring_started_at = excluded.scoring_started_at,
+                    last_checked_at = excluded.last_checked_at,
+                    next_check_at = excluded.next_check_at,
+                    wait_key = excluded.wait_key`,
                 [req.user.id, card.id, card.ssoConfigId, card.url, card.plugFlag,
-                    PAAS_V2_ANSWER_TYPE, card.softwareUnique, result.status, result.score, ...paasV2BindingValues(card)]
-            );
+                    PAAS_V2_ANSWER_TYPE, card.softwareUnique, result.status, result.score,
+                    startedAt, checkedAt, nextCheckAt, scopes.key, ...paasV2BindingValues(card)]
+            ], ...learned]);
             if (!saved.affectedRows) throw Object.assign(new Error('任务绑定已更新，请刷新任务列表'), { status: 409 });
-            return result;
+            return wait ? { ...result, wait } : result;
         });
         return res.json(result);
     } catch (error) {

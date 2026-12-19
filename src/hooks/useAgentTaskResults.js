@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../utils/api';
 import { confirmAction, notify } from '../utils/uiFeedback';
+import { waitTimes } from '../utils/scoreWait';
 
 const EMPTY_CARD_STATES = Object.freeze({});
 const RESULT_STATUSES = new Set(['in_progress', 'scoring', 'completed']);
-// While the platform is still grading, check once a minute until the score
-// arrives, so students need not keep pressing refresh and the platform is not
-// queried too often. A manual refresh restarts the minute.
+// While the platform is still grading, the server plans the next check from how
+// long earlier scores took (server/services/scoreWait.js) and sends it with each
+// answer. Without a plan (an older server), check once a minute.
 const SCORING_POLL_INTERVAL_MS = 60_000;
+// Fire just after the planned time, so the server does not answer "too early".
+const PLAN_SLACK_MS = 500;
+
+function delayFor(result) {
+    const plan = waitTimes(result?.wait);
+    return plan?.nextCheckAt != null ? Math.max(1000, plan.nextCheckAt - Date.now() + PLAN_SLACK_MS) : SCORING_POLL_INTERVAL_MS;
+}
 
 function taskBinding(link) {
     return JSON.stringify([link.ssoMethod, link.ssoConfigId, link.url,
@@ -49,7 +57,9 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
         clearPoll(session, cardId);
     }, [session]);
 
-    const refreshAgentTaskScore = useCallback((link) => {
+    // automatic: a scheduled follow-up, which the server may answer from its
+    // saved state when it comes before the planned time.
+    const refreshAgentTaskScore = useCallback((link, { automatic = false } = {}) => {
         const cardId = link.id;
         if (!isCurrentSession()) return;
         const binding = taskBinding(link);
@@ -62,7 +72,7 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
         updateCardState(cardId, binding, { loading: true, error: '' });
         operation.promise = (async () => {
             try {
-                const result = await api.post('/paas-v2/result', { competitionId: cardId }, {
+                const result = await api.post('/paas-v2/result', automatic ? { competitionId: cardId, reason: 'auto' } : { competitionId: cardId }, {
                     fallback: '成绩暂时无法查询',
                     signal: controller.signal,
                     timeoutMs: 60_000,
@@ -77,14 +87,14 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
                 if (result.status !== 'scoring') stopReturnPolling(cardId);
                 // Any check that finds the task still being graded (a manual
                 // refresh, opening score details) keeps following it up.
-                else if (!session.returnPolls.has(cardId)) startPollingRef.current?.(link, { immediate: false });
+                else if (!session.returnPolls.has(cardId)) startPollingRef.current?.(link, { immediate: false, delay: delayFor(result) });
                 else {
-                    // A manual check while waiting: the next automatic one is a
-                    // full minute after it rather than right behind it.
+                    // A manual check while waiting: the next automatic one follows
+                    // the plan in this answer rather than the older one.
                     const poll = session.returnPolls.get(cardId);
                     if (poll.timer !== null) {
                         window.clearTimeout(poll.timer);
-                        poll.schedule();
+                        poll.schedule(delayFor(result));
                     }
                 }
                 return result;
@@ -100,7 +110,7 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
         return operation.promise;
     }, [isCurrentSession, session, stopReturnPolling, updateCardState]);
 
-    const startScorePolling = useCallback((link, { immediate = true } = {}) => {
+    const startScorePolling = useCallback((link, { immediate = true, delay = SCORING_POLL_INTERVAL_MS } = {}) => {
         const cardId = link.id;
         if (!isCurrentSession()) return;
         const existing = session.returnPolls.get(cardId);
@@ -109,17 +119,17 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
             // of waiting for the next scheduled check.
             if (immediate && existing.timer !== null) {
                 window.clearTimeout(existing.timer);
-                void existing.check();
+                void existing.check(false);
             }
             return;
         }
         const binding = taskBinding(link);
         const poll = { binding, timer: null, waitingVisible: false, check: null, schedule: null };
         session.returnPolls.set(cardId, poll);
-        poll.schedule = () => {
-            poll.timer = window.setTimeout(poll.check, SCORING_POLL_INTERVAL_MS);
+        poll.schedule = (wait = SCORING_POLL_INTERVAL_MS) => {
+            poll.timer = window.setTimeout(() => poll.check(true), wait);
         };
-        poll.check = async () => {
+        poll.check = async (automatic = true) => {
             poll.timer = null;
             if (session.returnPolls.get(cardId) !== poll) return;
             if (!isCurrentSession()) return stopReturnPolling(cardId);
@@ -128,13 +138,13 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
                 poll.waitingVisible = true;
                 return;
             }
-            const result = await refreshAgentTaskScore(link);
+            const result = await refreshAgentTaskScore(link, { automatic });
             if (session.returnPolls.get(cardId) !== poll) return;
             if (result?.status !== 'scoring') return stopReturnPolling(cardId);
-            poll.schedule();
+            poll.schedule(delayFor(result));
         };
-        if (immediate) void poll.check();
-        else poll.schedule();
+        if (immediate) void poll.check(false);
+        else poll.schedule(delay);
     }, [isCurrentSession, refreshAgentTaskScore, session, stopReturnPolling]);
     useEffect(() => {
         startPollingRef.current = startScorePolling;
@@ -189,8 +199,8 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
     }, [bindings, session]);
 
     // A card whose saved result is still being graded when the page loads
-    // checks right away, then follows it up on its own, once per card and
-    // task for this sign-in.
+    // follows the server's plan when it has one (else checks right away), then
+    // keeps following it up on its own, once per card and task for this sign-in.
     useEffect(() => {
         if (!isCurrentSession()) return;
         for (const link of links) {
@@ -198,7 +208,8 @@ export function useAgentTaskResults({ token, userId, links, setLinks, fetchLinks
             const key = `${link.id}:${taskBinding(link)}`;
             if (session.restoredPolls.has(key)) continue;
             session.restoredPolls.add(key);
-            startScorePolling(link, { immediate: true });
+            if (link.agentResult.wait) startScorePolling(link, { immediate: false, delay: delayFor(link.agentResult) });
+            else startScorePolling(link, { immediate: true });
         }
     }, [isCurrentSession, links, session, startScorePolling]);
 

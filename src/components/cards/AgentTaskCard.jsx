@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Bot, Edit2, Trash2, Loader2, Sparkles, ExternalLink, RotateCcw, RefreshCw, Award, ClipboardList } from 'lucide-react';
 import { agentPlatformThemeStyle } from '../../utils/paasV2Platforms';
+import { formatCountdown, waitTimes } from '../../utils/scoreWait';
 
 const scoreFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
 
@@ -10,6 +11,23 @@ const PLATFORM_LABELS = {
     kjrjxt09: 'PT0403 财经',
     dzswcjrh: 'PT0404 电子商务'
 };
+
+// The current time, ticking once a second only while a countdown is shown.
+function useTicker(active) {
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => {
+        if (!active) return undefined;
+        const tick = () => setNow(Date.now());
+        // Catch up at once: the clock stood still while no countdown was shown.
+        const first = window.setTimeout(tick, 0);
+        const timer = window.setInterval(tick, 1000);
+        return () => {
+            window.clearTimeout(first);
+            window.clearInterval(timer);
+        };
+    }, [active]);
+    return now;
+}
 
 function platformLabel(link) {
     return link.agentGroupTitle || PLATFORM_LABELS[link.paasV2SoftwareUnique || link.softwareUnique] || link.category || 'PT04 智能体';
@@ -45,7 +63,15 @@ const AgentTaskCard = ({
     // current round and the best round so far (which this round may raise).
     const previousBest = Number.isFinite(link.agentBestScore) ? link.agentBestScore : null;
     const bestScore = previousBest === null ? null : hasScore ? Math.max(previousBest, scoreResult.score) : previousBest;
-    const scoreStatus = !hasStarted ? '未开始' : scoreError ? '查分失败' : scoreLoading ? '查询中' : status === 'scoring' ? '评分中'
+    // While grading, the server's estimate becomes a countdown to the expected score.
+    const plan = status === 'scoring' ? waitTimes(scoreResult?.wait) : null;
+    const now = useTicker(Boolean(plan));
+    const showEta = Boolean(plan) && !scoreError;
+    // Never above the estimate just received, even before the clock catches up.
+    const etaText = !plan ? '' : plan.expectedAt > now ? formatCountdown(Math.min(plan.expectedAt - now, Math.max(0, scoreResult.wait.expectedInMs)))
+        : now < plan.slowAfter ? '即将出分' : '稍慢';
+    const scoringTitle = plan ? (scoreResult.wait.samples > 0 ? `按已记录的 ${scoreResult.wait.samples} 次出分耗时估算，出分后自动显示` : '按默认时长估算，出分后自动显示') : undefined;
+    const scoreStatus = !hasStarted ? '未开始' : scoreError ? '查分失败' : plan ? '评分中' : scoreLoading ? '查询中' : status === 'scoring' ? '评分中'
         : status === 'in_progress' ? '未完成' : status === 'completed' ? '暂无得分' : '未查分';
     const refreshLabel = scoreLoading ? '查询中' : scoreError ? '重试查分' : scoreResult ? '刷新得分' : '查询得分';
     const openLabel = isCompleted ? (isOpening ? '正在打开详情' : '得分详情') : isOpening ? '进入中'
@@ -102,7 +128,7 @@ const AgentTaskCard = ({
                                     <span className="agent-task-score-label">本轮</span>
                                     {hasScore
                                         ? <span className="agent-task-score-value text-sm font-extrabold tabular-nums">{scoreFormatter.format(scoreResult.score)}<span className="ml-px text-[9px] font-semibold">分</span></span>
-                                        : <span className={`text-[11px] font-semibold ${scoreError ? 'text-rose-700 dark:text-rose-300' : status === 'scoring' ? 'text-amber-700 dark:text-amber-300' : 'text-slate-600 dark:text-slate-300'}`}>{scoreStatus}</span>}
+                                        : <span className={`text-[11px] font-semibold tabular-nums ${scoreError ? 'text-rose-700 dark:text-rose-300' : status === 'scoring' ? 'text-amber-700 dark:text-amber-300' : 'text-slate-600 dark:text-slate-300'}`}>{scoreStatus}</span>}
                                 </span>
                                 <span aria-hidden="true" className="agent-task-score-divider" />
                                 <span className="agent-task-score-stat">
@@ -119,15 +145,23 @@ const AgentTaskCard = ({
                                     {scoreError && <span className="text-[10px] font-semibold text-rose-700 dark:text-rose-300">刷新失败</span>}
                                 </>
                             ) : (
-                                <span className={`text-[11px] font-semibold ${scoreError ? 'text-rose-700 dark:text-rose-300' : status === 'scoring' ? 'text-amber-700 dark:text-amber-300' : 'text-slate-600 dark:text-slate-300'}`}>{scoreStatus}</span>
+                                <span className={`text-[11px] font-semibold tabular-nums ${scoreError ? 'text-rose-700 dark:text-rose-300' : status === 'scoring' ? 'text-amber-700 dark:text-amber-300' : 'text-slate-600 dark:text-slate-300'}`}>{scoreStatus}</span>
                             )}
                             {isCompleted && <span className="agent-task-badge rounded-full px-1.5 py-0.5 text-[10px] font-semibold">已完成</span>}
                         </div>
                         )}
                         {hasStarted && onRefreshScore && (
-                            <button type="button" onClick={() => onRefreshScore(link)} disabled={scoreLoading || resetting || isOpening} aria-busy={scoreLoading} className="mc-button mc-button--ghost agent-task-score-action ml-auto !min-h-7 !gap-1 !rounded-full !px-2 !py-1 !text-[10px]">
+                            // While grading, the button shows the countdown in place of its label.
+                            <button type="button" onClick={() => onRefreshScore(link)} disabled={scoreLoading || resetting || isOpening} aria-busy={scoreLoading}
+                                aria-label={showEta ? refreshLabel : undefined} title={showEta ? `${refreshLabel} · ${scoringTitle}` : undefined}
+                                className="mc-button mc-button--ghost agent-task-score-action ml-auto !min-h-7 !gap-1 !rounded-full !px-2 !py-1 !text-[10px]">
                                 <RefreshCw aria-hidden="true" className={`h-3 w-3 shrink-0 ${scoreLoading ? 'animate-spin' : ''}`} />
-                                {refreshLabel}
+                                {showEta ? (
+                                    <span className="agent-task-score-stat" role="timer">
+                                        <span className="agent-task-score-label">预计出分</span>
+                                        <span className="text-[11px] font-bold tabular-nums">{etaText}</span>
+                                    </span>
+                                ) : refreshLabel}
                             </button>
                         )}
                     </div>

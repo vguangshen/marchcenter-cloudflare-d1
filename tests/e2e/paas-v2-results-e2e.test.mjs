@@ -122,8 +122,13 @@ test('agent task scores refresh, persist per user and clear after reset', async 
         const pending = await query();
         assert.equal(pending.status, 200, pending.text);
         assert.match(pending.response.headers.get('cache-control') || '', /no-store/);
-        assert.deepEqual(pending.data, { status: 'scoring', score: null });
-        assert.deepEqual(await listResult(), pending.data);
+        // While grading, both answers also carry the estimated score time.
+        const { wait: pendingWait, ...pendingResult } = pending.data;
+        assert.deepEqual(pendingResult, { status: 'scoring', score: null });
+        assert.equal(pendingWait.basis, 'default');
+        const { wait: listedWait, ...listedResult } = await listResult();
+        assert.deepEqual(listedResult, pendingResult);
+        assert.ok(listedWait.expectedInMs > 0 && listedWait.expectedInMs <= pendingWait.expectedInMs);
         assert.equal(await listResult(otherHeaders), null);
 
         const completed = await query();
@@ -173,6 +178,69 @@ test('agent task scores refresh, persist per user and clear after reset', async 
                 'GetTaskState', 'GetTrainingScore', 'GetTokenInfo', 'ResetTaskData', 'GetTokenInfo', 'ResetTaskData',
                 'GetTokenInfo', 'ResetTaskData', 'GetTokenInfo', 'ResetTaskData']
         );
+    } finally {
+        await harness.dispose();
+    }
+});
+
+test('a grading task gets a planned next check, early automatic checks skip the platform, and the wait is learned', async () => {
+    const harness = await createProductionHarness({ officialTokenCacheScope: 'isolate' });
+    try {
+        const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 1024 });
+        const pem = publicKey.export({ type: 'spki', format: 'pem' });
+        const apiBaseUrl = 'https://localhost:9289/agent-wait';
+        const jumpBaseUrl = `${apiBaseUrl}/enter`;
+        const config = {
+            method: 'paasV2', apiBaseUrl, jumpBaseUrl, externalPublicKey: pem, publicKey: pem,
+            productId: 'E2E', softwareUnique: 'wait-fixture', plugFlag: 'wait-task', answerType: '1'
+        };
+        const configId = await harness.seedConfig(config);
+        const competitionId = await harness.seedCompetition({ configId, method: 'paasV2', url: jumpBaseUrl });
+        await harness.run(
+            'UPDATE competitions SET paas_v2_plug_flag = ?, paas_v2_answer_type = ?, paas_v2_software_unique = ? WHERE id = ?',
+            config.plugFlag, config.answerType, config.softwareUnique, competitionId
+        );
+        harness.platform.queueJava('GetTokenInfo', [success('wait-token'), success('wait-token-2')]);
+        harness.platform.queueJava('GetTaskState', [success({ finish: 3 }), success({ finish: 1 })]);
+        harness.platform.queueJava('GetTrainingScore', [success({ objScore: 80, subScore: 6 })]);
+        const query = body => harness.api('/api/paas-v2/result', { body: { competitionId, ...body } });
+        const platformCalls = () => harness.platform.state.requests.filter(request => request.operationName === 'GetTaskState').length;
+
+        const grading = await query();
+        assert.equal(grading.status, 200, grading.text);
+        assert.equal(grading.data.status, 'scoring');
+        const { wait } = grading.data;
+        assert.equal(wait.basis, 'default');
+        assert.ok(wait.expectedInMs > 115_000 && wait.expectedInMs <= 120_000, JSON.stringify(wait));
+        assert.ok(wait.nextCheckInMs >= 105_000 && wait.nextCheckInMs <= 132_000, JSON.stringify(wait));
+        assert.equal(platformCalls(), 1);
+
+        // An automatic check before the planned time is answered without the platform.
+        const early = await query({ reason: 'auto' });
+        assert.equal(early.data.status, 'scoring');
+        assert.ok(early.data.wait.nextCheckInMs > 100_000);
+        assert.equal(platformCalls(), 1);
+        const listed = (await harness.api('/api/competitions')).data.find(card => card.id === competitionId);
+        assert.equal(listed.agentResult.status, 'scoring');
+        assert.ok(listed.agentResult.wait.expectedInMs > 100_000);
+
+        // Grading began 90s ago and was last seen 10s ago; the check is now due.
+        const now = Date.now();
+        await harness.run(`UPDATE user_agent_task_results SET scoring_started_at = ?, last_checked_at = ?, next_check_at = ?
+            WHERE competition_id = ?`, now - 90_000, now - 10_000, now - 1, competitionId);
+        const done = await query({ reason: 'auto' });
+        assert.deepEqual(done.data, { status: 'completed', score: 86 });
+        assert.equal(platformCalls(), 2);
+        const [row] = await harness.rows('SELECT scoring_started_at, next_check_at FROM user_agent_task_results WHERE competition_id = ?', competitionId);
+        assert.deepEqual(row, { scoring_started_at: null, next_check_at: null });
+        const stats = await harness.rows('SELECT scope, srtt_ms, rttvar_ms, samples FROM agent_score_wait_stats ORDER BY scope');
+        assert.deepEqual(stats.map(stat => [stat.scope, stat.samples]),
+            [['global', 1], ['platform:wait-fixture', 1], ['task:wait-fixture:wait-task', 1]]);
+        for (const stat of stats) {
+            // The score arrived between the last check (80s in) and now (90s in).
+            assert.ok(Math.abs(stat.srtt_ms - 85_000) < 3_000, JSON.stringify(stat));
+            assert.ok(Math.abs(stat.rttvar_ms - stat.srtt_ms / 2) < 1, JSON.stringify(stat));
+        }
     } finally {
         await harness.dispose();
     }

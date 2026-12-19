@@ -9,6 +9,7 @@ import { validateOfficialCardAddress } from '../utils/officialCompat/cardAddress
 import { PAAS_V2_ANSWER_TYPE } from '../utils/officialCompat/paasV2/paasV2Adapter.js';
 import { isClassDeleteMappingReady, normalizeClassDeleteMapping } from '../utils/accountManagementApi.js';
 import { attachAgentTaskModules, competitionDependentTables } from '../utils/paasV2Platforms.js';
+import { describeWait, pickEstimate, scopesFromKey } from '../services/scoreWait.js';
 import { attachCompetitionMaintenance } from '../utils/competitionMaintenance.js';
 
 import { checkable, startCardCheck } from '../services/cardChecks.js';
@@ -271,6 +272,9 @@ router.get("/", authMiddleware, async (req, res) => {
                     result.status AS agentResultStatus,
                     result.score AS agentResultScore,
                     best.best_score AS agentBestScore,
+                    result.scoring_started_at AS agentScoringStartedAt,
+                    result.next_check_at AS agentNextCheckAt,
+                    result.wait_key AS agentWaitKey,
                     c.created_at,
                     CASE WHEN uws.id IS NOT NULL THEN 1 ELSE 0 END AS has_executed,
                     EXISTS(
@@ -322,7 +326,8 @@ router.get("/", authMiddleware, async (req, res) => {
             userId, userId, userId, userId, userId,
             ...(restricted ? [userId] : []), userId, userId, PAAS_V2_ANSWER_TYPE, userId
         ]);
-        const visibleRows = rows.map(({ agentResultStatus, agentResultScore, agentBestScore, ruleUserId, ruleUnlockTime, ruleLockTime, ...row }) => {
+        const waitingCards = [];
+        const visibleRows = rows.map(({ agentResultStatus, agentResultScore, agentBestScore, agentScoringStartedAt, agentNextCheckAt, agentWaitKey, ruleUserId, ruleUnlockTime, ruleLockTime, ...row }) => {
             const parsed = {
                 ...row,
                 classDeleteMapping: parseClassDeleteMapping(row.classDeleteMapping, row.id),
@@ -332,6 +337,9 @@ router.get("/", authMiddleware, async (req, res) => {
                 parsed.paasV2AnswerType = PAAS_V2_ANSWER_TYPE;
                 parsed.agentResult = agentResultStatus ? { status: agentResultStatus, score: agentResultScore } : null;
                 parsed.agentBestScore = agentBestScore ?? null;
+                if (parsed.agentResult?.status === 'scoring' && agentScoringStartedAt != null) {
+                    waitingCards.push({ card: parsed, startedAt: Number(agentScoringStartedAt), nextCheckAt: Number(agentNextCheckAt) || null, scopes: scopesFromKey(agentWaitKey) });
+                }
             }
             if (restricted) parsed._overrideTime = ruleUserId == null ? null : { unlockTime: ruleUnlockTime, lockTime: ruleLockTime };
             if (isSuperAdmin(req.user) && row.adminEntryCredentials) {
@@ -340,6 +348,7 @@ router.get("/", authMiddleware, async (req, res) => {
             delete parsed.adminEntryCredentials;
             return parsed;
         });
+        await attachScoreWaits(waitingCards);
         await Promise.all([
             attachAgentTaskModules(visibleRows),
             attachCompetitionMaintenance(visibleRows, req.user)
@@ -382,6 +391,19 @@ router.post("/:id/complete", authMiddleware, async (req, res) => {
 // ==========================================
 // 🔐 新增竞赛 (Admin)
 // ==========================================
+// Cards still being graded carry their estimated score time, so a reloaded page
+// shows the countdown and follows the same check schedule.
+async function attachScoreWaits(waiting) {
+    if (!waiting.length) return;
+    const names = [...new Set(waiting.flatMap(item => [item.scopes.task, item.scopes.platform, item.scopes.global]))];
+    const [stats] = await pool.query(
+        `SELECT scope, srtt_ms, rttvar_ms, samples FROM agent_score_wait_stats WHERE scope IN (SELECT value FROM json_each(?))`,
+        [JSON.stringify(names)]);
+    for (const item of waiting) {
+        item.card.agentResult.wait = describeWait(item.startedAt, pickEstimate(stats, item.scopes), item.nextCheckAt);
+    }
+}
+
 async function importGroupSelection(value) {
     if (value == null) return null;
     const invalid = () => Object.assign(new Error('请选择已有分组，或填写 1–50 字的新分组名称'), { status: 400 });
