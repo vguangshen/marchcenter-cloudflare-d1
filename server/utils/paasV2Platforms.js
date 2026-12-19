@@ -1,6 +1,6 @@
 import pool from '../config/db.js';
 
-const PLATFORM_THEME_VALUES = new Set(['violet', 'blue', 'cyan', 'emerald', 'amber', 'rose', 'fuchsia', 'slate', 'indigo', 'sky', 'teal', 'lime', 'yellow', 'orange', 'red', 'pink']);
+export const PLATFORM_THEME_VALUES = new Set(['violet', 'blue', 'cyan', 'emerald', 'amber', 'rose', 'fuchsia', 'slate', 'indigo', 'sky', 'teal', 'lime', 'yellow', 'orange', 'red', 'pink']);
 const SJFXAH_LEGACY_TASK_MODULES = new Map([
     ['市场分析', ['市场趋势分析', '行业数据分析', '竞争对手分析']],
     ['供应链数据分析', ['生产效率分析', '采购数据分析', '供应链绩效分析', '库存数据分析', '物流数据分析']],

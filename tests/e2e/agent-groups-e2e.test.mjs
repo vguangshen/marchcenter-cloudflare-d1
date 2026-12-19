@@ -112,3 +112,46 @@ test('agent order is shared, scoped to the display group and restricted to super
         assert.deepEqual((await h.rows('SELECT id FROM competitions ORDER BY agent_sort_order')).map(c => c.id), [ids[1], ids[2], ids[0]]);
     } finally { await h.dispose(); }
 });
+
+test('custom agent boxes carry a code and theme, and deleting one returns its agents', async () => {
+    const h = await createProductionHarness();
+    const path = '/api/paas-v2/groups';
+    const post = body => h.api(path, { body });
+    const list = async () => (await h.api(path)).data;
+    try {
+        assert.equal((await post({ title: '无效主题', theme: 'neon' })).status, 400);
+        assert.equal((await post({ title: '代码过长', code: 'X'.repeat(21) })).status, 400);
+        const box = (await post({ title: '安徽赛题', code: ' AH01 ', theme: 'Rose' })).data;
+        assert.deepEqual({ title: box.title, code: box.code, theme: box.theme }, { title: '安徽赛题', code: 'AH01', theme: 'rose' });
+        const plain = (await post({ title: '空白框' })).data;
+        assert.deepEqual({ code: plain.code, theme: plain.theme }, { code: '', theme: 'violet' });
+        // A rename from the dashboard keeps the box's code and colour.
+        assert.equal((await post({ id: box.id, title: '安徽赛题2' })).status, 200);
+        let listed = (await list()).groups.find(group => group.id === box.id);
+        assert.deepEqual({ title: listed.title, code: listed.code, theme: listed.theme, taskCount: listed.taskCount },
+            { title: '安徽赛题2', code: 'AH01', theme: 'rose', taskCount: 0 });
+        assert.equal((await list()).groups.find(group => group.id === 1).theme, 'blue');
+
+        const insert = unique => h.run(`INSERT INTO competitions(title,url,sso_method,paas_v2_software_unique,paas_v2_plug_flag,agent_group_id)
+            VALUES (?, 'https://example.invalid', 'paasV2', ?, ?, ?)`, 'task-' + unique, unique, 'flag-' + unique, box.id);
+        const withPlatform = (await insert('software')).meta.last_row_id;
+        const withoutPlatform = (await insert('')).meta.last_row_id;
+        await h.run("INSERT INTO agent_directory(plug_flag,title,group_id) VALUES ('entry-flag', '广场任务', ?)", box.id);
+        listed = (await list()).groups.find(group => group.id === box.id);
+        assert.equal(listed.taskCount, 3, 'two cards and one unbound directory entry');
+        const card = (await h.api('/api/competitions')).data.find(row => row.id === withPlatform);
+        assert.deepEqual({ theme: card.agentGroupTheme, code: card.agentGroupCode }, { theme: 'rose', code: 'AH01' });
+
+        assert.equal((await h.api(path + '/1', { method: 'DELETE' })).status, 400);
+        assert.equal((await h.api(path + '/99999', { method: 'DELETE' })).status, 404);
+        const removed = await h.api(path + '/' + box.id, { method: 'DELETE' });
+        assert.equal(removed.status, 200, removed.text);
+        assert.equal(removed.data.moved, 3);
+        const after = await list();
+        assert.equal(after.groups.some(group => group.id === box.id), false);
+        assert.equal(after.entries.find(entry => entry.flag === 'entry-flag').groupId, 1);
+        const cards = (await h.api('/api/competitions')).data;
+        assert.equal(cards.find(row => row.id === withPlatform).agentGroupId, null, 'a card with a platform returns to it');
+        assert.equal(cards.find(row => row.id === withoutPlatform).agentGroupId, 1, 'a card without one returns to Other');
+    } finally { await h.dispose(); }
+});

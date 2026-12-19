@@ -600,7 +600,7 @@ export default function Dashboard({ auth, site, appearance }) {
         setUsersTotal(0); setUsersTotalPages(1); setUsersAppliedSearch('');
         setUsersLoadError(''); setUsersLoading(false); setUsersPage(1); setUsersGroup('all');
         setSsoConfigs([]); setSsoConfigsLoadError(''); setIsProfileModalOpen(false); setIsTicketCenterOpen(false);
-        setIsModalOpen(false); setIsTaskAppModalOpen(false); setIsPermissionModalOpen(false); setIsAddUserModalOpen(false);
+        setIsModalOpen(false); setIsTaskAppModalOpen(false); setTaskAppBoxAction(''); setIsPermissionModalOpen(false); setIsAddUserModalOpen(false);
         setAnnouncements([]); setGifts([]);
         setAiConfig(DEFAULT_AI_CONFIG);
         if (token && currentUserId) {
@@ -762,8 +762,8 @@ export default function Dashboard({ auth, site, appearance }) {
     }, [categoryArrangeEnabled, competitionLinks, groupedLinks]);
 
     const directory = useAgentDirectory(token, isAdmin, links, searchTerm);
-    // The agent creation window opens with "new group" chosen from the section's 新建分组 button.
-    const [taskAppGroupChoice, setTaskAppGroupChoice] = useState('');
+    // Opens the agent window on its box form: 'new' adds a box, 'group:<id>' edits a custom box.
+    const [taskAppBoxAction, setTaskAppBoxAction] = useState('');
     const refreshGroups = () => Promise.all([directory.load(), fetchLinks({ animate: false })]);
     const [agentDrop, setAgentDrop] = useState(null);
     const dragAgent = useAgentDrag(isAdmin && isCardEditMode && !settingsActive, token, links, setLinks, setAgentDrop,
@@ -779,17 +779,18 @@ export default function Dashboard({ auth, site, appearance }) {
         }
         const groups = {};
         const custom = new Map();
-        const ensureGroup = (id, title) => {
+        // Display groups are boxes like platforms: their own code watermark and colour.
+        const ensureGroup = (id, title, box = {}) => {
             if (!custom.has(id)) custom.set(id, {
-                id, key: 'display:' + id, custom: true, label: title, title,
-                theme: id === 1 ? 'blue' : 'violet', items: []
+                id, key: 'display:' + id, custom: true, label: title, title, code: box.code || '',
+                theme: normalizeAgentPlatformTheme(box.theme || (id === 1 ? 'blue' : 'violet')), items: []
             });
             return custom.get(id);
         };
-        for (const group of directory.groups) ensureGroup(group.id, group.title);
+        for (const group of directory.groups) ensureGroup(group.id, group.title, group);
         agentLinks.forEach(link => {
             if (link.agentGroupId) {
-                ensureGroup(link.agentGroupId, link.agentGroupTitle).items.push(link);
+                ensureGroup(link.agentGroupId, link.agentGroupTitle, { code: link.agentGroupCode, theme: link.agentGroupTheme }).items.push(link);
                 return;
             }
             const key = link.agentDisplayPlatform || link.paasV2SoftwareUnique || link.softwareUnique || 'PT04';
@@ -871,6 +872,27 @@ export default function Dashboard({ auth, site, appearance }) {
             const result = await api.post('/competitions/batch-delete', { ids }, { fallback: '删除失败', timeoutMs: 60_000, retry: 0 });
             await fetchLinks();
             notify(`已删除 ${result.deleted} 个智能体任务`, 'success');
+        } catch (error) {
+            notify(error.message || '删除失败', 'error');
+        }
+    };
+
+    // Deleting a custom box keeps its agents: they return to their platform box or Other.
+    const handleDeleteAgentGroup = async (group) => {
+        if (!token) return notify('请先登录', 'warning');
+        // The box's items may be narrowed by the search; the directory counts all of them.
+        const count = Number(directory.groups.find(item => item.id === group.id)?.taskCount ?? group.items.length) || 0;
+        if (!await confirmAction({
+            title: '删除智能体框',
+            message: count
+                ? `确定删除「${group.title}」吗？框里的 ${count} 个智能体不会删除，会回到各自的软件平台框（没有平台的回到 Other智能体）。`
+                : `确定删除空白框「${group.title}」吗？`,
+            confirmText: '删除框'
+        })) return;
+        try {
+            await api.delete(`/paas-v2/groups/${group.id}`, { fallback: '智能体框删除失败', retry: 0 });
+            await refreshGroups();
+            notify('智能体框已删除，框内智能体已归位', 'success');
         } catch (error) {
             notify(error.message || '删除失败', 'error');
         }
@@ -1090,7 +1112,7 @@ export default function Dashboard({ auth, site, appearance }) {
                     activePage={previewView === 'dashboard' ? 'dashboard' : activePage} setActivePage={navigatePage}
                     siteConfig={siteConfig} searchTerm={searchTerm} setSearchTerm={setSearchTerm}
                     onAdd={() => { setEditingLink(null); setIsModalOpen(true); }}
-                    onAddTaskApp={() => { setEditingLink(null); setTaskAppSoftwareUnique(''); setPlatformToEdit(''); setIsTaskAppModalOpen(true); }}
+                    onAddTaskApp={() => { setEditingLink(null); setTaskAppSoftwareUnique(''); setPlatformToEdit(''); setTaskAppBoxAction(''); setIsTaskAppModalOpen(true); }}
                     immersiveMode={activeImmersive}
                     isCardEditMode={isCardEditMode}
                     setIsCardEditMode={setIsCardEditMode}
@@ -1363,7 +1385,7 @@ export default function Dashboard({ auth, site, appearance }) {
                                         <LoadErrorNotice message={agentPlatformsLoadError} onRetry={() => loadAgentPlatforms().catch(error => setAgentPlatformsLoadError(error.message))} compact />
                                         <div className="flex items-center justify-between">
                                             <h2 className="text-lg font-black text-slate-800 dark:text-white">智能体任务</h2>
-                                            {isAdmin && <button type="button" className="mc-button mc-button--secondary mc-button--compact" onClick={() => { setEditingLink(null); setTaskAppSoftwareUnique(''); setPlatformToEdit(''); setTaskAppGroupChoice('new'); setIsTaskAppModalOpen(true); }}>＋ 新建分组</button>}
+                                            {isAdmin && <button type="button" className="mc-button mc-button--secondary mc-button--compact" onClick={() => { setEditingLink(null); setTaskAppSoftwareUnique(''); setPlatformToEdit(''); setTaskAppBoxAction('new'); setIsTaskAppModalOpen(true); }}>＋ 新建智能体框</button>}
                                             <span className="rounded-full bg-violet-100 px-3 py-1 text-[10px] font-black text-violet-700 dark:bg-violet-950/50 dark:text-violet-300">{agentLinks.length + directory.entries.length} 个任务</span>
                                         </div>
                                         {agentPlatformGroups.map(([key, group]) => (
@@ -1374,9 +1396,15 @@ export default function Dashboard({ auth, site, appearance }) {
                                                         <span className="agent-task-module-icon grid h-9 w-9 shrink-0 place-items-center rounded-2xl text-white shadow-sm"><Sparkles className="h-4 w-4" /></span>
                                                         <div><h3 className="agent-task-module-title text-sm font-black" title={group.label}>{group.title}</h3><p className="text-[10px] font-bold text-slate-500 dark:text-slate-400">共 {group.items.length} 个任务</p></div>
                                                     </div>
+                                                    {isAdmin && isCardEditMode && group.custom && group.id !== 1 && (
+                                                        <div className="flex shrink-0 items-center gap-1.5">
+                                                            <button type="button" onClick={() => { setEditingLink(null); setTaskAppSoftwareUnique(''); setPlatformToEdit(''); setTaskAppBoxAction('group:' + group.id); setIsTaskAppModalOpen(true); }} className="mc-button mc-button--secondary mc-button--compact !px-2.5 !text-[10px]"><Edit2 className="h-3 w-3" />编辑模块</button>
+                                                            <button type="button" onClick={() => handleDeleteAgentGroup(group)} className="flex h-8 items-center gap-1 rounded-xl border border-red-200 bg-white/90 px-2.5 text-[10px] font-bold text-red-500 shadow-sm hover:bg-red-50"><Trash2 className="h-3 w-3" />删除模块</button>
+                                                        </div>
+                                                    )}
                                                     {isAdmin && isCardEditMode && !group.custom && (
                                                         <div className="flex shrink-0 items-center gap-1.5">
-                                                            <button type="button" onClick={() => { setEditingLink(null); setTaskAppSoftwareUnique(group.key); setPlatformToEdit(group.key); setIsTaskAppModalOpen(true); }} className="mc-button mc-button--secondary mc-button--compact !px-2.5 !text-[10px]"><Edit2 className="h-3 w-3" />编辑模块</button>
+                                                            <button type="button" onClick={() => { setEditingLink(null); setTaskAppSoftwareUnique(group.key); setPlatformToEdit(group.key); setTaskAppBoxAction(''); setIsTaskAppModalOpen(true); }} className="mc-button mc-button--secondary mc-button--compact !px-2.5 !text-[10px]"><Edit2 className="h-3 w-3" />编辑模块</button>
                                                             {group.allItems.length > 0 && <button type="button" onClick={() => handleDeleteAgentPlatform(group)} className="flex h-8 items-center gap-1 rounded-xl border border-red-200 bg-white/90 px-2.5 text-[10px] font-bold text-red-500 shadow-sm hover:bg-red-50"><Trash2 className="h-3 w-3" />删除模块</button>}
                                                         </div>
                                                     )}
@@ -1388,7 +1416,7 @@ export default function Dashboard({ auth, site, appearance }) {
                                                                 onCardDrag={dragAgent ? event => dragAgent(event, link, agentPlatformGroups) : undefined}
                                                                 theme={group.theme}
                                                                 isAdmin={isAdmin}
-                                                                onEdit={(l)=>{setEditingLink(l); setPlatformToEdit(''); setIsTaskAppModalOpen(true);}}
+                                                                onEdit={(l)=>{setEditingLink(l); setPlatformToEdit(''); setTaskAppBoxAction(''); setIsTaskAppModalOpen(true);}}
                                                                 onDelete={handleDelete}
                                                                 onOpen={handleOpenCompetition}
                                                                 onReset={handleResetAgentTask}
@@ -1448,7 +1476,7 @@ export default function Dashboard({ auth, site, appearance }) {
                         )} />
                 )}</WindowTransition>
                 <WindowTransition>{isModalOpen && <EditModal isOpen onClose={() => setIsModalOpen(false)} onSave={handleSave} initialData={editingLink} existingCategories={competitionFieldHistory.categories} existingTitles={competitionFieldHistory.titles} ssoConfigs={ssoConfigs} authToken={token} />}</WindowTransition>
-                <WindowTransition>{isTaskAppModalOpen && <TaskAppModal isOpen onClose={() => { setIsTaskAppModalOpen(false); setPlatformToEdit(''); setTaskAppGroupChoice(''); setEditingLink(null); }} agentGroups={directory.groups} initialGroupChoice={taskAppGroupChoice} onGroupsChange={() => directory.load()} onSave={() => fetchLinks()} onCatalogRefreshed={fetchLinks} onPlatformsChange={async () => { const platforms = await loadAgentPlatforms(); await fetchLinks({ animate: false }); return platforms; }} platforms={agentPlatforms} initialData={editingLink} initialSoftwareUnique={taskAppSoftwareUnique} initialPlatformSoftwareUnique={platformToEdit} ssoConfigs={ssoConfigs} existingLinks={links} />}</WindowTransition>
+                <WindowTransition>{isTaskAppModalOpen && <TaskAppModal isOpen onClose={() => { setIsTaskAppModalOpen(false); setPlatformToEdit(''); setTaskAppBoxAction(''); setEditingLink(null); }} agentGroups={directory.groups} initialBoxAction={taskAppBoxAction} onGroupsChange={() => directory.load()} onSave={() => fetchLinks()} onCatalogRefreshed={fetchLinks} onPlatformsChange={async () => { const platforms = await loadAgentPlatforms(); await fetchLinks({ animate: false }); return platforms; }} platforms={agentPlatforms} initialData={editingLink} initialSoftwareUnique={taskAppSoftwareUnique} initialPlatformSoftwareUnique={platformToEdit} ssoConfigs={ssoConfigs} existingLinks={links} />}</WindowTransition>
                 <WindowTransition>{isAiModalOpen && <AiGuideModal isOpen onClose={() => setIsAiModalOpen(false)} link={currentAiLink} aiConfig={aiConfig} />}</WindowTransition>
                 <WindowTransition>{isPermissionModalOpen && <PermissionModal isOpen onClose={() => setIsPermissionModalOpen(false)} user={targetUserForPermission} allLinks={links} agentPlatforms={agentPlatforms} currentPermissions={targetUserForPermission?.permissions || []} currentUserTimeRules={targetUserForPermission?.timeRules || {}} onSave={handleSavePermissions} />}</WindowTransition>
                 <WindowTransition>{isProfileModalOpen && <ProfileModal isOpen user={currentUser} onClose={() => setIsProfileModalOpen(false)} onSaved={handleProfileSaved} />}</WindowTransition>

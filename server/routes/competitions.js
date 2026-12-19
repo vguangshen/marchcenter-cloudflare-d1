@@ -266,6 +266,8 @@ router.get("/", authMiddleware, async (req, res) => {
                     CASE WHEN c.agent_display_platform_id IS NULL THEN c.agent_group_id END AS agentGroupId,
                     CASE WHEN c.agent_display_platform_id IS NULL THEN (SELECT title FROM agent_display_groups WHERE id = c.agent_group_id)
                         ELSE (SELECT name FROM paas_v2_platforms WHERE id = c.agent_display_platform_id) END AS agentGroupTitle,
+                    CASE WHEN c.agent_display_platform_id IS NULL THEN (SELECT theme FROM agent_display_groups WHERE id = c.agent_group_id) END AS agentGroupTheme,
+                    CASE WHEN c.agent_display_platform_id IS NULL THEN (SELECT code FROM agent_display_groups WHERE id = c.agent_group_id) END AS agentGroupCode,
                     result.status AS agentResultStatus,
                     result.score AS agentResultScore,
                     best.best_score AS agentBestScore,

@@ -51,6 +51,7 @@ export function useAgentDrag(enabled, token, links, setLinks, onDrop, refresh) {
         if (!target.custom) body.platformId = target.platform.id;
         const placement = {
             agentSortOrder: null, agentGroupId: body.groupId, agentGroupTitle: target.title,
+            agentGroupTheme: target.custom ? target.theme : null, agentGroupCode: target.custom ? target.code : null,
             agentDisplayPlatform: target.custom ? null : target.platform.softwareUnique
         };
         const key = token + ':' + card.id;
@@ -59,6 +60,7 @@ export function useAgentDrag(enabled, token, links, setLinks, onDrop, refresh) {
         const previous = pending.current.get(key);
         const original = {
             agentSortOrder: card.agentSortOrder, agentGroupId: card.agentGroupId, agentGroupTitle: card.agentGroupTitle,
+            agentGroupTheme: card.agentGroupTheme, agentGroupCode: card.agentGroupCode,
             agentDisplayPlatform: card.agentDisplayPlatform
         };
         const patch = fields => setLinks(rows => rows.map(row => row.id === card.id ? { ...row, ...fields } : row));

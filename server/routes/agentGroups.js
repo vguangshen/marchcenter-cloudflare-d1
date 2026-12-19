@@ -1,7 +1,24 @@
 import pool from '../config/db.js';
 import { authMiddleware, adminOnly } from '../middleware/auth.js';
+import { PLATFORM_THEME_VALUES } from '../utils/paasV2Platforms.js';
 
 const validId = value => Number.isSafeInteger(value) && value > 0;
+
+// Optional code and theme of a box; undefined leaves the stored value unchanged.
+function groupBox(body = {}) {
+    const result = { code: null, theme: null };
+    if (body.code !== undefined) {
+        const code = typeof body.code === 'string' ? body.code.trim() : null;
+        if (code === null || code.length > 20 || /[\u0000-\u001f\u007f]/.test(code)) return { error: '框代码最多 20 个字符' };
+        result.code = code;
+    }
+    if (body.theme !== undefined) {
+        const theme = typeof body.theme === 'string' ? body.theme.trim().toLowerCase() : '';
+        if (!PLATFORM_THEME_VALUES.has(theme)) return { error: '模块主题色无效' };
+        result.theme = theme;
+    }
+    return result;
+}
 const route = handler => async (req, res) => {
     try { await handler(req, res); }
     catch (error) {
@@ -14,7 +31,13 @@ const route = handler => async (req, res) => {
 export function registerAgentGroups(router) {
     router.get('/groups', authMiddleware, adminOnly, route(async (_req, res) => {
         const [[groups], [entries]] = await Promise.all([
-            pool.query('SELECT id, title FROM agent_display_groups ORDER BY id = 1, id'),
+            pool.query(`SELECT g.id, g.title, g.code, g.theme,
+                    (SELECT COUNT(*) FROM competitions c WHERE c.sso_method = 'paasV2'
+                        AND c.agent_group_id = g.id AND c.agent_display_platform_id IS NULL)
+                    + (SELECT COUNT(*) FROM agent_directory d WHERE d.group_id = g.id AND NOT EXISTS (
+                        SELECT 1 FROM competitions c WHERE c.sso_method = 'paasV2'
+                        AND c.paas_v2_plug_flag = d.plug_flag COLLATE NOCASE)) AS taskCount
+                FROM agent_display_groups g ORDER BY g.id = 1, g.id`),
             pool.query(`SELECT plug_flag AS flag, title, description, cover, group_id AS groupId
                 FROM agent_directory d WHERE NOT EXISTS (
                     SELECT 1 FROM competitions c WHERE c.sso_method = 'paasV2'
@@ -30,13 +53,37 @@ export function registerAgentGroups(router) {
         if (!name || name.length > 50 || (id !== undefined && (!validId(id) || id === 1))) {
             return res.status(400).json({ error: '请填写 1–50 字的分组名称，默认分组不可改名' });
         }
+        // A box created or edited from the agent window also sets its code and
+        // colour; a rename from the dashboard leaves them as they are.
+        const box = groupBox(req.body);
+        if (box.error) return res.status(400).json({ error: box.error });
         if (id) {
-            const [result] = await pool.query('UPDATE agent_display_groups SET title = ? WHERE id = ?', [name, id]);
+            const [result] = await pool.query(
+                `UPDATE agent_display_groups SET title = ?, code = COALESCE(?, code), theme = COALESCE(?, theme) WHERE id = ?`,
+                [name, box.code, box.theme, id]);
             if (!result.affectedRows) return res.status(404).json({ error: '分组不存在' });
-            return res.json({ id, title: name });
+            const [[row]] = await pool.query('SELECT id, title, code, theme FROM agent_display_groups WHERE id = ?', [id]);
+            return res.json(row);
         }
-        const [result] = await pool.query('INSERT INTO agent_display_groups (title) VALUES (?)', [name]);
-        res.json({ id: result.insertId, title: name });
+        const [result] = await pool.query('INSERT INTO agent_display_groups (title, code, theme) VALUES (?, ?, ?)',
+            [name, box.code ?? '', box.theme ?? 'violet']);
+        res.json({ id: result.insertId, title: name, code: box.code ?? '', theme: box.theme ?? 'violet' });
+    }));
+
+    // Deleting a box keeps its agents: cards return to their software platform
+    // (or Other when they have none) and unbound entries return to Other.
+    router.delete('/groups/:id', authMiddleware, adminOnly, route(async (req, res) => {
+        const id = Number(req.params.id);
+        if (!validId(id) || id === 1) return res.status(400).json({ error: '默认分组不可删除' });
+        const [cards, entries, removed] = await pool.batch([
+            [`UPDATE competitions SET agent_sort_order = NULL,
+                agent_group_id = CASE WHEN NULLIF(paas_v2_software_unique, '') IS NULL THEN 1 END
+              WHERE agent_group_id = ?`, [id]],
+            ['UPDATE agent_directory SET group_id = 1 WHERE group_id = ?', [id]],
+            ['DELETE FROM agent_display_groups WHERE id = ?', [id]]
+        ]);
+        if (!removed.affectedRows) return res.status(404).json({ error: '分组不存在' });
+        res.json({ deleted: true, moved: cards.affectedRows + entries.affectedRows });
     }));
 
     router.post('/groups/order', authMiddleware, adminOnly, route(async (req, res) => {
