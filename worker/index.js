@@ -5,6 +5,7 @@ import { getEnv, runWithRuntime } from '../server/config/runtime.js';
 import pool from '../server/config/db.js';
 import { createOfficialTokenStore, PAAS_V2_TOKEN_TTL_MS } from '../server/utils/officialCompat/tokenStore.js';
 import { BRAND_NAME } from '../src/constants/brand.js';
+import { legacyRaceUrl } from '../src/utils/raceRoute.js';
 
 import authRoutes from '../server/routes/auth.js';
 import competitionRoutes from '../server/routes/competitions.js';
@@ -321,6 +322,15 @@ export default {
             // reuse the canonical brand asset instead of maintaining two icons.
             if (url.pathname === '/favicon.ico' && ['GET', 'HEAD'].includes(request.method)) {
                 return withSecurityHeaders(Response.redirect(`${url.origin}/favicon.svg`, 308), request, env);
+            }
+
+            // A product opened before the race arena had its own page returns to
+            // /?simulation=<raceId>; the arena now lives at /race/<raceId>.
+            const legacyRace = ['GET', 'HEAD'].includes(request.method) ? legacyRaceUrl(url) : null;
+            if (legacyRace) {
+                return withSecurityHeaders(new Response(null, {
+                    status: 302, headers: { Location: new URL(legacyRace, url.origin).toString(), 'Cache-Control': 'no-store' }
+                }), request, env);
             }
 
             if (!env.ASSETS) return new Response(`${BRAND_NAME} Worker is running`, { status: 200 });

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import App from '../../../src/App.jsx';
+import Root from '../../../src/Root.jsx';
 import AgentTaskCard from '../../../src/components/cards/AgentTaskCard.jsx';
 import CompetitionEventsManager from '../../../src/components/competition-events/CompetitionEventsManager.jsx';
 import WindowTransition from '../../../src/components/feedback/WindowTransition.jsx';
@@ -377,7 +377,8 @@ const fixtures = {
     'competition-events': CompetitionEventsFixture, 'gift-editor': GiftEditorFixture,
     'add-user': AddUserFixture, 'ai-settings': AiSettingsFixture
 };
-const Fixture = fixtures[mode] || App;
+// Root, like main.jsx: the workbench, or the race arena page at /race/<id>.
+const Fixture = fixtures[mode] || Root;
 // Tests that must control the very first requests (e.g. background
 // prefetches) install their transport before the page renders.
 if (window.__testApiOverride) window.__testApi = window.__testApiOverride;

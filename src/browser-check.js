@@ -30,6 +30,33 @@
         }
     } catch (error) { /* styles are a nicety here; the message below still works */ }
 
+    // The race arena (/race/<id>) is its own system: until the app starts it
+    // shows the arena's white spinner (simulation.css) instead of the text.
+    try {
+        var bootNotice = document.getElementById('mcgo-boot-notice');
+        if (bootNotice && /^\/race\/[A-Za-z0-9-]+\/?$/.test(location.pathname)) {
+            while (bootNotice.firstChild) bootNotice.removeChild(bootNotice.firstChild);
+            var spinner = document.createElement('div');
+            spinner.className = 'sim-race-loading';
+            spinner.setAttribute('role', 'status');
+            spinner.setAttribute('aria-label', '正在进入');
+            if (document.createElementNS) {
+                var ns = 'http://www.w3.org/2000/svg';
+                var svg = document.createElementNS(ns, 'svg');
+                svg.setAttribute('viewBox', '25 25 50 50');
+                svg.setAttribute('aria-hidden', 'true');
+                var circle = document.createElementNS(ns, 'circle');
+                circle.setAttribute('cx', '50');
+                circle.setAttribute('cy', '50');
+                circle.setAttribute('r', '20');
+                circle.setAttribute('fill', 'none');
+                svg.appendChild(circle);
+                spinner.appendChild(svg);
+            }
+            bootNotice.appendChild(spinner);
+        }
+    } catch (error) { /* the plain loading text stays */ }
+
     function showUnsupported() {
         if (window.__mcgoStarted) return;
         var root = document.getElementById('root');

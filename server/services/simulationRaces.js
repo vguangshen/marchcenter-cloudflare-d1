@@ -28,6 +28,20 @@ export async function findPlayers(user, query) {
     return { players };
 }
 
+// Bulk invitation: exact usernames pasted by the organiser, with the same filters as the search.
+export async function lookupPlayers(user, input) {
+    admin(user);
+    const names = input?.usernames;
+    check(Array.isArray(names) && names.length && names.length <= 100
+        && names.every(n => typeof n === 'string' && n.trim() && n.length <= 100), '请粘贴 1 至 100 个用户名');
+    const wanted = [...new Map(names.map(n => [n.trim().toLowerCase(), n.trim()])).values()];
+    const [players] = await pool.query(`SELECT id, username, role FROM users
+        WHERE id <> ? AND is_disabled = 0 AND lower(username) IN (SELECT lower(value) FROM json_each(?))
+        ORDER BY username COLLATE NOCASE, id`, [user.id, JSON.stringify(wanted)]);
+    const found = new Set(players.map(p => p.username.toLowerCase()));
+    return { players, missing: wanted.filter(n => !found.has(n.toLowerCase())) };
+}
+
 export async function createRace(user, input) {
     admin(user);
     const { id, title, modules, players } = input ?? {};
@@ -214,11 +228,12 @@ export async function launchSimulation(user, id, competitionId, { onStage, signa
     check(isCompetitionEventId(id), '模块编号不正确');
     return withD1Lock('simulation-entry:' + id + ':' + user.id, async () => {
         const row = await read();
-        dashboard.searchParams.set('simulation', row.race_id);
-        // An agent task returns to the race arena, never to the player's own agent task (no agentTaskId).
+        // Products return to the race arena page, /race/<raceId> on this site; an agent
+        // task never returns to the player's own agent task (no agentTaskId).
+        const arena = new URL('/race/' + encodeURIComponent(row.race_id), dashboard).href;
         const context = { ...eventContext(row, 'student', row.starts_at, row.ends_at, user),
-            onStage, accountWasReady: row.platform_sso_method !== 'java', soapReturnUrl: dashboard.href,
-            ...(row.platform_sso_method === 'paasV2' ? { returnUrl: dashboard.href } : {}) };
+            onStage, accountWasReady: row.platform_sso_method !== 'java', soapReturnUrl: arena,
+            ...(row.platform_sso_method === 'paasV2' ? { returnUrl: arena } : {}) };
         const { effectiveConfig, dependencies } = await resolveEventPlatform(row, context);
         const entry = await executePlatformCompetitionEntry(effectiveConfig, context, { ...dependencies, official: { signal } });
         signal?.throwIfAborted();

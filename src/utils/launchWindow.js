@@ -94,3 +94,23 @@ export function renderSpinnerWindow(opened, title = '正在进入') {
         + '@keyframes sim-spin-dash{0%{stroke-dasharray:1,200;stroke-dashoffset:0}'
         + '50%{stroke-dasharray:90,150;stroke-dashoffset:-40px}100%{stroke-dasharray:90,150;stroke-dashoffset:-120px}}';
 }
+
+// Posts a platform's login form from the opened window (a POST cannot be a plain redirect).
+export function submitLaunchForm(opened, postForm) {
+    if (!opened || opened.closed) throw new Error('登录窗口已被关闭，请重试');
+    const doc = opened.document;
+    doc.body.replaceChildren();
+    const form = doc.createElement('form');
+    form.action = postForm.action;
+    form.method = postForm.method || 'POST';
+    form.style.display = 'none';
+    for (const [name, value] of Object.entries(postForm.fields || {})) {
+        const input = doc.createElement('input');
+        input.type = 'hidden';
+        input.name = name;
+        input.value = String(value ?? '');
+        form.appendChild(input);
+    }
+    doc.body.appendChild(form);
+    form.submit();
+}

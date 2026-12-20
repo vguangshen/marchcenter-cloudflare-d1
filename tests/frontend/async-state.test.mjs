@@ -2060,8 +2060,13 @@ test('simulation: invited student accepts, reads instructions and is told the se
                 id: i + 1, title, product: title + '实训平台', competitionId: i + 11, instructions: '完成商品推广任务',
                 startsAt: now - 60000 + i * 3600000, endsAt: now + (i + 1) * 3600000
             })) };
+            // The arena is another document: the acceptance outlives the navigation.
+            if (sessionStorage.getItem('fixture-accepted')) race.acceptedAt = now;
             window.__simulationApi = (_method, url) => {
-                if (url.endsWith('/accept')) race.acceptedAt = now;
+                if (url.endsWith('/accept')) {
+                    race.acceptedAt = now;
+                    sessionStorage.setItem('fixture-accepted', '1');
+                }
                 return { races: [structuredClone(race)], serverNow: Date.now() };
             };
         });
@@ -2075,9 +2080,13 @@ test('simulation: invited student accepts, reads instructions and is told the se
         await dock.getByRole('button', { name: '接受邀请', exact: true }).click();
         await tab.click();
         await dock.getByText('进入赛场').click();
-        const modal = page.getByRole('dialog', { name: '电子商务技能模拟赛' });
+        // The arena opens as its own page in the same tab, without the workbench.
+        await page.waitForURL(origin + '/race/spring');
+        await page.addStyleTag({ path: path.resolve('src/components/competition-events/simulation.css') });
+        const modal = page.getByRole('main', { name: '电子商务技能模拟赛' });
         const enterModule = modal.getByRole('button', { name: '进入模块' });
         await enterModule.first().waitFor();
+        assert.equal(await page.locator('.dashboard-navbar, .sim-dock').count(), 0);
         assert.equal(await enterModule.count(), 2);
         assert.equal(await modal.getByText(/^开始时间：\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/).count(), 2);
         assert.ok(await modal.evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -2163,6 +2172,8 @@ test('simulation: ignored reminder stays folded until a module opens on server t
         await page.locator('.sim-race').getByRole('button', { name: '进入模块' }).waitFor();
         await page.locator('.sim-race-user-trigger').click();
         await page.getByLabel('关闭模拟比赛').click();
+        // Back to the homepage it came from: the same history entry, not a new one.
+        await page.waitForURL(origin + '/?mode=app&simulationTest=1');
         await dock.getByRole('button', { name: /打开模拟比赛通知/ }).waitFor();
     } finally { await page.close(); }
 });
@@ -2184,19 +2195,154 @@ test('simulation: product return restores the accepted race and opens the module
                 ] }] };
             };
         });
+        // A product opened before the arena had its own page returns to /?simulation=<id>.
         await page.goto(origin + '/?mode=app&simulationTest=1&simulation=final');
-        const modal = page.getByRole('dialog', { name: '跨产品联赛' });
+        await page.waitForURL(origin + '/race/final');
+        const modal = page.getByRole('main', { name: '跨产品联赛' });
         await modal.getByRole('button', { name: '进入模块' }).first().click();
+        await page.waitForURL(origin + '/race/final?module=first');
+        // A refresh keeps the open module.
+        await page.reload();
+        await modal.getByRole('heading', { name: '模块一 实操模块' }).waitFor();
         await modal.getByText('本场赛题说明').waitFor();
         await modal.getByText(/倒计时：/).waitFor();
         await modal.getByText(/文档上传时如有问题/).waitFor();
         await modal.getByRole('button', { name: '继 续', exact: true }).waitFor();
         await modal.locator('.sim-race-user-trigger').click();
         await modal.getByRole('button', { name: '成绩与排名' }).waitFor();
+        await modal.getByRole('button', { name: '成绩与排名' }).click();
+        const board = page.getByRole('dialog', { name: '成绩与排名' });
+        await board.waitFor();
+        assert.equal(await modal.evaluate(el => el.inert), true, 'the arena waits under the scores');
+        await board.getByLabel('关闭模拟比赛').click();
+        await board.waitFor({ state: 'detached' });
+        await modal.getByRole('button', { name: '继 续', exact: true }).waitFor();
+        await modal.locator('.sim-race-user-trigger').click();
         await modal.getByLabel('关闭模拟比赛').click();
-        const params = new URL(page.url()).searchParams;
-        assert.equal(params.has('simulation'), false);
-        assert.equal(params.get('mode'), 'app');
+        // Opened directly (a product return): leaving goes to a fresh homepage.
+        await page.waitForURL(origin + '/');
+    } finally { await page.close(); }
+});
+
+test('simulation arena page: a direct load shows only the spinner until the session and race load', async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    page.setDefaultTimeout(5000);
+    try {
+        await page.addInitScript(() => {
+            const now = Date.now();
+            const race = { id: 'spring', title: '电子商务技能模拟赛', acceptedAt: 1, modules: ['网络营销', '数据分析'].map((title, i) => ({
+                id: i + 1, title, product: title + '实训平台', competitionId: i + 11, startsAt: now - 60000, endsAt: now + 3600000
+            })) };
+            let release;
+            const ready = new Promise(resolve => { release = resolve; });
+            window.__releaseRaces = release;
+            window.__simulationApi = async () => {
+                await ready;
+                return { races: [race], serverNow: Date.now() };
+            };
+        });
+        await page.goto(origin + '/race/spring?mode=app&simulationTest=1');
+        await page.addStyleTag({ path: path.resolve('src/components/competition-events/simulation.css') });
+        const spinner = page.locator('.sim-race-loading[role=status]');
+        await spinner.waitFor();
+        assert.equal(await spinner.textContent(), '', 'the original spinner has no text');
+        assert.equal(await page.locator('.sim-race').count(), 0);
+        await page.evaluate(() => window.__releaseRaces());
+        const arena = page.getByRole('main', { name: '电子商务技能模拟赛' });
+        await arena.getByRole('button', { name: '进入模块' }).first().waitFor();
+        assert.equal(await spinner.count(), 0);
+        // No workbench: no navbar, no dashboard data, no dark mode.
+        assert.equal(await page.locator('.dashboard-navbar, .sim-dock, .dark').count(), 0);
+        assert.equal(await page.evaluate(() => window.__calls.some(call => call.url.startsWith('/competitions'))), false);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), 'one scroll area, the arena');
+        assert.equal(await page.title(), '电子商务技能模拟赛');
+        await page.keyboard.press('Escape');
+        await page.waitForURL(origin + '/');
+    } finally { await page.close(); }
+});
+
+test('simulation arena page: a closed or uninvited race and a failed load each say so with a way home', async () => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    try {
+        await page.addInitScript(() => {
+            window.__simulationApi = () => {
+                if (!sessionStorage.getItem('fixture-failed')) {
+                    sessionStorage.setItem('fixture-failed', '1');
+                    throw new Error('网络连接中断');
+                }
+                return { races: [], serverNow: Date.now() };
+            };
+        });
+        await page.goto(origin + '/race/gone?mode=app&simulationTest=1');
+        await page.addStyleTag({ path: path.resolve('src/components/competition-events/simulation.css') });
+        const failed = page.getByRole('main', { name: '暂时无法进入比赛' });
+        await failed.getByText('网络连接中断').waitFor();
+        await failed.getByRole('button', { name: '重 试' }).click();
+        const missing = page.getByRole('main', { name: '这场比赛已结束或当前账号未受邀' });
+        await missing.waitFor();
+        assert.equal(await missing.getByRole('button', { name: '重 试' }).count(), 0);
+        await missing.getByRole('button', { name: '返回首页' }).click();
+        await page.waitForURL(origin + '/');
+    } finally { await page.close(); }
+});
+
+test('simulation arena page: without a session it signs in first, then returns to the arena', async () => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(6000);
+    try {
+        await page.addInitScript(() => {
+            const now = Date.now();
+            window.__simulationApi = () => ({ serverNow: Date.now(), races: [{ id: 'spring', title: '电子商务技能模拟赛', acceptedAt: 1,
+                modules: [{ id: 1, title: '网络营销', competitionId: 11, startsAt: now - 60000, endsAt: now + 3600000 }] }] });
+        });
+        // Opened from another page in this tab: that page, not the homepage, is the entry before the arena.
+        await page.goto(origin + '/race-fixture-elsewhere.txt');
+        await page.goto(origin + '/race/spring?module=1');
+        await page.waitForURL(origin + '/');
+        assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem('mcgo.loginReturn')).path), '/race/spring?module=1');
+        await page.locator('input[type=password]').first().waitFor();
+        await page.locator('input:not([type=password]):not([type=hidden]):not([type=checkbox])').first().fill('fixture-user');
+        await page.locator('input[type=password]').first().fill('fixture-password');
+        await page.locator('input[type=password]').first().press('Enter');
+        await page.waitForURL(origin + '/race/spring?module=1');
+        await page.getByRole('main', { name: '电子商务技能模拟赛' }).getByRole('heading', { name: '模块一 网络营销' }).waitFor();
+        assert.equal(await page.evaluate(() => sessionStorage.getItem('mcgo.loginReturn')), null);
+        assert.equal(await page.evaluate(() => window.__calls.some(call => call.url.startsWith('/competitions'))), false,
+            'the workbench never loaded on the way');
+        // The sign-in detour left a homepage referrer, but leaving still opens the homepage, not the earlier page.
+        assert.equal(await page.evaluate(() => new URL(document.referrer).pathname), '/');
+        const arena = page.getByRole('main', { name: '电子商务技能模拟赛' });
+        await arena.locator('.sim-race-user-trigger').click();
+        await arena.getByLabel('关闭模拟比赛').click();
+        await page.waitForURL(origin + '/');
+    } finally { await page.close(); }
+});
+
+test('simulation: a cancelled navigation to the arena gives the homepage back', async () => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(6000);
+    try {
+        await page.addInitScript(() => {
+            const now = Date.now();
+            window.__simulationApi = () => ({ serverNow: Date.now(), races: [{ id: 'spring', title: '电子商务技能模拟赛', acceptedAt: 1,
+                modules: [{ id: 1, title: '网络营销', competitionId: 11, startsAt: now - 60000, endsAt: now + 3600000 }] }] });
+        });
+        await page.goto(origin + '/?mode=app&simulationTest=1');
+        await page.addStyleTag({ path: path.resolve('src/components/competition-events/simulation.css') });
+        const dock = page.locator('.sim-dock');
+        await dock.getByText('进入赛场').waitFor();
+        // Unsaved work elsewhere on the page: the student chooses to stay.
+        await page.evaluate(() => window.addEventListener('beforeunload', event => { event.preventDefault(); event.returnValue = ''; }));
+        page.once('dialog', dialog => { void dialog.dismiss(); });
+        await dock.getByText('进入赛场').click();
+        // The spinner shows while the browser asks, then gives the homepage back.
+        await page.locator('.sim-race-leave').waitFor({ state: 'attached' });
+        await page.locator('.sim-race-leave').waitFor({ state: 'detached' });
+        assert.equal(page.url(), origin + '/?mode=app&simulationTest=1');
+        await dock.getByRole('button', { name: /打开模拟比赛通知/ }).click();
+        await dock.getByText('进入赛场').waitFor();
+        assert.equal(await page.evaluate(() => sessionStorage.getItem('mcgo.raceFromHome')), null, 'no hand-off left behind');
     } finally { await page.close(); }
 });
 
@@ -2236,6 +2382,177 @@ test('simulation scores: participant reviews a finished race without management 
         assert.equal(await board.getByText(/同步产品成绩|导出成绩/).count(), 0);
         await board.getByText('返回', { exact: true }).click();
         await board.waitFor({ state: 'hidden' });
+    } finally { await page.close(); }
+});
+
+test('simulation scores: a large board searches, filters, pages and pins the viewer row', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+    page.setDefaultTimeout(6500);
+    try {
+        await page.addInitScript(() => {
+            const title = '百人模拟赛';
+            const modules = [{ id: 'a', title: '网店运营', kind: 'train', fullScore: 100, points: 50 },
+                { id: 'b', title: '数据分析', kind: 'theory', fullScore: 100, points: 50 }];
+            // 120 players: the first 70 are complete and ranked, the viewer (#100) still waits for a score.
+            const rows = Array.from({ length: 120 }, (_, i) => i < 70
+                ? { rank: i + 1, name: '选手 ' + String(i + 1).padStart(3, '0'), total: 100 - i / 2,
+                    cells: [{ status: 'scored', raw: 90, points: 45 }, { status: 'scored', raw: 80, points: 40 }] }
+                : { rank: null, name: i === 99 ? '小林' : '选手 ' + String(i + 1).padStart(3, '0'), self: i === 99, total: null,
+                    cells: [{ status: 'scored', raw: 70, points: 35 }, { status: 'pending' }] });
+            window.__simulationApi = (_method, url) => url.endsWith('/scores') ? { title, manager: false, modules, rows }
+                : { races: [], serverNow: Date.now(), history: [{ id: 'big', title, endTime: Date.now() }] };
+        });
+        await page.goto(origin + '/?mode=app&simulationTest=1');
+        await page.addStyleTag({ path: path.resolve('src/components/competition-events/simulation.css') });
+        await page.locator('.sim-history summary').click();
+        await page.locator('.sim-history button').click();
+        const board = page.locator('.sim-board');
+        const body = board.locator('tbody tr');
+        await body.first().waitFor();
+        assert.equal(await body.count(), 50);
+        await board.getByText('第 1–50 位，共 120 人').waitFor();
+        assert.match(await board.locator('.sim-mine').innerText(), /待汇总[\s\S]*成绩齐全后排名/);
+        // The viewer is on page 2, so the row is pinned under the header of page 1.
+        const pinned = board.locator('thead .sim-self');
+        assert.equal(await pinned.locator('.sim-col-name').innerText(), '小林我');
+        // The pinned row's frozen rank cell stays above its own module cells when scrolled sideways.
+        assert.ok(await pinned.locator('.sim-col-rank').evaluate(td => Number(getComputedStyle(td).zIndex)
+            > Number(getComputedStyle(td.parentElement.children[2]).zIndex)));
+        // Reading to the end of page 1 and turning the page starts page 2 at its first row.
+        const scroller = board.locator('.sim-scores');
+        await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
+        await board.getByRole('button', { name: '第 2 页' }).click();
+        assert.equal(await board.getByRole('button', { name: '第 2 页' }).getAttribute('aria-current'), 'page');
+        assert.equal(await scroller.evaluate(el => el.scrollTop), 0);
+        assert.equal(await pinned.count(), 0);
+        assert.equal(await board.locator('tbody .sim-self').count(), 1);
+        await board.getByRole('button', { name: '下一页' }).click();
+        assert.equal(await body.count(), 20);
+        await board.getByRole('button', { name: /^已入榜/ }).click();
+        assert.equal(await body.count(), 50);
+        assert.equal(await board.getByRole('button', { name: '第 1 页' }).getAttribute('aria-current'), 'page');
+        assert.equal(await pinned.count(), 1);
+        await board.getByRole('button', { name: /^待汇总/ }).click();
+        assert.equal(await body.count(), 50);
+        await board.getByRole('button', { name: /^全部/ }).click();
+        await board.getByLabel('搜索选手').fill('选手 06');
+        assert.deepEqual(await body.locator('.sim-col-name').allInnerTexts(), Array.from({ length: 10 }, (_, i) => '选手 06' + i));
+        await board.getByText('共 10 人', { exact: true }).waitFor();
+        assert.equal(await board.getByRole('button', { name: '下一页' }).count(), 0);
+        await board.getByLabel('搜索选手').fill('不存在');
+        await board.getByText('没有符合条件的选手').waitFor();
+        assert.equal(await pinned.count(), 1);
+        // The scoring rule is a collapsed disclosure.
+        const rules = board.locator('.sim-rules');
+        assert.equal(await rules.evaluate(node => node.open), false);
+        await rules.locator('summary').click();
+        await rules.getByText(/同分并列/).waitFor();
+    } finally { await page.close(); }
+});
+
+test('simulation scores: the organiser exports every row and syncs a module from the compact strip', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+    page.setDefaultTimeout(6500);
+    try {
+        await page.addInitScript(() => {
+            const now = Date.now();
+            const modules = [{ id: 'a', title: '网店运营', kind: 'train', fullScore: 100, points: 60, startsAt: now - 7200000, endsAt: now - 3600000 },
+                { id: 'b', title: '数据分析', kind: 'theory', fullScore: 100, points: 40, startsAt: now - 3600000, endsAt: now - 60000 }];
+            const rows = Array.from({ length: 75 }, (_, i) => ({ rank: i + 1, name: 'stu' + (1000 + i), total: 90 - i,
+                cells: [{ status: 'scored', raw: 90, points: 54 }, { status: 'scored', raw: 90, points: 36 }] }));
+            window.__simulationApi = (method, url) => {
+                if (method === 'POST' && url.endsWith('/a/scores')) return { checked: 12, scored: 12, batchLimit: 12 };
+                if (url.endsWith('/scores')) return { title: '导出测试赛', manager: true, modules, rows, invitees: [], now };
+                if (url.endsWith('?manage=1')) return { races: [{ id: 'r', title: '导出测试赛', publishedAt: 1, modules, players: [] }], serverNow: now };
+                return { races: [], serverNow: now };
+            };
+            URL.createObjectURL = blob => { window.exported = blob; return 'blob:fixture'; };
+            HTMLAnchorElement.prototype.click = function () {};
+        });
+        await page.goto(origin + '/?mode=maintenance&simulationTest=1');
+        await page.addStyleTag({ path: path.resolve('src/components/competition-events/simulation.css') });
+        await page.getByRole('button', { name: '系统工具', exact: true }).press('ArrowDown');
+        await page.getByRole('button', { name: '模拟比赛', exact: true }).click();
+        const modal = page.locator('.sim');
+        await modal.locator('.sim-nav button').nth(2).click();
+        await modal.getByRole('button', { name: '成绩与排名' }).click();
+        const board = modal.locator('.sim-board');
+        await board.locator('tbody tr').first().waitFor();
+        assert.match(await board.locator('.sim-chips').innerText(), /已结束[\s\S]*2 个模块[\s\S]*已入榜 75 \/ 75[\s\S]*最高 90/);
+        await board.getByLabel('搜索选手').fill('stu100');
+        await board.getByRole('button', { name: /导出成绩/ }).click();
+        const csv = await page.evaluate(() => window.exported.text());
+        assert.equal(csv.trim().split('\r\n').length, 76);
+        await board.locator('.sim-mod', { hasText: '网店运营' }).getByRole('button', { name: '同步产品成绩' }).click();
+        await board.getByText(/网店运营 · 已查询 12 人，取得 12 份有效成绩。每批最多 12 人/).waitFor();
+        assert.equal(await board.getByRole('region', { name: '成绩排名表' }).locator('thead th[aria-sort=descending]').count(), 1);
+    } finally { await page.close(); }
+});
+
+test('simulation: organiser selects all search results and bulk adds pasted usernames', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+    page.setDefaultTimeout(6500);
+    try {
+        await page.addInitScript(() => {
+            const cards = ['网店运营', '数字营销推广'].map((title, i) => ({ id: i + 1, title, category: '电商', ssoSelection: { mode: 'auto' } }));
+            const players = Array.from({ length: 120 }, (_, i) => ({ id: 100 + i, username: 'stu' + (100 + i), role: 'student' }));
+            window.__simulationApi = (method, url, body) => {
+                if (url.includes('/cards?simulation=1')) return { cards };
+                if (url.includes('/players?')) {
+                    const q = decodeURIComponent(url.split('q=')[1] || '');
+                    return { players: players.filter(p => p.username.includes(q)) };
+                }
+                if (url.endsWith('/players/lookup')) {
+                    window.lookup = body;
+                    const found = { players: players.filter(p => body.usernames.includes(p.username)), missing: body.usernames.filter(n => !n.startsWith('stu')) };
+                    return window.holdLookup ? new Promise(resolve => { window.releaseLookup = () => resolve(found); }) : found;
+                }
+                return { serverNow: Date.now(), races: [] };
+            };
+        });
+        await page.goto(origin + '/?mode=maintenance&simulationTest=1');
+        await page.addStyleTag({ path: path.resolve('src/components/competition-events/simulation.css') });
+        await page.getByRole('button', { name: '系统工具', exact: true }).press('ArrowDown');
+        await page.getByRole('button', { name: '模拟比赛', exact: true }).click();
+        const modal = page.locator('.sim');
+        await modal.getByLabel('比赛名称').fill('批量邀请赛');
+        for (const title of ['网店运营', '数字营销推广']) await modal.locator('.sim-products').getByText(title).click();
+        await modal.getByText('下一步 · 邀请选手').click();
+        await modal.getByLabel('搜索 MCGo 用户名').fill('stu11');
+        await modal.locator('.sim-players button').first().waitFor();
+        await modal.getByRole('button', { name: /全选当前搜索结果/ }).click();
+        await modal.locator('.sim-pick-chosen').getByText('10', { exact: true }).waitFor();
+        await modal.getByText('批量粘贴用户名', { exact: true }).click();
+        await modal.getByLabel('批量粘贴用户名').fill('stu101\nstu102, stu110，ghost01  ghost01');
+        await modal.getByRole('button', { name: '按用户名添加' }).click();
+        await modal.getByText('已添加 2 人；未找到或已停用 1 个：ghost01').waitFor();
+        assert.deepEqual(await page.evaluate(() => window.lookup.usernames), ['stu101', 'stu102', 'stu110', 'ghost01']);
+        assert.equal(await modal.getByLabel('批量粘贴用户名').inputValue(), 'ghost01');
+        await modal.getByText('发布并邀请 12 人').waitFor();
+        await modal.getByRole('button', { name: '清空' }).click();
+        await modal.getByText('发布并邀请 0 人').waitFor();
+
+        // A pick made while the lookup is in flight survives when the lookup result is merged.
+        await page.evaluate(() => { window.holdLookup = true; });
+        await modal.getByLabel('批量粘贴用户名').fill('stu120 stu121');
+        await modal.getByRole('button', { name: '按用户名添加' }).click();
+        await page.waitForFunction(() => typeof window.releaseLookup === 'function');
+        await modal.locator('.sim-players').getByRole('button', { name: /stu110/ }).click();
+        await modal.getByText('发布并邀请 1 人').waitFor();
+        await page.evaluate(() => { window.holdLookup = false; window.releaseLookup(); });
+        await modal.getByText('发布并邀请 3 人').waitFor();
+        assert.equal(await modal.locator('.sim-tags').getByRole('button', { name: '移除 stu110' }).count(), 1);
+
+        // Over the 100-player limit: the skipped players are named and kept in the paste box.
+        await modal.getByLabel('搜索 MCGo 用户名').fill('stu1');
+        await modal.getByRole('button', { name: /全选当前搜索结果/ }).click();
+        await modal.getByText('发布并邀请 100 人').waitFor();
+        await modal.locator('.sim-tags').getByRole('button', { name: '移除 stu110' }).click();
+        await modal.getByLabel('批量粘贴用户名').fill('stu200 stu201 ghost02');
+        await modal.getByRole('button', { name: '按用户名添加' }).click();
+        await modal.getByText('已添加 1 人；1 人超出 100 人上限未添加：stu201；未找到或已停用 1 个：ghost02').waitFor();
+        assert.equal(await modal.getByLabel('批量粘贴用户名').inputValue(), 'stu201\nghost02');
+        await modal.getByText('发布并邀请 100 人').waitFor();
     } finally { await page.close(); }
 });
 

@@ -1,7 +1,7 @@
 import "./polyfills.js";
 import React from "react";
 import ReactDOM from "react-dom/client";
-import App from "./App.jsx";
+import Root from "./Root.jsx";
 import { mark } from "./utils/startupPerf.js";
 import AppErrorBoundary from "./components/AppErrorBoundary.jsx";
 import { CHUNK_RELOAD_PARAM, isStaleChunkError, recoverFromStaleChunk } from "./utils/staleChunk.js";
@@ -46,7 +46,7 @@ mark('reactStart');
 ReactDOM.createRoot(document.getElementById("root")).render(
     <React.StrictMode>
         <AppErrorBoundary>
-            <App />
+            <Root />
         </AppErrorBoundary>
     </React.StrictMode>
 );

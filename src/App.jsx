@@ -19,6 +19,8 @@ import { notify } from './utils/uiFeedback';
 import { CACHED_SITE_CONFIG_KEY, normalizeUiThemeSettings, patchUiThemeSettings, readStoredJson } from './utils/uiThemeSettings';
 import { mark, measure } from './utils/startupPerf';
 import ImpersonationBanner from './components/impersonation/ImpersonationBanner';
+import RaceSpinner from './components/competition-events/RaceSpinner';
+import { clearLoginReturn, takeLoginReturn } from './utils/raceRoute';
 
 // Once the chunk has loaded, render the component directly: React.lazy would
 // still suspend for one tick and flash the loading card right after the login
@@ -90,6 +92,13 @@ export default function App() {
         });
         return saved && currentSiteConfig.current.globalTheme;
     }, [persistSiteConfig]);
+    // A race arena opened without a session sends the student here to sign
+    // in, then straight back to the arena (never through the workbench).
+    const [returning, setReturning] = useState(null);
+    useEffect(() => {
+        if (returning) window.location.replace(returning);
+        else if (authStatus === 'authenticated') clearLoginReturn();
+    }, [returning, authStatus]);
     const [preview, setPreview] = useState(null);
     const appearancePreview = isAdmin && preview?.owner === currentUser?.id ? preview : null;
     const showPreview = useCallback(value => {
@@ -234,6 +243,7 @@ export default function App() {
         </div>
     );
 
+    if (returning) return <RaceSpinner />;
     if (authStatus === 'checking') return renderLoading('正在验证登录状态…');
 
     if (!currentUser) {
@@ -252,6 +262,12 @@ export default function App() {
                     <div className="flex-grow flex items-center justify-center">
                         <LoginPage
                             onLogin={(user, authToken) => {
+                                const back = takeLoginReturn();
+                                if (back) {
+                                    setReturning(back);
+                                    handleLoginSuccess(user, authToken, { animate: false });
+                                    return;
+                                }
                                 void loadDashboard().catch(() => {});
                                 handleLoginSuccess(user, authToken, { animate: systemEffects.loginEntrance !== false });
                             }}

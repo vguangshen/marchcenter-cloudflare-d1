@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { isItmcOfficial } from '../utils/cardPreparation';
 import { api } from '../utils/api';
 import { confirmAction, notify } from '../utils/uiFeedback';
-import { renderLaunchWindow, renderSpinnerWindow } from '../utils/launchWindow';
+import { renderLaunchWindow, renderSpinnerWindow, submitLaunchForm } from '../utils/launchWindow';
 import { SSO_LAUNCH_TIMEOUT_MS, SSO_REPAIR_TIMEOUT_MS, SSO_RESPONSE_GRACE_MS } from '../constants/ssoTiming.js';
 
 const EMPTY_PANEL = Object.freeze({
@@ -298,24 +298,7 @@ export function useCompetitionActions({
             if (!opened || opened.closed) throw new Error('登录窗口已被关闭，请重试');
             opened.location.replace(url);
         };
-        const submitPostForm = (opened, postForm) => {
-            if (!opened || opened.closed) throw new Error('登录窗口已被关闭，请重试');
-            const doc = opened.document;
-            doc.body.replaceChildren();
-            const form = doc.createElement('form');
-            form.action = postForm.action;
-            form.method = postForm.method || 'POST';
-            form.style.display = 'none';
-            for (const [name, value] of Object.entries(postForm.fields || {})) {
-                const input = doc.createElement('input');
-                input.type = 'hidden';
-                input.name = name;
-                input.value = String(value ?? '');
-                form.appendChild(input);
-            }
-            doc.body.appendChild(form);
-            form.submit();
-        };
+        const submitPostForm = submitLaunchForm;
         const clearCreatePanel = () => setCreatePanel(previous => previous?.linkId === link.id
             && (!previous.requestKey || previous.requestKey === requestKey)
             ? EMPTY_PANEL

@@ -800,7 +800,8 @@ test('simulation: super administrator publishes independent timed modules to acc
     await harness.run('DELETE FROM user_competition_time_rules WHERE user_id = ?', accounts.student.id);
     const entry = await launch('student', net, 'sim:' + first.id);
     assert.equal(entry.status, 200, entry.text);
-    assert.equal(new URL(entry.data.redirectUrl).searchParams.get('returnUrl'), 'http://marchcenter.local/?simulation=' + id);
+    // The product returns to the arena's own page on this site.
+    assert.equal(new URL(entry.data.redirectUrl).searchParams.get('returnUrl'), 'http://marchcenter.local/race/' + id);
     assert.equal((await manage()).players.find(p => p.username === accounts.student.username).entered, 1);
     await harness.run('UPDATE simulation_modules SET starts_at = ? WHERE id = ?', Date.now() - 1000, second.id);
     await accept('admin');
@@ -813,6 +814,21 @@ test('simulation: super administrator publishes independent timed modules to acc
     assert.equal((await launch('admin', java, 'sim:' + second.id)).status, 409);
     assert.equal((await launch('student', net, 'sim:' + first.id)).status, 409);
     assert.deepEqual((await call('student', root)).data.races, []);
+});
+
+test('simulation: super administrator bulk looks up pasted usernames with the search filters', async () => {
+    const lookup = API + '/simulations/players/lookup';
+    const usernames = ['EVENT-STUDENT', 'event-teacher', 'event-disabled-teacher', 'e2e-admin', 'nobody-here', 'event-teacher '];
+    for (const actor of ['teacher', 'admin', 'student']) assert.equal((await call(actor, lookup, { usernames })).status, 403);
+    assert.equal((await call('root', lookup, { usernames: [] })).status, 400);
+    assert.equal((await call('root', lookup, { usernames: Array.from({ length: 101 }, (_, i) => 'u' + i) })).status, 400);
+    assert.equal((await call('root', lookup, { usernames: [7] })).status, 400);
+    const result = await call('root', lookup, { usernames });
+    assert.equal(result.status, 200, result.text);
+    // Exact, case-insensitive names; disabled accounts and the organiser are reported as not found.
+    assert.deepEqual(result.data.players.map(p => [p.id, p.username, p.role]),
+        [[accounts.student.id, 'event-student', 'student'], [accounts.teacher.id, 'event-teacher', 'teacher']]);
+    assert.deepEqual(result.data.missing, ['event-disabled-teacher', 'e2e-admin', 'nobody-here']);
 });
 
 test('simulation scores: scheduled settlement matches platform accounts and ranks weighted Java and SOAP scores', async () => {
@@ -1003,7 +1019,7 @@ test('simulation: a MCGo agent task runs as a race module with its own race iden
         assert.equal(entry.data.postForm.action, jumpBaseUrl);
         const jump = decrypt(entry.data.postForm.fields.data);
         const returnUrl = new URL(jump.returnUrl);
-        assert.equal(returnUrl.searchParams.get('simulation'), id);
+        assert.equal(returnUrl.href, 'http://marchcenter.local/race/' + id);
         assert.equal(returnUrl.searchParams.has('agentTaskId'), false);
         assert.equal(jump.taskId, 'race-task');
         const raceName = expectedName(agentModule, accounts[actor].username, 'XS', '智能体联赛');
@@ -1047,3 +1063,25 @@ test('simulation: a MCGo agent task runs as a race module with its own race iden
     const { personal } = await harness.database.prepare('SELECT COUNT(*) AS personal FROM user_agent_task_results').first();
     assert.equal(personal, 0, 'a race never touches the player\'s own agent task');
 });
+
+test('simulation: the race arena page loads by its own address and old product returns are redirected to it', async () => {
+    const id = randomUUID();
+    const page = await harness.miniflare.dispatchFetch('http://marchcenter.local/race/' + id + '?module=m1', { redirect: 'manual' });
+    assert.equal(page.status, 200, 'a direct load or refresh of the arena serves the app');
+    assert.match(page.headers.get('Content-Type') || '', /text\/html/);
+    assert.match(page.headers.get('Cache-Control') || '', /no-store/);
+    assert.match(await page.text(), /id="root"/);
+    for (const entry of ['/', '/index.html']) {
+        const legacy = await harness.miniflare.dispatchFetch('http://marchcenter.local' + entry + '?simulation=' + id, { redirect: 'manual' });
+        assert.equal(legacy.status, 302, entry);
+        assert.equal(legacy.headers.get('Location'), 'http://marchcenter.local/race/' + id);
+        await legacy.arrayBuffer();
+    }
+    const bad = await harness.miniflare.dispatchFetch('http://marchcenter.local/?simulation=%2F%2Fevil.example', { redirect: 'manual' });
+    assert.equal(bad.status, 200, 'anything but a race id is not redirected');
+    await bad.arrayBuffer();
+    const asset = await harness.miniflare.dispatchFetch('http://marchcenter.local/race/' + id + '/missing.js', { redirect: 'manual' });
+    assert.equal(asset.status, 404);
+    await asset.arrayBuffer();
+});
+

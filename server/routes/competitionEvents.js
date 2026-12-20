@@ -1,6 +1,6 @@
 import { assignJudges, judgeInbox, judgeSheet, submitJudging } from '../services/simulationJudges.js';
 import { scoreHistory, scoreBoard, refreshScores } from '../services/simulationScores.js';
-import { acceptRace, closeRace, createRace, findPlayers, listRaces, prepareModule } from '../services/simulationRaces.js';
+import { acceptRace, closeRace, createRace, findPlayers, listRaces, lookupPlayers, prepareModule } from '../services/simulationRaces.js';
 import express from '../compat/express.js';
 import { authMiddleware } from '../middleware/auth.js';
 import {
@@ -155,6 +155,9 @@ router.post('/simulations/:id/scores', endpoint('刷新成绩失败', async (req
 }));
 router.get('/simulations/players', endpoint('读取邀请名单失败', async (req, res) => {
     res.json(await findPlayers(req.user, req.query.q ?? ''));
+}));
+router.post('/simulations/players/lookup', endpoint('读取邀请名单失败', async (req, res) => {
+    res.json(await lookupPlayers(req.user, req.body));
 }));
 router.post('/simulations', endpoint('创建模拟比赛失败', async (req, res) => {
     res.status(201).json(await createRace(req.user, req.body));

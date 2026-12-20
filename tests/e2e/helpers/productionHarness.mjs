@@ -236,6 +236,9 @@ export async function createProductionHarness(options = {}) {
     const compatibilityDate = workerConfig.match(/^\s*"compatibility_date"\s*:\s*"([^"]+)"/m)?.[1];
     const compatibilityFlags = workerConfig.match(/^\s*"compatibility_flags"\s*:\s*(\[[^\]]*\])/m)?.[1];
     if (!compatibilityDate || !compatibilityFlags) throw new Error('Test runtime requires the production compatibility settings');
+    // The paths the Worker sees before the asset handler, as in production.
+    const runWorkerFirst = workerConfig.match(/^\s*"run_worker_first"\s*:\s*(\[[^\]]*\])/m)?.[1];
+    if (!runWorkerFirst) throw new Error('Test runtime requires the production run_worker_first routes');
 
     const miniflare = new Miniflare(convertV4MiniflareOptions({
         modulesRoot: moduleDirectory,
@@ -246,10 +249,8 @@ export async function createProductionHarness(options = {}) {
         assets: {
             directory: assetsDirectory,
             binding: 'ASSETS',
-            routerConfig: {
-                static_routing: { user_worker: ['/api/*'] },
-                has_user_worker: true
-            },
+            run_worker_first: JSON.parse(runWorkerFirst),
+            routerConfig: { has_user_worker: true },
             assetConfig: {
                 not_found_handling: 'none'
             }
