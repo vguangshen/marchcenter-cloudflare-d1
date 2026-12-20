@@ -79,7 +79,7 @@ window.__profileUser = {
 };
 window.__testApi = async (method, url, body, requestToken) => {
     window.__calls.push({ method, url, body });
-    if (url.startsWith('/competition-events/simulations') || (scenario.has('simulationTest') && url === '/competition-events/cards')) {
+    if (url.startsWith('/competition-events/simulations') || (scenario.has('simulationTest') && url.startsWith('/competition-events/cards'))) {
         return window.__simulationApi?.(method, url, body) ?? { races: [], serverNow: Date.now() };
     }
     if (method === 'POST' && url === '/sso/class/remove') return { deleted: true, className: '演示班' };

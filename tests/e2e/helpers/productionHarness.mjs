@@ -99,6 +99,8 @@ export function createMockPlatform() {
                 sign: sign ? '[REDACTED]' : '',
                 body: soapAction ? body : Object.fromEntries(new URLSearchParams(body))
             };
+            // Raw JSON bodies and tokens stay out of record comparisons but let a test decrypt a ticket.
+            Object.defineProperties(record, { text: { value: body }, token: { value: platformToken } });
             state.requests.push(record);
 
             if (request.method === 'GET' && /NormWebService\.asmx$/i.test(url.pathname)) {

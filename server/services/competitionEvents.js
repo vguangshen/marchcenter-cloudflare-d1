@@ -5,7 +5,8 @@ import { ACCOUNT_CAPABLE_METHODS } from '../utils/competitionMaintenance.js';
 import { competitionName, platformNames, COMPETITION_STUDENT_SUFFIX, isNamedCompetitionStudentAccount } from '../utils/competitionStudentAccounts.js';
 import { withD1Lock } from '../utils/d1Lock.js';
 import { describePlatformFailure } from '../utils/officialCompat/failureCause.js';
-import { validateOfficialDirectUrl } from '../utils/officialCompat/officialJumpConfig.js';
+import { validateOfficialDirectUrl, validateOfficialPaasV2Address } from '../utils/officialCompat/officialJumpConfig.js';
+import { PAAS_V2_ANSWER_TYPE } from '../utils/officialCompat/paasV2/paasV2Adapter.js';
 import { executePlatformCompetitionEntry, preparePlatformCompetition } from '../utils/platformJumpDispatcher.js';
 import { createRequestDeadline } from '../utils/requestDeadline.js';
 import { ROLES } from '../utils/roleAccess.js';
@@ -18,7 +19,7 @@ const BOUND_METHOD = "CASE WHEN json_valid(config.config_data) THEN json_extract
 const BOUND_CANARY = "CASE WHEN json_valid(config.config_data) THEN json_extract(config.config_data, '$.canaryOnly') END";
 const LEGACY_METHOD = `CASE WHEN NULLIF(card.sso_method, '') IS NULL THEN (${BOUND_METHOD}) END`;
 const LEGACY_CANARY = `CASE WHEN NULLIF(card.sso_method, '') IS NULL THEN (${BOUND_CANARY}) END`;
-const CARD_FIELDS = `card.url, card.sso_method, card.sso_config_id, card.class_type,
+const CARD_FIELDS = `card.url, card.sso_method, card.sso_config_id, card.class_type, card.paas_v2_plug_flag, card.paas_v2_software_unique,
     ${BOUND_CANARY} AS bound_canary_only,
     ${LEGACY_METHOD} AS fallback_sso_method, ${LEGACY_CANARY} AS fallback_canary_only`;
 const CONFIG_JOIN = 'LEFT JOIN sso_configs config ON config.id = card.sso_config_id';
@@ -106,12 +107,20 @@ function describePreparationFailure(row, error, startedAt) {
     return reply(`竞赛平台未确认「${step}」成功${resultHint}${reason}可从竞赛记录重试`);
 }
 
+// A MCGo agent task card launches with its own bound paasV2 profile and task.
+// It never provisions classes, so only a simulation race can select it.
+function isAgentCard(card) {
+    return card.sso_method === 'paasV2' && Boolean(card.sso_config_id)
+        && typeof card.paas_v2_plug_flag === 'string' && Boolean(card.paas_v2_plug_flag.trim());
+}
+
 function isolatedMethod(card) {
-    const method = hasCardSsoBinding(card)
+    const agent = isAgentCard(card);
+    const method = agent ? 'paasV2' : hasCardSsoBinding(card)
         ? card.sso_method || card.fallback_sso_method
         : card.platform_sso_method;
-    if (!ACCOUNT_CAPABLE_METHODS.has(method) || card.bound_canary_only === 1) return null;
-    try { validateOfficialDirectUrl(card.url); }
+    if ((!agent && !ACCOUNT_CAPABLE_METHODS.has(method)) || card.bound_canary_only === 1) return null;
+    try { (agent ? validateOfficialPaasV2Address : validateOfficialDirectUrl)(card.url); }
     catch { return null; }
     return method;
 }
@@ -121,7 +130,10 @@ function fingerprint(values) {
 }
 
 function storedCardBinding(card) {
-    return fingerprint([card.url, card.sso_method, card.sso_config_id, card.class_type, card.fallback_sso_method, card.fallback_canary_only]);
+    const values = [card.url, card.sso_method, card.sso_config_id, card.class_type, card.fallback_sso_method, card.fallback_canary_only];
+    // Only agent cards bind their task, so every other stored fingerprint stays unchanged.
+    if (card.sso_method === 'paasV2') values.push(card.paas_v2_plug_flag, card.paas_v2_software_unique);
+    return fingerprint(values);
 }
 
 function currentBinding(row) {
@@ -207,16 +219,41 @@ async function readCompetitionCardCatalog() {
     return { rows, profiles };
 }
 
-export async function readCompetitionEventCards(user) {
+// Launchable agent task cards: a live paasV2 profile, a task and no card check in progress.
+async function readSimulationAgentCards() {
+    const [rows] = await pool.query(`SELECT card.id, card.title, card.category, config.name AS profile_name,
+            COALESCE((SELECT name FROM paas_v2_platforms WHERE id = card.agent_display_platform_id),
+                (SELECT title FROM agent_display_groups WHERE id = card.agent_group_id),
+                (SELECT name FROM paas_v2_platforms WHERE software_unique = card.paas_v2_software_unique COLLATE NOCASE LIMIT 1)
+            ) AS agent_group_title, ${CARD_FIELDS}
+        FROM competitions card ${CONFIG_JOIN}
+        WHERE card.sso_method = 'paasV2' AND (${BOUND_METHOD}) = 'paasV2'
+          AND COALESCE(card.sso_check_state, '') NOT IN ('new', 'testing')
+        ORDER BY card.title COLLATE NOCASE, card.id`);
+    return rows.filter(row => isolatedMethod(row) === 'paasV2');
+}
+
+function agentCardDto(row) {
+    return {
+        id: row.id, title: row.title, category: row.category, loginMode: 'student_sso', kind: 'agent',
+        agentGroupTitle: row.agent_group_title || '智能体',
+        ssoSelection: { mode: 'auto', profile: { id: row.sso_config_id, name: row.profile_name, method: 'paasV2' } }
+    };
+}
+
+export async function readCompetitionEventCards(user, { simulation = false } = {}) {
     const [{ rows, profiles }, accessible] = await Promise.all([readCompetitionCardCatalog(), readAccessibleCompetitionIds(user)]);
     const select = competitionSsoSelector(user, profiles, rows);
     // An administrator can only open competitions on cards granted to them.
-    return rows.filter(row => !accessible || accessible.has(Number(row.id))).flatMap(row => {
+    const cards = rows.filter(row => !accessible || accessible.has(Number(row.id))).flatMap(row => {
         const ssoSelection = select(row);
         return ssoSelection
             ? [{ id: row.id, title: row.title, category: row.category, loginMode: 'student_sso', ssoSelection }]
             : [];
     });
+    // Agents are simulation race modules only: an ordinary competition event never offers them.
+    if (!simulation || user?.role !== ROLES.SUPER_ADMIN) return cards;
+    return [...cards, ...(await readSimulationAgentCards()).map(agentCardDto)];
 }
 
 // An administrator only invites teachers from its own group (teachers it created).
@@ -392,6 +429,13 @@ async function resolveEventPlatform(row, context) {
             context, { preferBoundConfig: true });
     if (effectiveConfig.method !== method) {
         throw competitionError(409, '竞赛卡片配置已更新，请重新开启竞赛');
+    }
+    if (method === 'paasV2') {
+        // The card's own task, exactly like its ordinary agent entry (routes/sso.js).
+        effectiveConfig.plugFlag = row.paas_v2_plug_flag;
+        effectiveConfig.answerType = PAAS_V2_ANSWER_TYPE;
+        if (row.paas_v2_software_unique) effectiveConfig.softwareUnique = row.paas_v2_software_unique;
+        if (context.returnUrl) effectiveConfig.returnUrl = context.returnUrl;
     }
     return { effectiveConfig, dependencies: cardBound ? officialDependencyOverrides() : {} };
 }
@@ -652,4 +696,4 @@ export async function closeCompetitionEvent(user, eventId, now = Date.now()) {
 
 // Shared platform binding and isolated identities for multi-product simulations.
 export { CARD_FIELDS, CONFIG_JOIN, currentBinding, describePreparationFailure, eventContext,
-    isolatedStudentName, readCompetitionCardCatalog, resolveEventPlatform, storedCardBinding };
+    isolatedStudentName, readCompetitionCardCatalog, readSimulationAgentCards, resolveEventPlatform, storedCardBinding };

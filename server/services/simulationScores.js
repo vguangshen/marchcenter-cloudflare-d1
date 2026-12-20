@@ -4,7 +4,7 @@ import { isSuperAdmin } from '../utils/roleAccess.js';
 import { withD1Lock } from '../utils/d1Lock.js';
 import { createRequestDeadline } from '../utils/requestDeadline.js';
 import { officialDependencies } from '../utils/platformJumpDispatcher.js';
-import { readProductScores } from '../utils/officialCompat/simulationScoreAdapter.js';
+import { readAgentScores, readProductScores } from '../utils/officialCompat/simulationScoreAdapter.js';
 import { eventContext, resolveEventPlatform } from './competitionEvents.js';
 import { moduleRow, simulationStudent } from './simulationRaces.js';
 
@@ -82,14 +82,34 @@ async function sync(id, owner, externalSignal) {
         const now = Date.now();
         if (!row.published_at || now < row.starts_at) throw fail(409, '模块尚未开始');
         const end = Math.min(row.ends_at, row.closed_at ?? Infinity);
-        const [players] = await pool.query(`SELECT e.user_id, i.platform_username FROM simulation_entries e JOIN simulation_invites i
-            ON i.user_id = e.user_id AND i.race_id = ? WHERE e.module_id = ? AND i.accepted_at IS NOT NULL
+        // An agent task is queried once per player, so it takes a small batch like Java.
+        const agent = row.platform_sso_method === 'paasV2';
+        const batchLimit = agent ? 10 : row.platform_sso_method === 'java' ? 12 : 100;
+        const [players] = await pool.query(`SELECT e.user_id, e.score_status, e.score_milli, e.scored_at, i.platform_username, u.username FROM simulation_entries e JOIN simulation_invites i
+            ON i.user_id = e.user_id AND i.race_id = ? JOIN users u ON u.id = e.user_id WHERE e.module_id = ? AND i.accepted_at IS NOT NULL
             AND (e.checked_at IS NULL OR e.checked_at < ? OR (e.checked_at < ? AND ? >= ?))
             ${owner ? '' : "AND (e.score_status <> 'scored' OR e.scored_at < ?)"}
             ORDER BY e.checked_at, e.user_id LIMIT ?`,
-        [row.race_id, id, now - (owner ? 15000 : 300000), end, now, end, ...(owner ? [] : [end]),
-            row.platform_sso_method === 'java' ? 12 : 100]);
+        [row.race_id, id, now - (owner ? 15000 : 300000), end, now, end, ...(owner ? [] : [end]), batchLimit]);
         if (!players.length) return { checked: 0, scored: 0 };
+        const finish = async scores => {
+            const results = players.map((p, i) => ({ user: p.user_id, ...scores[i] }));
+            // One statement per module, even for a 100-person SOAP roster. Keep the previous
+            // value on transport failure but take it out of the official standings.
+            await pool.query(`UPDATE simulation_entries AS entry SET
+                checked_at = ?, score_status = json_extract(s.value, '$.status'),
+                scored_at = CASE WHEN json_extract(s.value, '$.milli') IS NOT NULL THEN ? ELSE scored_at END,
+                score_milli = COALESCE(json_extract(s.value, '$.milli'), score_milli)
+                FROM json_each(?) AS s WHERE entry.module_id = ? AND entry.user_id = json_extract(s.value, '$.user')`,
+            [now, now, JSON.stringify(results), id]);
+            return { batchLimit, checked: scores.length, scored: scores.filter(s => s.status === 'scored').length };
+        };
+        // An agent task has no platform-side deadline and reports no completion time, so after
+        // the cutoff only the last score seen while the module was open becomes final.
+        if (agent && now >= end) {
+            return finish(players.map(p => p.score_milli != null && (p.scored_at < end || p.score_status === 'scored')
+                ? { status: 'scored', milli: p.score_milli } : { status: 'pending' }));
+        }
         const context = { ...eventContext(row, 'teacher', row.starts_at, row.ends_at), userId: row.creator_id };
         const deadline = createRequestDeadline(40000, externalSignal);
         let scores;
@@ -98,24 +118,17 @@ async function sync(id, owner, externalSignal) {
             const deps = officialDependencies(effectiveConfig, context, {
                 ...dependencies, official: { signal: deadline.signal, timeoutMs: 12000 }
             });
-            scores = await readProductScores(effectiveConfig, context, deps, {
-                kind: row.score_kind, fullScore: row.full_score,
-                names: players.map(p => simulationStudent(row, p.user_id, p.platform_username))
-            });
+            const names = players.map(p => simulationStudent(row, p.user_id, p.platform_username));
+            // The same race identity as the player's launch, never the player's own agent task.
+            scores = agent
+                ? await readAgentScores(effectiveConfig, players.map((p, i) => eventContext({ ...row, platform_student_name: names[i] },
+                    'student', row.starts_at, row.ends_at, { id: p.user_id, username: p.username })), deps, row.full_score)
+                : await readProductScores(effectiveConfig, context, deps, { kind: row.score_kind, fullScore: row.full_score, names });
         } catch {
             scores = players.map(() => ({ status: 'error' }));
         } finally { deadline.dispose(); }
         await moduleRow(id, { includeClosed: true });
-        const results = players.map((p, i) => ({ user: p.user_id, ...scores[i] }));
-        // One statement per module, even for a 100-person SOAP roster. Keep the previous
-        // value on transport failure but take it out of the official standings.
-        await pool.query(`UPDATE simulation_entries AS entry SET
-            checked_at = ?, score_status = json_extract(s.value, '$.status'),
-            scored_at = CASE WHEN json_extract(s.value, '$.milli') IS NOT NULL THEN ? ELSE scored_at END,
-            score_milli = COALESCE(json_extract(s.value, '$.milli'), score_milli)
-            FROM json_each(?) AS s WHERE entry.module_id = ? AND entry.user_id = json_extract(s.value, '$.user')`,
-        [now, now, JSON.stringify(results), id]);
-        return { batchLimit: row.platform_sso_method === 'java' ? 12 : 100, checked: scores.length, scored: scores.filter(s => s.status === 'scored').length };
+        return finish(scores);
     }, { signal: externalSignal, waitMs: 500, leaseMs: 60000 });
 }
 
@@ -126,13 +139,16 @@ export async function refreshScores(user, id, signal) {
 
 export async function syncDueScores() {
     const now = Date.now();
+    // Agent modules are also polled while open: their final score is the last one seen before the cutoff.
     const [due] = await pool.query(`SELECT m.id, min(m.ends_at, coalesce(r.closed_at, m.ends_at)) AS cutoff FROM simulation_modules m JOIN simulation_races r ON r.id = m.race_id
         JOIN simulation_entries e ON e.module_id = m.id
         WHERE r.published_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM simulation_judges j WHERE j.module_id=m.id) AND m.ready_at IS NOT NULL AND m.competition_id IS NOT NULL
-        AND min(m.ends_at, coalesce(r.closed_at, m.ends_at)) BETWEEN ? AND ?
-        AND (e.checked_at IS NULL OR e.checked_at < ? OR e.checked_at < min(m.ends_at, coalesce(r.closed_at, m.ends_at)))
+        AND (min(m.ends_at, coalesce(r.closed_at, m.ends_at)) BETWEEN ? AND ?
+            OR (m.platform_sso_method = 'paasV2' AND m.starts_at <= ? AND min(m.ends_at, coalesce(r.closed_at, m.ends_at)) > ?))
+        AND (e.checked_at IS NULL OR e.checked_at < ? OR (e.checked_at < min(m.ends_at, coalesce(r.closed_at, m.ends_at))
+            AND min(m.ends_at, coalesce(r.closed_at, m.ends_at)) <= ?))
         AND (e.score_status <> 'scored' OR e.scored_at < min(m.ends_at, coalesce(r.closed_at, m.ends_at)))
-        GROUP BY m.id ORDER BY min(coalesce(e.checked_at, 0)), m.ends_at LIMIT 3`, [now - 2 * DAY, now, now - 300000]);
+        GROUP BY m.id ORDER BY min(coalesce(e.checked_at, 0)), m.ends_at LIMIT 3`, [now - 2 * DAY, now, now, now, now - 300000, now]);
     let failed = 0;
     for (const { id, cutoff } of due) {
         try { await sync(id); }

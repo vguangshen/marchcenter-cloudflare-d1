@@ -52,8 +52,9 @@ function ModuleEditor({ item, index, length, clockOffset, change, move, remove }
     const now = Date.now() + clockOffset;
     const selection = item.card.ssoSelection;
     const method = selection.profile?.method || selection.profiles?.find(p => p.id === item.ssoConfigId)?.method;
+    const agent = item.card.kind === 'agent';
     return <article className="sim-panel">
-        <div className="sim-line"><h3><span className="sim-number">{index + 1}</span>{item.card.title}</h3>
+        <div className="sim-line"><h3><span className="sim-number">{index + 1}</span>{item.card.title}{agent && <span className="sim-agent-tag">智能体</span>}</h3>
             <div className="sim-actions">
                 <button aria-label="上移模块" disabled={!index} onClick={() => move(-1)}><ArrowUp size={16}/></button>
                 <button aria-label="下移模块" disabled={index === length - 1} onClick={() => move(1)}><ArrowDown size={16}/></button>
@@ -73,14 +74,15 @@ function ModuleEditor({ item, index, length, clockOffset, change, move, remove }
         <div className="sim-score-settings">
             <label>取分类型<select value={item.scoreKind} onChange={e => change({ scoreKind: e.target.value })}>
                 <option value="train">实操成绩</option>
-                {method !== 'crossBorderCommerce' && <option value="theory">理论成绩</option>}
+                {!agent && method !== 'crossBorderCommerce' && <option value="theory">理论成绩</option>}
             </select></label>
             <label>产品满分<input type="number" min="1" max="100000" value={item.fullScore}
                 onChange={e => change({ fullScore: e.target.value })}/></label>
             <label>计入总分<input type="number" min="1" max="10000" value={item.points}
                 onChange={e => change({ points: e.target.value })}/></label>
         </div>
-        <small>按比例折算，例如产品满分 100，计入 40 分，原始成绩 80 计 32 分。</small>
+        <small>{agent ? '智能体按百分制评分，按产品满分等比换算后折算，无需创建班级和账号。'
+            : '按比例折算，例如产品满分 100，计入 40 分，原始成绩 80 计 32 分。'}</small>
         <label>任务说明<textarea rows={2} placeholder="开赛后选手可见，可填写任务目标、操作要求和提交方式" maxLength={3000}
             value={item.instructions} onChange={e => change({ instructions: e.target.value })}/></label>
     </article>;
@@ -109,7 +111,7 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
         const controller = new AbortController();
         const opts = { signal: controller.signal, retry: 0 };
         const fail = e => { if (!controller.signal.aborted) setError(e.message); };
-        api.get('/competition-events/cards', opts).then(r => {
+        api.get('/competition-events/cards?simulation=1', opts).then(r => {
             if (!controller.signal.aborted) setCards(r.cards);
         }).catch(e => { if (!controller.signal.aborted) setCards([]); fail(e); });
         api.get(manageUrl, opts).then(r => {
@@ -150,7 +152,7 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
         for (const [i, m] of race.modules.entries()) {
             if (m.readyAt) continue;
             if (localStorage.getItem('authToken') !== token) throw new Error('登录账号已切换');
-            setPreparing({ id: m.id, raceId: race.id, product: m.title, progress: '模块 ' + (i + 1) + '/' + race.modules.length });
+            setPreparing({ id: m.id, raceId: race.id, product: m.title, agent: !!m.agent, progress: '模块 ' + (i + 1) + '/' + race.modules.length });
             try { await api.post(root + '/' + m.id + '/prepare', {}, { retry: 0, timeoutMs: 100000 }); }
             catch (e) {
                 setPreparing(null);
@@ -216,10 +218,12 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
                         <label className="sim-search"><Search size={16}/><input placeholder="搜索产品或分类" value={query} onChange={e => setQuery(e.target.value)}/></label>
                         <div className="sim-products">
                             {!cards && <p role="status" className="competition-event-empty"><Spinner/>正在加载产品…</p>}
-                            {cards?.filter(c => (c.title + ' ' + c.category).toLowerCase().includes(query.trim().toLowerCase())).map(c => {
+                            {cards?.filter(c => [c.title, c.category, c.agentGroupTitle, c.kind === 'agent' && '智能体'].filter(Boolean).join(' ')
+                                .toLowerCase().includes(query.trim().toLowerCase())).map(c => {
                                 const added = modules.some(m => m.card.id === c.id);
                                 return <button key={c.id} disabled={added || modules.length >= 12} onClick={() => add(c)}>
-                                    <span>{c.title}<small>{c.category}</small></span>{added ? <Check size={16}/> : <Plus size={16}/>}</button>;
+                                    <span>{c.title}{c.kind === 'agent' && <span className="sim-agent-tag">智能体</span>}
+                                        <small>{c.kind === 'agent' ? c.agentGroupTitle : c.category}</small></span>{added ? <Check size={16}/> : <Plus size={16}/>}</button>;
                             })}
                         </div>
                     </aside>
@@ -244,7 +248,7 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
                     return <article key={r.id} className="sim-panel">
                         <div className="sim-line"><h3>{r.title}</h3><b>{ended ? '已结束' : !r.publishedAt ? '待准备' :
                             r.modules.some(m => m.startsAt <= Date.now() && m.endsAt > Date.now()) ? '进行中' : '等待开赛'}</b></div>
-                        {r.modules.map(m => <div className="sim-line" key={m.id} aria-busy={preparing?.id === m.id}><span>{preparing?.id === m.id ? <Spinner/> : m.readyAt ? '✓' : '○'} {m.title}</span>
+                        {r.modules.map(m => <div className="sim-line" key={m.id} aria-busy={preparing?.id === m.id}><span>{preparing?.id === m.id ? <Spinner/> : m.readyAt ? '✓' : '○'} {m.title}{!!m.agent && <span className="sim-agent-tag">智能体</span>}</span>
                             <small>{dateLabel(m.startsAt)} — {dateLabel(m.endsAt)}</small></div>)}
                         {r.modules.some(m => m.platformClassName) && <details><summary>查看产品班级和教师账号</summary>
                             {r.modules.filter(m => m.platformClassName).map(m => <div className="sim-note" key={m.id}>
@@ -272,7 +276,8 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
             </>}
         </div>
         <footer className="sim-line">
-            {preparing ? <ProductWait key={preparing.id} product={preparing.product} progress={preparing.progress}/> :
+            {preparing ? <ProductWait key={preparing.id} product={preparing.product} progress={preparing.progress}
+                detail={preparing.agent ? '正在检查智能体配置…' : undefined}/> :
             <small role="status">{busy ? <>{step !== 1 && <Spinner/>} {busy}</> : (step === 0 ? '已选 ' + modules.length + ' / 12 · ' + (issue || (immediate.length ? immediate.length + ' 个模块已到开始时间，发布前将请你确认' : '可以邀请选手了'))
                 : step === 1 ? (issue || '全部模块准备成功后，选手会在首页收到邀请。') : '入场进度仅代表已签发入口，不代表完成比赛。')}</small>}
             {step === 0 && <button className="primary" disabled={!ready} onClick={() => navigate(1)}>下一步 · 邀请选手</button>}

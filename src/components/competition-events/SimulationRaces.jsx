@@ -241,7 +241,6 @@ function ModulePage({ race, item, index, now, busy, start, back, menu, siteConfi
                 <span className="sim-race-divider" aria-hidden="true"/>
                 <div className="sim-race-names">
                     <div className="sim-race-soft-name" title={race.title}>{race.title}</div>
-                    <div className="sim-race-second-name">模拟比赛</div>
                 </div>
             </div>
             <div className="sim-race-header-right">

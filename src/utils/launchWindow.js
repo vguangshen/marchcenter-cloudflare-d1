@@ -63,3 +63,34 @@ export function renderLaunchWindow(opened, {
     const style = append(doc.head, 'style');
     style.textContent = '@keyframes marchcenter-launch-progress{from{transform:translateX(-25%)}to{transform:translateX(145%)}}';
 }
+
+// Simulation races mirror the original arena: Element UI's full-screen
+// v-loading spinner, no card, no text.
+export function renderSpinnerWindow(opened, title = '正在进入') {
+    if (!opened || opened.closed) return;
+    const doc = opened.document;
+    doc.title = title;
+    doc.documentElement.lang = 'zh-CN';
+    doc.body.replaceChildren();
+    Object.assign(doc.body.style, { margin: '0', minHeight: '100vh', display: 'grid', placeItems: 'center', background: '#fff' });
+    const main = append(doc.body, 'main');
+    main.setAttribute('role', 'status');
+    main.setAttribute('aria-label', title);
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = doc.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '25 25 50 50');
+    svg.setAttribute('aria-hidden', 'true');
+    Object.assign(svg.style, { display: 'block', width: '42px', height: '42px', animation: 'sim-spin-rotate 2s linear infinite' });
+    const circle = doc.createElementNS(ns, 'circle');
+    for (const [name, value] of Object.entries({ cx: 50, cy: 50, r: 20, fill: 'none' })) circle.setAttribute(name, value);
+    Object.assign(circle.style, {
+        stroke: '#409eff', strokeWidth: '2', strokeLinecap: 'round', strokeDasharray: '90,150',
+        animation: 'sim-spin-dash 1.5s ease-in-out infinite'
+    });
+    svg.appendChild(circle);
+    main.appendChild(svg);
+    const style = append(doc.head, 'style');
+    style.textContent = '@keyframes sim-spin-rotate{to{transform:rotate(360deg)}}'
+        + '@keyframes sim-spin-dash{0%{stroke-dasharray:1,200;stroke-dashoffset:0}'
+        + '50%{stroke-dasharray:90,150;stroke-dashoffset:-40px}100%{stroke-dasharray:90,150;stroke-dashoffset:-120px}}';
+}

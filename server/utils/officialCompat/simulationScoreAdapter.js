@@ -1,6 +1,7 @@
 import { createOfficialAdapter } from './adapterRegistry.js';
-import { resolveOfficialPlatform, selectOfficialBaseUrl } from './officialJumpConfig.js';
+import { mapMarchCenterToOfficialParameters, resolveOfficialPlatform, selectOfficialBaseUrl } from './officialJumpConfig.js';
 import { validateOfficialTransportAddress } from './cardAddress.js';
+import { createPaasV2Adapter } from './paasV2/paasV2Adapter.js';
 import { parseGroupExistence } from './soap/adapters/resultParsers.js';
 
 function payload(result) {
@@ -76,4 +77,24 @@ export async function readProductScores(config, context, dependencies, { names, 
         if (method !== 'marketing') Object.assign(params, { type: 1, studentIDList: names });
     }
     return soapScores(await adapter.callOperation(operation, params), names, fullScore);
+}
+
+// A MCGo agent task reports one 0-100 score per player identity. Each player is
+// queried with the race identity used at launch, scaled to the module's full score.
+export async function readAgentScores(config, contexts, dependencies, fullScore) {
+    if (!contexts.length) return [];
+    validateOfficialTransportAddress(config, contexts[0]);
+    const adapter = createPaasV2Adapter({
+        config, fetchImplementation: dependencies.fetchImplementation, tokenStore: dependencies.paasV2TokenStore
+    });
+    const scores = [];
+    for (const context of contexts) {
+        try {
+            const parameters = mapMarchCenterToOfficialParameters(config, context, selectOfficialBaseUrl(config, context));
+            const { status, score: value } = await adapter.getTaskResult(parameters, context);
+            scores.push(status === 'completed' && Number.isFinite(value) && value >= 0 && value <= 100
+                ? { status: 'scored', milli: Math.round(value * fullScore * 10) } : { status: 'pending' });
+        } catch { scores.push({ status: 'error' }); }
+    }
+    return scores;
 }

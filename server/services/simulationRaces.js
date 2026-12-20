@@ -3,12 +3,12 @@ import pool from '../config/db.js';
 import { assertCompetitionAccess } from '../utils/accessControl.js';
 import { createRequestDeadline } from '../utils/requestDeadline.js';
 import { withD1Lock } from '../utils/d1Lock.js';
-import { executePlatformCompetitionEntry, preparePlatformCompetition } from '../utils/platformJumpDispatcher.js';
+import { executePlatformCompetitionEntry, preflightPlatformJump, preparePlatformCompetition } from '../utils/platformJumpDispatcher.js';
 import { isSuperAdmin } from '../utils/roleAccess.js';
 import { competitionSsoSelector } from './competitionSsoSelection.js';
 import {
     CARD_FIELDS, CONFIG_JOIN, currentBinding, describePreparationFailure, eventContext, isolatedStudentName,
-    isCompetitionEventId, readCompetitionCardCatalog, resolveEventPlatform, storedCardBinding
+    isCompetitionEventId, readCompetitionCardCatalog, readSimulationAgentCards, resolveEventPlatform, storedCardBinding
 } from './competitionEvents.js';
 
 function check(condition, message, status = 400) {
@@ -46,7 +46,7 @@ export async function createRace(user, input) {
     check(participants.length === players.length, '部分账号已停用或不存在，请重新选择');
     const keys = participants.map(p => competitionName('XS', p.username, title, id).toLowerCase());
     check(new Set(keys).size === keys.length, '部分选手的产品账号名称重复，请调整用户名');
-    const { rows, profiles } = await readCompetitionCardCatalog();
+    const [{ rows, profiles }, agents] = await Promise.all([readCompetitionCardCatalog(), readSimulationAgentCards()]);
     const select = competitionSsoSelector(user, profiles, rows);
     const now = Date.now();
     const seen = new Set();
@@ -56,10 +56,12 @@ export async function createRace(user, input) {
             SELECT ?, json_extract(value, '$.id'), json_extract(value, '$.username') FROM json_each(?)`, [id, JSON.stringify(participants)]]
     ];
     for (const [index, item] of modules.entries()) {
-        const card = rows.find(row => row.id === item?.competitionId);
+        const agent = agents.find(row => row.id === item?.competitionId);
+        const card = agent ?? rows.find(row => row.id === item?.competitionId);
         check(card && !seen.has(card.id), '产品不存在或已重复选择');
         seen.add(card.id);
-        const selection = select(card);
+        // An agent task always launches with the paasV2 profile bound to its own card.
+        const selection = agent ? { mode: 'auto', profile: { id: agent.sso_config_id, method: 'paasV2' } } : select(card);
         const profile = selection?.mode === 'auto' ? selection.profile : selection?.profiles.find(x => x.id === item.ssoConfigId);
         check(profile, '请确认每个产品的免密配置');
         const { startsAt, endsAt, title: name, instructions = '' } = item;
@@ -69,7 +71,8 @@ export async function createRace(user, input) {
         check(typeof name === 'string' && name.trim() && name.length <= 80 && typeof instructions === 'string'
             && instructions.length <= 3000, '请填写模块名称，任务说明限 3000 字');
         const { scoreKind = 'train', fullScore = 100, points = 100 } = item;
-        check(['train', 'theory'].includes(scoreKind) && !(profile.method === 'crossBorderCommerce' && scoreKind === 'theory'),
+        check(['train', 'theory'].includes(scoreKind)
+            && !(['crossBorderCommerce', 'paasV2'].includes(profile.method) && scoreKind === 'theory'),
             '该产品不支持所选成绩类型');
         check(Number.isInteger(fullScore) && fullScore >= 1 && fullScore <= 100000 && Number.isInteger(points)
             && points >= 1 && points <= 10000, '请填写有效的产品满分和模块分值');
@@ -89,9 +92,10 @@ export async function listRaces(user, manage) {
     const now = Date.now();
     const [rows] = await pool.query(`SELECT r.id AS raceId, r.title AS raceTitle, r.published_at AS publishedAt,
         r.closed_at AS closedAt, invite.accepted_at AS acceptedAt, m.id, m.title, m.competition_id AS competitionId,
-        card.title AS product, m.score_kind AS scoreKind, m.full_score AS fullScore, m.points, m.starts_at AS startsAt, m.ends_at AS endsAt, m.ready_at AS readyAt,
+        card.title AS product, m.platform_sso_method = 'paasV2' AS agent, m.score_kind AS scoreKind, m.full_score AS fullScore, m.points, m.starts_at AS startsAt, m.ends_at AS endsAt, m.ready_at AS readyAt,
         CASE WHEN ? OR (invite.accepted_at IS NOT NULL AND m.starts_at <= ?) THEN m.instructions ELSE '' END AS instructions,
-        ${manage ? "json_extract(m.platform_names, '$.className') AS platformClassName, json_extract(m.platform_names, '$.teacherUserName') AS teacherAccountName," : ''}
+        ${manage ? `CASE WHEN m.platform_sso_method IS NOT 'paasV2' THEN json_extract(m.platform_names, '$.className') END AS platformClassName,
+            CASE WHEN m.platform_sso_method IS NOT 'paasV2' THEN json_extract(m.platform_names, '$.teacherUserName') END AS teacherAccountName,` : ''}
         entry.entered_at AS enteredAt
         FROM simulation_races r JOIN simulation_modules m ON m.race_id = r.id
         LEFT JOIN competitions card ON card.id = m.competition_id
@@ -168,15 +172,21 @@ export async function prepareModule(user, id, signal) {
         const context = { ...eventContext(row, 'teacher', row.starts_at, row.ends_at), userId: user.id,
             studentList: players.map(player => simulationStudent(row, player.id, player.platform_username)) };
         const { effectiveConfig, dependencies } = await resolveEventPlatform(row, context);
-        const deadline = createRequestDeadline(90000, signal);
-        try {
-            await preparePlatformCompetition(effectiveConfig, context, { ...dependencies, official: { signal: deadline.signal } });
-            deadline.signal.throwIfAborted();
-        } catch (error) {
-            if (deadline.signal.aborted) throw Object.assign(new Error('准备模块超时或已取消，请重试'), { status: 504 });
-            throw Object.assign(new Error(describePreparationFailure(row, error, started)), { status: 502 });
-        } finally {
-            deadline.dispose();
+        if (row.platform_sso_method === 'paasV2') {
+            // An agent task has no class or accounts to create: only check its configuration, without a platform call.
+            try { await preflightPlatformJump(effectiveConfig, context, dependencies); }
+            catch (error) { throw Object.assign(new Error('智能体免密配置不完整：' + error.message), { status: 409 }); }
+        } else {
+            const deadline = createRequestDeadline(90000, signal);
+            try {
+                await preparePlatformCompetition(effectiveConfig, context, { ...dependencies, official: { signal: deadline.signal } });
+                deadline.signal.throwIfAborted();
+            } catch (error) {
+                if (deadline.signal.aborted) throw Object.assign(new Error('准备模块超时或已取消，请重试'), { status: 504 });
+                throw Object.assign(new Error(describePreparationFailure(row, error, started)), { status: 502 });
+            } finally {
+                deadline.dispose();
+            }
         }
         await moduleRow(id);
         await pool.batch([
@@ -205,14 +215,17 @@ export async function launchSimulation(user, id, competitionId, { onStage, signa
     return withD1Lock('simulation-entry:' + id + ':' + user.id, async () => {
         const row = await read();
         dashboard.searchParams.set('simulation', row.race_id);
+        // An agent task returns to the race arena, never to the player's own agent task (no agentTaskId).
         const context = { ...eventContext(row, 'student', row.starts_at, row.ends_at, user),
-            onStage, accountWasReady: row.platform_sso_method !== 'java', soapReturnUrl: dashboard.href };
+            onStage, accountWasReady: row.platform_sso_method !== 'java', soapReturnUrl: dashboard.href,
+            ...(row.platform_sso_method === 'paasV2' ? { returnUrl: dashboard.href } : {}) };
         const { effectiveConfig, dependencies } = await resolveEventPlatform(row, context);
-        const redirectUrl = await executePlatformCompetitionEntry(effectiveConfig, context, { ...dependencies, official: { signal } });
+        const entry = await executePlatformCompetitionEntry(effectiveConfig, context, { ...dependencies, official: { signal } });
         signal?.throwIfAborted();
         await read();
         await pool.query('INSERT OR IGNORE INTO simulation_entries (module_id, user_id, entered_at) VALUES (?, ?, ?)',
             [id, user.id, Date.now()]);
-        return { success: true, redirectUrl, postForm: null, adapter: effectiveConfig.method };
+        return { success: true, redirectUrl: typeof entry === 'string' ? entry : null,
+            postForm: typeof entry === 'object' ? entry?.postForm ?? null : null, adapter: effectiveConfig.method };
     }, { signal, leaseMs: 120000, waitMs: 3000 });
 }

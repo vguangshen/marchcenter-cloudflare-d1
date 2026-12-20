@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { isItmcOfficial } from '../utils/cardPreparation';
 import { api } from '../utils/api';
 import { confirmAction, notify } from '../utils/uiFeedback';
-import { renderLaunchWindow } from '../utils/launchWindow';
+import { renderLaunchWindow, renderSpinnerWindow } from '../utils/launchWindow';
 import { SSO_LAUNCH_TIMEOUT_MS, SSO_REPAIR_TIMEOUT_MS, SSO_RESPONSE_GRACE_MS } from '../constants/ssoTiming.js';
 
 const EMPTY_PANEL = Object.freeze({
@@ -283,7 +283,8 @@ export function useCompetitionActions({
             if (!opened) throw new Error('浏览器阻止了新窗口，请允许本站打开弹窗后重试');
             try { opened.opener = null; } catch { /* best effort */ }
             try {
-                if (!ordinary) renderLaunchWindow(opened, {
+                if (String(competitionEventId || '').startsWith('sim:')) renderSpinnerWindow(opened, link.title || '正在进入');
+                else if (!ordinary) renderLaunchWindow(opened, {
                     title: competitionEventId ? `正在打开${eventEntryLabel}` : scoreDetails ? '正在打开得分详情' : loginRole === 'expert' ? '正在进入评委端' : '正在进入竞赛平台',
                     message: competitionEventId ? '正在校验本次竞赛的班级和账号…' : scoreDetails ? '正在确认大渔工坊的任务状态…' : loginRole === 'expert'
                         ? '正在绑定所选学生并获取评委票据…'

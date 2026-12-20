@@ -1965,15 +1965,17 @@ test('80 competition cards share the dashboard clock and skip idle dimension rea
     } finally { await page.close(); }
 });
 
-test('simulation: system tools assembles two modules, prepares them and shows invite progress', async () => {
+test('simulation: system tools assembles an agent task and two products, prepares them and shows invite progress', async () => {
     const page = await browser.newPage({ viewport: { width: 1250, height: 820 } });
     page.setDefaultTimeout(5000);
     try {
         await page.addInitScript(() => {
             const cards = ['网络营销', '数据分析'].map((title, i) => ({ id: i + 1, title, category: '实训', ssoSelection: { mode: 'auto' } }));
+            cards.push({ id: 9, title: '智能客服任务', category: '', kind: 'agent', agentGroupTitle: '大渔智能体',
+                ssoSelection: { mode: 'auto', profile: { id: 7, name: '智能体平台', method: 'paasV2' } } });
             let race;
             window.__simulationApi = (method, url, body) => {
-                if (url.endsWith('/cards')) return { cards };
+                if (url.includes('/cards?simulation=1')) return { cards };
                 if (url.includes('/players?')) return { players: [{ id: 3, username: '选手甲', role: 'student' }, {id:4,username:'评委乙',role:'teacher'}] };
                 if (url.endsWith('/scores')) return { modules: race.modules, title: race.title, manager:true, rows:[], invitees:['选手甲'] };
                 if (url.endsWith('/judges')) { window.panel = body; return { success:true }; }
@@ -1984,7 +1986,9 @@ test('simulation: system tools assembles two modules, prepares them and shows in
                     return new Promise(resolve => { window.finishModule = () => resolve({ success: true }); });
                 }
                 if (method === 'POST') {
-                    race = { ...body, modules: body.modules.map((m, i) => ({ ...m, id: i + 1 })), players: [{ username: '选手甲' }] };
+                    window.published = body;
+                    race = { ...body, modules: body.modules.map((m, i) => ({ ...m, id: i + 1, agent: m.competitionId === 9 ? 1 : 0,
+                        platformClassName: m.competitionId === 9 ? null : 'BJ-' + (i + 1) })), players: [{ username: '选手甲' }] };
                     return { id: body.id };
                 }
                 return { serverNow: Date.now(), races: [] };
@@ -1996,19 +2000,34 @@ test('simulation: system tools assembles two modules, prepares them and shows in
         await page.getByRole('button', { name: '模拟比赛', exact: true }).click();
         const modal = page.locator('.sim');
         await modal.getByPlaceholder(/电子商务综合/).fill('春季技能模拟赛');
+        // An agent task is offered with its group and tag, and only scores 实操.
+        const agentProduct = modal.locator('.sim-products button', { hasText: '智能客服任务' });
+        assert.match(await agentProduct.innerText(), /智能体[\s\S]*大渔智能体/);
+        await agentProduct.click();
+        const agentModule = modal.locator('article', { hasText: '智能客服任务' });
+        assert.equal(await agentModule.locator('option[value=theory]').count(), 0);
+        await agentModule.getByText(/无需创建班级和账号/).waitFor();
         for (const name of ['网络营销', '数据分析']) await modal.getByRole('button', { name: new RegExp(name) }).click();
         await modal.getByText('下一步 · 邀请选手').click();
         await modal.getByRole('button', { name: /选手甲/ }).click();
         await modal.getByText('发布并邀请 1 人').click();
-        for (const [index, name] of ['网络营销', '数据分析'].entries()) {
+        for (const [index, name] of ['智能客服任务', '网络营销', '数据分析'].entries()) {
             const progress = modal.locator('footer .competition-wait');
             await progress.getByText(name).waitFor();
-            assert.match(await progress.innerText(), new RegExp('模块 ' + (index + 1) + '/2'));
+            assert.match(await progress.innerText(), new RegExp('模块 ' + (index + 1) + '/3'));
+            // Preparing an agent task only checks its configuration; it creates no class or account.
+            assert.equal(/班级和账号/.test(await progress.innerText()), index > 0);
+            if (!index) assert.match(await progress.innerText(), /正在检查智能体配置/);
             await modal.locator('.sim-line[aria-busy=true] .competition-spinner').waitFor();
             await modal.locator('footer button[aria-busy=true] .competition-spinner').waitFor();
             await page.evaluate(() => window.finishModule());
         }
         await modal.getByText(/全部模块已就绪/).waitFor();
+        const [agentPayload] = await page.evaluate(() => window.published.modules);
+        assert.deepEqual([agentPayload.competitionId, agentPayload.scoreKind, agentPayload.ssoConfigId], [9, 'train', undefined]);
+        assert.equal(await modal.locator('.sim-line', { hasText: '智能客服任务' }).locator('.sim-agent-tag').count(), 1);
+        await modal.getByText('查看产品班级和教师账号').click();
+        assert.deepEqual(await modal.locator('.sim-note').allInnerTexts().then(notes => notes.map(n => n.includes('智能客服任务'))), [false, false]);
         assert.equal(await modal.locator('.competition-spinner').count(), 0);
         assert.equal(await modal.getByText('等待开赛').count(), 1);
         await modal.getByText('成绩与排名').click();
@@ -2260,7 +2279,7 @@ test('simulation: two 50-point products with a Beijing start earlier today can c
         await page.addInitScript(() => {
             const cards = ['网店运营', '数字营销推广'].map((title, i) => ({ id: i+1, title, category: '电商', ssoSelection: { mode: 'auto' } }));
             window.__simulationApi = (_method, url) => {
-                if (url.endsWith('/cards')) return { cards };
+                if (url.includes('/cards?simulation=1')) return { cards };
                 if (url.includes('/players?')) return { players: [{id:3, username:'测试选手',role:'student'}] };
                 return { serverNow:Date.now(), races:[] };
             };

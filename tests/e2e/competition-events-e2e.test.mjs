@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { constants, createHash, generateKeyPairSync, privateDecrypt, randomUUID } from 'node:crypto';
 import test, { after, before, beforeEach } from 'node:test';
 import { createProductionHarness, officialConfig } from './helpers/productionHarness.mjs';
 
@@ -941,4 +941,109 @@ test('simulation: confirmed immediate modules use server time and preserve the e
     assert.equal((await call('student', root + '/' + id + '/accept', {})).status, 200);
     assert.equal((await launch('student', first.competitionId, 'sim:' + first.id)).status, 200);
     assert.equal((await launch('student', second.competitionId, 'sim:' + second.id)).status, 409);
+});
+
+test('simulation: a MCGo agent task runs as a race module with its own race identity and score', async () => {
+    const root = API + '/simulations';
+    const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 1024 });
+    const pem = publicKey.export({ type: 'spki', format: 'pem' });
+    const apiBaseUrl = 'https://localhost:9289/agent-race';
+    const jumpBaseUrl = apiBaseUrl + '/enter';
+    const configId = await harness.seedConfig({ method: 'paasV2', apiBaseUrl, jumpBaseUrl, externalPublicKey: pem,
+        publicKey: pem, productId: 'E2E', softwareUnique: 'agent-fixture' }, { name: '智能体平台' });
+    const agentCard = await seedCard({ configId, method: 'paasV2', url: jumpBaseUrl });
+    await harness.run('UPDATE competitions SET paas_v2_plug_flag = ?, paas_v2_software_unique = ? WHERE id = ?',
+        'race-task', 'agent-fixture', agentCard);
+    const net = await cardFor('net');
+    const catalog = async (actor, query = '') => (await call(actor, API + '/cards' + query)).data.cards;
+    assert.ok(!(await catalog('root')).some(card => card.id === agentCard), 'an ordinary event never offers an agent');
+    assert.ok(!(await catalog('admin', '?simulation=1')).some(card => card.id === agentCard));
+    const listed = (await catalog('root', '?simulation=1')).find(card => card.id === agentCard);
+    assert.equal(listed.kind, 'agent');
+    assert.deepEqual(listed.ssoSelection, { mode: 'auto', profile: { id: configId, name: '智能体平台', method: 'paasV2' } });
+    assert.equal((await call('admin', API, eventInput(agentCard))).status, 400);
+
+    const id = randomUUID();
+    const startsAt = Date.now() + 60000;
+    const body = { id, title: '智能体联赛', players: [11, 16], modules: [
+        { competitionId: agentCard, title: '智能体任务', startsAt, endsAt: startsAt + 3600000, fullScore: 50, points: 40, scoreKind: 'theory' },
+        { competitionId: net, title: '网店运营', startsAt, endsAt: startsAt + 3600000 }
+    ] };
+    assert.equal((await call('root', root, body)).status, 400, 'an agent task has no theory score');
+    body.modules[0].scoreKind = 'train';
+    const created = await call('root', root, body);
+    assert.equal(created.status, 201, created.text);
+    const [agentModule, netModule] = (await call('root', root + '?manage=1')).data.races.find(r => r.id === id).modules;
+    assert.equal(agentModule.agent, 1);
+    assert.equal(agentModule.platformClassName, null);
+    assert.equal(agentModule.teacherAccountName, null);
+    assert.match(netModule.platformClassName, /^BJ-/);
+    const prepared = await call('root', root + '/' + agentModule.id + '/prepare', {});
+    assert.equal(prepared.status, 200, prepared.text);
+    assert.deepEqual(harness.platform.state.requests, [], 'an agent task creates no class or account');
+    assert.equal((await call('root', root + '/' + netModule.id + '/prepare', {})).status, 200);
+
+    await harness.run('UPDATE simulation_modules SET starts_at = ? WHERE race_id = ?', Date.now() - 1000, id);
+    const success = data => ({ code: '10000', data });
+    harness.platform.queueJava('GetTokenInfo', Array.from({ length: 6 }, (_, i) => success('agent-token-' + i)));
+    const decrypt = data => {
+        const raw = Buffer.from(data, 'base64');
+        const blocks = [];
+        for (let offset = 0; offset < raw.length; offset += 128) {
+            blocks.push(privateDecrypt({ key: privateKey, padding: constants.RSA_PKCS1_PADDING }, raw.subarray(offset, offset + 128)));
+        }
+        return JSON.parse(Buffer.concat(blocks).toString('utf8'));
+    };
+    const raceNames = {};
+    for (const actor of ['admin', 'student']) {
+        assert.equal((await call(actor, root + '/' + id + '/accept', {})).status, 200);
+        const entry = await launch(actor, agentCard, 'sim:' + agentModule.id);
+        assert.equal(entry.status, 200, entry.text);
+        assert.equal(entry.data.redirectUrl, null);
+        assert.equal(entry.data.postForm.action, jumpBaseUrl);
+        const jump = decrypt(entry.data.postForm.fields.data);
+        const returnUrl = new URL(jump.returnUrl);
+        assert.equal(returnUrl.searchParams.get('simulation'), id);
+        assert.equal(returnUrl.searchParams.has('agentTaskId'), false);
+        assert.equal(jump.taskId, 'race-task');
+        const raceName = expectedName(agentModule, accounts[actor].username, 'XS', '智能体联赛');
+        raceNames[actor] = raceName + '_1_agent-fixture';
+        assert.ok(jump.productUserId.endsWith('-MC' + raceName + '_agent-fixture'), jump.productUserId);
+        assert.equal(jump.productTeacherAccount, expectedName(agentModule, 'e2e-admin', 'JS', '智能体联赛'));
+    }
+
+    harness.platform.queueJava('GetTaskState', [success({ finish: 1 }), success({ finish: 2 })]);
+    harness.platform.queueJava('GetTrainingScore', [success({ objScore: 70, subScore: 12.5 })]);
+    const synced = await call('root', root + '/' + agentModule.id + '/scores', {});
+    assert.equal(synced.status, 200, synced.text);
+    assert.deepEqual([synced.data.checked, synced.data.scored, synced.data.batchLimit], [2, 1, 10]);
+    // Every task query runs under a token issued for that player's race identity.
+    const issued = new Map(harness.platform.state.requests.filter(r => r.operationName === 'GetTokenInfo')
+        .map((r, i) => ['agent-token-' + i, decrypt(JSON.parse(JSON.parse(r.text).data).ticket).userName]));
+    const states = harness.platform.state.requests.filter(r => r.operationName === 'GetTaskState');
+    assert.deepEqual(states.map(r => issued.get(r.token)), [raceNames.admin, raceNames.student]);
+    assert.ok(states.every(r => JSON.parse(JSON.parse(r.text).data).taskId === 'race-task'));
+    const cells = async () => {
+        const board = (await call('root', root + '/' + id + '/scores')).data;
+        return name => board.rows.find(row => row.name === name).cells[0];
+    };
+    let cell = await cells();
+    // 82.5 of 100 on a 50-point product, weighted to 40 points.
+    assert.deepEqual([cell(accounts.admin.username).raw, cell(accounts.admin.username).points, cell(accounts.admin.username).status], [41.25, 33, 'live']);
+    assert.equal(cell(accounts.student.username).status, 'pending');
+
+    // A task finished after the cutoff is not counted: only the last live score becomes final.
+    const asked = harness.platform.state.requests.length;
+    await harness.run('UPDATE simulation_modules SET ends_at = ? WHERE id = ?', Date.now() - 1000, agentModule.id);
+    await harness.run('UPDATE simulation_entries SET checked_at = 0 WHERE module_id = ?', agentModule.id);
+    harness.platform.queueJava('GetTaskState', [success({ finish: 1 })]);
+    harness.platform.queueJava('GetTrainingScore', [success({ objScore: 90, subScore: 10 })]);
+    const settled = await call('root', root + '/' + agentModule.id + '/scores', {});
+    assert.equal(settled.status, 200, settled.text);
+    assert.equal(harness.platform.state.requests.length, asked, 'no agent task query after the cutoff');
+    cell = await cells();
+    assert.deepEqual([cell(accounts.admin.username).raw, cell(accounts.admin.username).status], [41.25, 'scored']);
+    assert.equal(cell(accounts.student.username).status, 'pending');
+    const { personal } = await harness.database.prepare('SELECT COUNT(*) AS personal FROM user_agent_task_results').first();
+    assert.equal(personal, 0, 'a race never touches the player\'s own agent task');
 });

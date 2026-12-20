@@ -65,6 +65,7 @@
 .sim-products button { border: none; padding: 10px 7px; }
 .sim-products small { display: block; font-weight: 500; }
 .sim-products svg, .sim-number { flex-shrink: 0; }
+.sim-agent-tag { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: var(--soft); color: var(--blue); font-size: 12px; font-weight: 600; vertical-align: middle; }
 .sim-number { color: var(--blue); background: var(--soft); width: 28px; text-align: center; border-radius: 9px; }
 .sim-tags { flex-wrap: wrap; }
 .sim-tags button { max-width:100%; white-space:normal; overflow-wrap:anywhere; padding: 4px 9px; background: var(--soft); }
@@ -278,9 +279,8 @@ html:has(body > .sim-race) { scrollbar-gutter:auto !important; }
 .sim-race-brand-name > span { font-size:20px; font-weight:bold; color:#fff; white-space:nowrap; }
 .sim-race-divider { flex:none; width:1px; height:2em; margin:0 20px; background:rgba(255,255,255,.6); }
 .sim-race-names { min-width:0; }
-.sim-race-soft-name, .sim-race-second-name { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-weight:bold; color:#fff; }
+.sim-race-soft-name { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-weight:bold; color:#fff; }
 .sim-race-soft-name { font-size:22px; }
-.sim-race-second-name { font-size:18px; }
 .sim-race-countdown { display:flex; font-size:14px; line-height:20px; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .sim-race-panel {
   display:flex; flex-direction:column; width:80%; height:calc(100% - 180px); margin:100px auto 0; overflow:hidden;
@@ -329,7 +329,6 @@ html:has(body > .sim-race) { scrollbar-gutter:auto !important; }
   .sim-race-brand-name { display:none; }
   .sim-race-divider { margin:0 12px; }
   .sim-race-soft-name { font-size:16px; }
-  .sim-race-second-name { font-size:13px; }
   .sim-race-countdown { font-size:12px; }
   .sim-race-header .sim-race-user { margin-left:10px; }
   .sim-race-header .sim-race-username { display:none; }

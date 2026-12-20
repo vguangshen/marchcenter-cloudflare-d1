@@ -50,7 +50,7 @@ export default function SimulationBoard({ root, id, back }) {
         try {
             const data = await api.post(root + '/' + module.id + '/scores', {}, { timeoutMs: 50000, retry: 0 });
             setResult(module.title + (data.checked ? ' · 已查询 ' + data.checked + ' 人，取得 ' + data.scored + ' 份有效成绩'
-                + (data.batchLimit === 12 && data.checked === 12 ? '。每批最多 12 人，可再次同步下一批。' : '')
+                + (data.batchLimit < 100 && data.checked === data.batchLimit ? '。每批最多 ' + data.batchLimit + ' 人，可再次同步下一批。' : '')
                 : ' · 无需刷新，请检查入场记录或稍后再试'));
             setRevision(x => x + 1);
         } catch (e) { setResult(e.message); }

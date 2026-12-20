@@ -170,7 +170,8 @@ router.post('/simulations/:id/close', endpoint('关闭比赛失败', async (req,
 }));
 
 router.get('/cards', managerOnly, endpoint('读取竞赛卡片失败', async (req, res) => {
-    res.json({ cards: await readCompetitionEventCards(req.user) });
+    // ?simulation=1 adds the agent task cards a super administrator's race may use.
+    res.json({ cards: await readCompetitionEventCards(req.user, { simulation: req.query.simulation === '1' }) });
 }));
 
 router.get('/teachers', managerOnly, endpoint('读取教师账号失败', async (req, res) => {
