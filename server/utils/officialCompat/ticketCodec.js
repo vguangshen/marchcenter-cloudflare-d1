@@ -1,4 +1,5 @@
 import { OfficialTicketError } from './errors.js';
+import { GBK_CELLS } from './gbkTable.js';
 
 const IP = [58,50,42,34,26,18,10,2,60,52,44,36,28,20,12,4,62,54,46,38,30,22,14,6,64,56,48,40,32,24,16,8,57,49,41,33,25,17,9,1,59,51,43,35,27,19,11,3,61,53,45,37,29,21,13,5,63,55,47,39,31,23,15,7];
 const FP = [40,8,48,16,56,24,64,32,39,7,47,15,55,23,63,31,38,6,46,14,54,22,62,30,37,5,45,13,53,21,61,29,36,4,44,12,52,20,60,28,35,3,43,11,51,19,59,27,34,2,42,10,50,18,58,26,33,1,41,9,49,17,57,25];
@@ -141,8 +142,37 @@ function deriveKey(ticketType) {
     return new TextEncoder().encode(keyText);
 }
 
+let gbkIndex;
+
+// ITMC .NET products decrypt login tickets with the Windows Chinese code page
+// (GBK). ASCII bytes are identical in GBK and UTF-8, so only non-ASCII names
+// (such as Chinese race accounts) differ: UTF-8 bytes make the platform look up
+// a garbled account and answer "未查找到当前账号".
+export function encodeGbk(text) {
+    const bytes = [];
+    for (const char of String(text)) {
+        const code = char.codePointAt(0);
+        if (code < 0x80) {
+            bytes.push(code);
+            continue;
+        }
+        if (!gbkIndex) {
+            gbkIndex = new Map();
+            for (let index = 0; index < GBK_CELLS.length; index += 1) {
+                const cell = GBK_CELLS[index];
+                if (cell !== '\u0000' && !gbkIndex.has(cell)) gbkIndex.set(cell, index);
+            }
+        }
+        const index = gbkIndex.get(char);
+        if (index === undefined) throw new OfficialTicketError(`账号名包含平台无法识别的字符：${char}`);
+        const trail = 0x40 + (index % 190);
+        bytes.push(0x81 + Math.floor(index / 190), trail >= 0x7f ? trail + 1 : trail);
+    }
+    return Uint8Array.from(bytes);
+}
+
 function desCbcEncrypt(plaintext, keyBytes) {
-    const source = new TextEncoder().encode(plaintext);
+    const source = encodeGbk(plaintext);
     const padding = 8 - (source.length % 8);
     const padded = new Uint8Array(source.length + padding);
     padded.set(source);
