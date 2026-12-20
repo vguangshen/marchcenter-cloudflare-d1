@@ -976,6 +976,7 @@ test('simulation: a MCGo agent task runs as a race module with its own race iden
     assert.ok(!(await catalog('admin', '?simulation=1')).some(card => card.id === agentCard));
     const listed = (await catalog('root', '?simulation=1')).find(card => card.id === agentCard);
     assert.equal(listed.kind, 'agent');
+    assert.ok(Number.isFinite(listed.agentGroupSort) && listed.agentGroupTitle, 'agents carry their group for the folded picker');
     assert.deepEqual(listed.ssoSelection, { mode: 'auto', profile: { id: configId, name: '智能体平台', method: 'paasV2' } });
     assert.equal((await call('admin', API, eventInput(agentCard))).status, 400);
 

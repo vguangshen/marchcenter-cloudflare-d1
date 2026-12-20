@@ -1971,8 +1971,11 @@ test('simulation: system tools assembles an agent task and two products, prepare
     try {
         await page.addInitScript(() => {
             const cards = ['网络营销', '数据分析'].map((title, i) => ({ id: i + 1, title, category: '实训', ssoSelection: { mode: 'auto' } }));
-            cards.push({ id: 9, title: '智能客服任务', category: '', kind: 'agent', agentGroupTitle: '大渔智能体',
-                ssoSelection: { mode: 'auto', profile: { id: 7, name: '智能体平台', method: 'paasV2' } } });
+            const profile = { id: 7, name: '智能体平台', method: 'paasV2' };
+            cards.push({ id: 8, title: '直播脚本撰写', category: '', kind: 'agent', agentGroupTitle: 'Other智能体', agentGroupSort: 20000,
+                ssoSelection: { mode: 'auto', profile } });
+            cards.push({ id: 9, title: '智能客服任务', category: '', kind: 'agent', agentGroupTitle: '大渔智能体', agentGroupSort: 10,
+                ssoSelection: { mode: 'auto', profile } });
             let race;
             window.__simulationApi = (method, url, body) => {
                 if (url.includes('/cards?simulation=1')) return { cards };
@@ -2000,10 +2003,22 @@ test('simulation: system tools assembles an agent task and two products, prepare
         await page.getByRole('button', { name: '模拟比赛', exact: true }).click();
         const modal = page.locator('.sim');
         await modal.getByPlaceholder(/电子商务综合/).fill('春季技能模拟赛');
-        // An agent task is offered with its group and tag, and only scores 实操.
-        const agentProduct = modal.locator('.sim-products button', { hasText: '智能客服任务' });
-        assert.match(await agentProduct.innerText(), /智能体[\s\S]*大渔智能体/);
+        // Agent tasks fold into their group, ordered as the permission list orders them:
+        // only the group rows show until one is expanded, and a search opens matching groups.
+        const groupHeads = modal.locator('.sim-agent-group-head');
+        assert.deepEqual((await groupHeads.allInnerTexts()).map(t => t.replace(/\s+/g, '')), ['大渔智能体1', 'Other智能体1']);
+        assert.equal(await modal.locator('.sim-products button', { hasText: '智能客服任务' }).count(), 0);
+        await modal.getByPlaceholder('搜索产品或分类').fill('直播');
+        await modal.locator('.sim-product-child', { hasText: '直播脚本撰写' }).waitFor();
+        assert.deepEqual((await groupHeads.allInnerTexts()).map(t => t.replace(/\s+/g, '')), ['Other智能体1/1']);
+        await modal.getByPlaceholder('搜索产品或分类').fill('');
+        assert.equal(await modal.locator('.sim-product-child').count(), 0);
+        await groupHeads.filter({ hasText: '大渔智能体' }).click();
+        assert.equal(await groupHeads.filter({ hasText: '大渔智能体' }).getAttribute('aria-expanded'), 'true');
+        // An agent task only scores 实操.
+        const agentProduct = modal.locator('.sim-product-child', { hasText: '智能客服任务' });
         await agentProduct.click();
+        await modal.locator('.sim-agent-count.is-picked', { hasText: '已选 1' }).waitFor();
         const agentModule = modal.locator('article', { hasText: '智能客服任务' });
         assert.equal(await agentModule.locator('option[value=theory]').count(), 0);
         await agentModule.getByText(/无需创建班级和账号/).waitFor();

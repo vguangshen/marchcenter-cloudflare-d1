@@ -105,6 +105,18 @@
 .sim .sim-products button { border: none; padding: 7px 8px; min-height: 0; border-radius: 8px; }
 .sim-products small { display: block; font-weight: 500; }
 .sim-products svg { flex-shrink: 0; }
+.sim-agent-section { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--edge); }
+.sim-catalog-label { display: flex; align-items: center; gap: 6px; padding: 2px 8px 6px; color: var(--muted); font-size: 12px; font-weight: 700; }
+.sim-catalog-label span { padding: 0 6px; border-radius: 999px; background: var(--soft); font-weight: 600; }
+.sim-agent-group + .sim-agent-group { margin-top: 2px; }
+.sim .sim-products .sim-agent-group-head { display: flex; align-items: center; gap: 8px; justify-content: flex-start; font-weight: 700; }
+.sim-products .sim-agent-group-head[aria-expanded=true] { background: var(--tint); }
+.sim-agent-icon { display: grid; place-items: center; width: 22px; height: 22px; flex-shrink: 0; border-radius: 7px; background: linear-gradient(135deg, #5b6cf0, #8b5cf6); color: #fff; }
+.sim-agent-group-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sim-agent-count { flex-shrink: 0; padding: 0 6px; border-radius: 999px; background: var(--soft); color: var(--muted); font-size: 12px; font-weight: 600; }
+.sim-agent-count.is-picked { color: var(--blue); }
+.sim-agent-children { margin: 2px 0 6px 18px; padding-left: 10px; border-left: 2px solid var(--edge); }
+.sim .sim-products .sim-product-child { font-weight: 500; padding: 6px 8px; }
 .sim-module { padding: 12px 14px; }
 .sim-module-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .sim-module-head h3 { min-width: 0; }

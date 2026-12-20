@@ -225,7 +225,11 @@ async function readSimulationAgentCards() {
             COALESCE((SELECT name FROM paas_v2_platforms WHERE id = card.agent_display_platform_id),
                 (SELECT title FROM agent_display_groups WHERE id = card.agent_group_id),
                 (SELECT name FROM paas_v2_platforms WHERE software_unique = card.paas_v2_software_unique COLLATE NOCASE LIMIT 1)
-            ) AS agent_group_title, ${CARD_FIELDS}
+            ) AS agent_group_title,
+            COALESCE((SELECT sort_order FROM paas_v2_platforms WHERE id = card.agent_display_platform_id),
+                CASE WHEN card.agent_group_id IS NOT NULL THEN 20000 END,
+                (SELECT sort_order FROM paas_v2_platforms WHERE software_unique = card.paas_v2_software_unique COLLATE NOCASE LIMIT 1),
+                10000) AS agent_group_sort, ${CARD_FIELDS}
         FROM competitions card ${CONFIG_JOIN}
         WHERE card.sso_method = 'paasV2' AND (${BOUND_METHOD}) = 'paasV2'
           AND COALESCE(card.sso_check_state, '') NOT IN ('new', 'testing')
@@ -236,7 +240,7 @@ async function readSimulationAgentCards() {
 function agentCardDto(row) {
     return {
         id: row.id, title: row.title, category: row.category, loginMode: 'student_sso', kind: 'agent',
-        agentGroupTitle: row.agent_group_title || '智能体',
+        agentGroupTitle: row.agent_group_title || '智能体', agentGroupSort: Number(row.agent_group_sort ?? 10000),
         ssoSelection: { mode: 'auto', profile: { id: row.sso_config_id, name: row.profile_name, method: 'paasV2' } }
     };
 }

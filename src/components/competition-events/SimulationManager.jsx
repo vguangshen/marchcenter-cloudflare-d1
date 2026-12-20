@@ -1,7 +1,8 @@
 import { Spinner, ProductWait } from './CompetitionWait';
 import PlayerPicker from './PlayerPicker';
+import ProductCatalog from './ProductCatalog';
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, Circle, CircleCheck, Plus, Search, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Circle, CircleCheck, Search, Trash2 } from 'lucide-react';
 import { confirmAction } from '../../utils/uiFeedback';
 import SimulationBoard from './SimulationBoard';
 import { api } from '../../utils/api';
@@ -247,16 +248,7 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
                 <div className="sim-layout">
                     <aside className="sim-panel sim-catalog"><div className="sim-pick-head"><h3>选择产品</h3><small>已选 {modules.length} / 12</small></div>
                         <label className="sim-search sim-search-sm"><Search size={15} aria-hidden="true"/><input aria-label="搜索产品或分类" placeholder="搜索产品或分类" value={query} onChange={e => setQuery(e.target.value)}/></label>
-                        <div className="sim-products">
-                            {!cards && <p role="status" className="competition-event-empty"><Spinner/>正在加载产品…</p>}
-                            {cards?.filter(c => [c.title, c.category, c.agentGroupTitle, c.kind === 'agent' && '智能体'].filter(Boolean).join(' ')
-                                .toLowerCase().includes(query.trim().toLowerCase())).map(c => {
-                                const added = modules.some(m => m.card.id === c.id);
-                                return <button key={c.id} disabled={added || modules.length >= 12} onClick={() => add(c)}>
-                                    <span>{c.title}{c.kind === 'agent' && <span className="sim-agent-tag">智能体</span>}
-                                        <small>{c.kind === 'agent' ? c.agentGroupTitle : c.category}</small></span>{added ? <Check size={15}/> : <Plus size={15}/>}</button>;
-                            })}
-                        </div>
+                        <ProductCatalog cards={cards} query={query} modules={modules} add={add}/>
                     </aside>
                     <div className="sim-modules">{!modules.length && <div className="sim-empty"><h3>添加第一个模块</h3><p>选择 2 至 12 个产品，按比赛顺序编排。新增模块默认接续上一场，可单独调整时间。</p></div>}
                         {modules.map((item, i) => <ModuleEditor key={item.card.id} item={item} clockOffset={clockOffset} index={i} length={modules.length}
