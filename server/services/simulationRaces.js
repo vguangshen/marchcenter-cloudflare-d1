@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { competitionName, platformNames } from '../utils/competitionStudentAccounts.js';
 import pool from '../config/db.js';
 import { assertCompetitionAccess } from '../utils/accessControl.js';
@@ -95,7 +96,7 @@ export async function createRace(user, input) {
             starts_at, ends_at, platform_sso_config_id, platform_sso_method, card_binding, score_kind, full_score, points, platform_names)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [moduleId, id, index, card.id, name.trim(),
             instructions.trim(), Math.max(now, startsAt), endsAt, profile.id, profile.method, storedCardBinding(card), scoreKind, fullScore, points,
-            JSON.stringify(platformNames(user.username, title.trim(), moduleId))]]);
+            JSON.stringify(agent ? agentRaceNames(moduleId) : platformNames(user.username, title.trim(), moduleId))]]);
     }
     await pool.batch(queries);
     return { id };
@@ -152,7 +153,20 @@ export async function closeRace(user, id) {
     return { success: true };
 }
 
+// The agent platform (大渔) keeps short ASCII account names, like the mcs<user>1 accounts of an
+// ordinary agent entry: a race name with its Chinese title opens a blank page there. Derived
+// from the module and player IDs, so a launch and a score check always name the same account.
+const agentHash = (...parts) => createHash('sha256').update(parts.join(':')).digest('hex').slice(0, 10);
+export function agentRaceNames(moduleId) {
+    const hash = agentHash('race-module', moduleId);
+    return { className: 'mcrc' + hash, teacherUserName: 'mcrt' + hash };
+}
+export function agentRaceStudent(moduleId, userId) {
+    return 'mcr' + agentHash('race-player', moduleId, userId);
+}
+
 export function simulationStudent(row, userId, username) {
+    if (row.platform_sso_method === 'paasV2') return agentRaceStudent(row.id, userId);
     if (!row.platform_names) return isolatedStudentName(row.id, userId);
     check(username, '选手的比赛账号信息缺失', 409);
     return competitionName('XS', username, row.race_title, row.id);
@@ -167,6 +181,8 @@ export async function moduleRow(id, { includeClosed = false } = {}) {
         LEFT JOIN sso_configs selected ON selected.id = m.platform_sso_config_id
         WHERE m.id = ? AND (? OR r.closed_at IS NULL)`, [id, includeClosed]);
     check(row && currentBinding(row), '比赛已关闭或产品配置已变更', 409);
+    // Races created before agent names were short still carry their Chinese names.
+    if (row.platform_sso_method === 'paasV2') row.platform_names = JSON.stringify(agentRaceNames(row.id));
     return row;
 }
 

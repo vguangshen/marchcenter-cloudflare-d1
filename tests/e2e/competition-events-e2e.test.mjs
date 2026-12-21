@@ -1012,6 +1012,10 @@ test('simulation: a MCGo agent task runs as a race module with its own race iden
         return JSON.parse(Buffer.concat(blocks).toString('utf8'));
     };
     const raceNames = {};
+    // A race created before the short names still carries its Chinese ones; they are never sent.
+    await harness.run('UPDATE simulation_modules SET platform_names = ? WHERE id = ?', JSON.stringify({
+        className: expectedName(agentModule, 'e2e-admin', 'BJ', '智能体联赛'),
+        teacherUserName: expectedName(agentModule, 'e2e-admin', 'JS', '智能体联赛') }), agentModule.id);
     for (const actor of ['admin', 'student']) {
         assert.equal((await call(actor, root + '/' + id + '/accept', {})).status, 200);
         const entry = await launch(actor, agentCard, 'sim:' + agentModule.id);
@@ -1023,10 +1027,18 @@ test('simulation: a MCGo agent task runs as a race module with its own race iden
         assert.equal(returnUrl.href, 'http://marchcenter.local/race/' + id);
         assert.equal(returnUrl.searchParams.has('agentTaskId'), false);
         assert.equal(jump.taskId, 'race-task');
-        const raceName = expectedName(agentModule, accounts[actor].username, 'XS', '智能体联赛');
-        raceNames[actor] = raceName + '_1_agent-fixture';
-        assert.ok(jump.productUserId.endsWith('-MC' + raceName + '_agent-fixture'), jump.productUserId);
-        assert.equal(jump.productTeacherAccount, expectedName(agentModule, 'e2e-admin', 'JS', '智能体联赛'));
+        // 大渔 accounts stay short and ASCII like an ordinary agent entry's mcs<user>1: a race
+        // name carrying its Chinese title opened a blank page on the platform.
+        assert.match(jump.productTeacherAccount, /^mcrt[0-9a-f]{10}$/);
+        assert.match(jump.productUserId, /-MCmcr[0-9a-f]{10}_agent-fixture$/);
+        raceNames[actor] = jump.productUserId.match(/-MC(mcr[0-9a-f]{10})_agent-fixture$/)[1] + '_1_agent-fixture';
+    }
+    assert.notEqual(raceNames.admin, raceNames.student);
+    const tickets = harness.platform.state.requests.filter(r => r.operationName === 'GetTokenInfo')
+        .map(r => decrypt(JSON.parse(JSON.parse(r.text).data).ticket));
+    assert.deepEqual(tickets.map(t => t.userName), [raceNames.admin, raceNames.student]);
+    for (const ticket of tickets) {
+        for (const name of [ticket.userName, ticket.className, ticket.teacherName]) assert.match(name, /^[\x21-\x7e]{1,30}$/, name);
     }
 
     harness.platform.queueJava('GetTaskState', [success({ finish: 1 }), success({ finish: 2 })]);
