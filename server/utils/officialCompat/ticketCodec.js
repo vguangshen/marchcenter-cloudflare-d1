@@ -148,6 +148,21 @@ let gbkIndex;
 // (GBK). ASCII bytes are identical in GBK and UTF-8, so only non-ASCII names
 // (such as Chinese race accounts) differ: UTF-8 bytes make the platform look up
 // a garbled account and answer "未查找到当前账号".
+// The two-byte GBK code of one non-ASCII character, or null when GBK has none.
+export function gbkCode(char) {
+    if (!gbkIndex) {
+        gbkIndex = new Map();
+        for (let index = 0; index < GBK_CELLS.length; index += 1) {
+            const cell = GBK_CELLS[index];
+            if (cell !== '\u0000' && !gbkIndex.has(cell)) gbkIndex.set(cell, index);
+        }
+    }
+    const index = gbkIndex.get(char);
+    if (index === undefined) return null;
+    const trail = 0x40 + (index % 190);
+    return ((0x81 + Math.floor(index / 190)) << 8) | (trail >= 0x7f ? trail + 1 : trail);
+}
+
 export function encodeGbk(text) {
     const bytes = [];
     for (const char of String(text)) {
@@ -156,17 +171,9 @@ export function encodeGbk(text) {
             bytes.push(code);
             continue;
         }
-        if (!gbkIndex) {
-            gbkIndex = new Map();
-            for (let index = 0; index < GBK_CELLS.length; index += 1) {
-                const cell = GBK_CELLS[index];
-                if (cell !== '\u0000' && !gbkIndex.has(cell)) gbkIndex.set(cell, index);
-            }
-        }
-        const index = gbkIndex.get(char);
-        if (index === undefined) throw new OfficialTicketError(`账号名包含平台无法识别的字符：${char}`);
-        const trail = 0x40 + (index % 190);
-        bytes.push(0x81 + Math.floor(index / 190), trail >= 0x7f ? trail + 1 : trail);
+        const gbk = gbkCode(char);
+        if (gbk === null) throw new OfficialTicketError(`账号名包含平台无法识别的字符：${char}`);
+        bytes.push(gbk >> 8, gbk & 0xff);
     }
     return Uint8Array.from(bytes);
 }

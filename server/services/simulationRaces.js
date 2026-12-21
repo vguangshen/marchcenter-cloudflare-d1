@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { competitionName, platformNames } from '../utils/competitionStudentAccounts.js';
+import { competitionName, legacyCompetitionName, PINYIN_NAMING, platformNames } from '../utils/competitionStudentAccounts.js';
 import pool from '../config/db.js';
 import { assertCompetitionAccess } from '../utils/accessControl.js';
 import { createRequestDeadline } from '../utils/requestDeadline.js';
@@ -169,7 +169,9 @@ export function simulationStudent(row, userId, username) {
     if (row.platform_sso_method === 'paasV2') return agentRaceStudent(row.id, userId);
     if (!row.platform_names) return isolatedStudentName(row.id, userId);
     check(username, '选手的比赛账号信息缺失', 409);
-    return competitionName('XS', username, row.race_title, row.id);
+    // Races from before pinyin naming keep the Chinese names their platform accounts were created with.
+    const naming = JSON.parse(row.platform_names).naming === PINYIN_NAMING ? competitionName : legacyCompetitionName;
+    return naming('XS', username, row.race_title, row.id);
 }
 
 export async function moduleRow(id, { includeClosed = false } = {}) {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { constants, createHash, generateKeyPairSync, privateDecrypt, randomUUID } from 'node:crypto';
 import test, { after, before, beforeEach } from 'node:test';
 import { createProductionHarness, officialConfig } from './helpers/productionHarness.mjs';
+import { buildCiphertext } from '../../server/utils/officialCompat/ticketCodec.js';
 
 const API = '/api/competition-events';
 const SSO = '/api/sso/execute';
@@ -82,8 +83,10 @@ test('an administrator only opens competitions on cards a super administrator gr
     await openEvent('admin', card);
 });
 
-function expectedName(event, username, role = 'XS', title = '校内模拟赛') {
-    return [role, username, title, event.id.replaceAll('-', '').slice(0, 12)].join('-');
+// Platform account names carry Chinese titles as pinyin initials; legacy races kept the Chinese.
+const PINYIN = { 校内模拟赛: 'xnmns', 技能榜: 'jnb', 智能体联赛: 'zntls' };
+function expectedName(event, username, role = 'XS', title = '校内模拟赛', { legacy = false } = {}) {
+    return [role, username, legacy ? title : PINYIN[title], event.id.replaceAll('-', '').slice(0, 12)].join('-');
 }
 
 function eventInput(competitionId, teacherIds = [accounts.teacher.id], title = '校内模拟赛') {
@@ -575,7 +578,7 @@ test('a shared platform reserves each named account for one active competition',
     assert.deepEqual(harness.platform.state.students, new Set([winner, next].map(e => expectedName(e, accounts.teacher.username))));
 });
 
-test('the Java student account keeps the exact McGo username spelling before the suffix', async () => {
+test('the Java student account spells a Chinese username in pinyin initials with a short hash', async () => {
     const card = await cardFor();
     const username = 'Teacher 唐';
     await harness.run('UPDATE users SET username = ? WHERE id = ?', username, accounts.teacher.id);
@@ -583,9 +586,11 @@ test('the Java student account keeps the exact McGo username spelling before the
         const event = await openEvent('admin', card);
         const response = await launch('teacher', card, event.id);
         assert.equal(response.status, 200, response.text);
-        assert.deepEqual(harness.platform.state.students, new Set([expectedName(event, username)]));
+        // 唐 → t; the hash keeps two Chinese usernames with the same initials apart.
+        const owner = 'Teacher_t' + createHash('sha256').update(username).digest('hex').slice(0, 4);
+        assert.deepEqual(harness.platform.state.students, new Set([expectedName(event, owner)]));
         const ticket = harness.platform.state.requests.find(item => item.operationName === 'trainingExamPaper');
-        assert.equal(ticket.body.u, expectedName(event, username));
+        assert.equal(ticket.body.u, expectedName(event, owner));
     } finally {
         await harness.run('UPDATE users SET username = ? WHERE id = ?', accounts.teacher.username, accounts.teacher.id);
     }
@@ -855,6 +860,19 @@ test('simulation scores: scheduled settlement matches platform accounts and rank
     assert.equal((await call('admin', refresh, {})).status, 403);
     const name = uid => expectedName(modules[0], Object.values(accounts).find(a => a.id === uid).username, 'XS', '技能榜');
     assert.ok(harness.platform.state.students.has(name(16)));
+    // .NET and Java race accounts carry the title 技能榜 as jnb: no class, teacher, student
+    // or request sent to either platform holds Chinese.
+    for (const m of modules) {
+        assert.ok(harness.platform.state.students.has(expectedName(m, accounts.student.username, 'XS', '技能榜')), m.id);
+    }
+    const platformNames = [...harness.platform.state.groups.keys(), ...harness.platform.state.teachers, ...harness.platform.state.students];
+    assert.ok(platformNames.length > 3 && platformNames.every(n => /^[\x21-\x7e]+$/.test(n)), platformNames.join());
+    assert.ok(harness.platform.state.requests.every(r => !/[\u3400-\u9fff]/.test(r.text ?? '')));
+    const soapEntry = await launch('student', net, 'sim:' + modules[0].id);
+    const data = new URL(soapEntry.data.redirectUrl).searchParams.get('data');
+    // The .NET fast-path ticket is DES over {studentID, password: '', nickName: ''}: rebuilding it from
+    // the pinyin name proves the product is entered with exactly that account.
+    assert.equal(data, buildCiphertext({ studentID: expectedName(modules[0], accounts.student.username, 'XS', '技能榜'), password: '', nickName: '' }));
     const ok = value => ({ code: 10000, succ: true, message: 'ok', data: JSON.stringify(value) });
     const soap = ok([{ StudentID: name(16), Score: 0 }, { StudentID: 'other', Score: 99 },
         { StudentID: name(13), Score: 80 }, { StudentID: name(11).toUpperCase(), Score: 80 }]);
@@ -1014,8 +1032,8 @@ test('simulation: a MCGo agent task runs as a race module with its own race iden
     const raceNames = {};
     // A race created before the short names still carries its Chinese ones; they are never sent.
     await harness.run('UPDATE simulation_modules SET platform_names = ? WHERE id = ?', JSON.stringify({
-        className: expectedName(agentModule, 'e2e-admin', 'BJ', '智能体联赛'),
-        teacherUserName: expectedName(agentModule, 'e2e-admin', 'JS', '智能体联赛') }), agentModule.id);
+        className: expectedName(agentModule, 'e2e-admin', 'BJ', '智能体联赛', { legacy: true }),
+        teacherUserName: expectedName(agentModule, 'e2e-admin', 'JS', '智能体联赛', { legacy: true }) }), agentModule.id);
     for (const actor of ['admin', 'student']) {
         assert.equal((await call(actor, root + '/' + id + '/accept', {})).status, 200);
         const entry = await launch(actor, agentCard, 'sim:' + agentModule.id);
