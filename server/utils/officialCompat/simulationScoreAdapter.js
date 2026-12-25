@@ -80,21 +80,32 @@ export async function readProductScores(config, context, dependencies, { names, 
 }
 
 // A MCGo agent task reports one 0-100 score per player identity. Each player is
-// queried with the race identity used at launch, scaled to the module's full score.
-export async function readAgentScores(config, contexts, dependencies, fullScore) {
+// queried with the race identity used at launch, scaled to the module's full score. One
+// request that hangs must not use up the time of the players after it.
+const AGENT_REQUEST_MS = 8000;
+export async function readAgentScores(config, contexts, dependencies, fullScore, { lanes = 1, until = Infinity } = {}) {
     if (!contexts.length) return [];
     validateOfficialTransportAddress(config, contexts[0]);
     const adapter = createPaasV2Adapter({
-        config, fetchImplementation: dependencies.fetchImplementation, tokenStore: dependencies.paasV2TokenStore
+        config, tokenStore: dependencies.paasV2TokenStore,
+        fetchImplementation: (url, init) => dependencies.fetchImplementation(url, { ...init, signal: AbortSignal.timeout(AGENT_REQUEST_MS) })
     });
     const scores = [];
-    for (const context of contexts) {
+    const waiting = [...contexts.entries()];
+    const work = async () => {
+        for (let next; (next = waiting.shift());) scores[next[0]] = await read(next[1]);
+    };
+    const read = async context => {
+        // Work handed in after the cutoff does not count, so nobody is asked about past it.
+        if (Date.now() >= until) return { status: 'error' };
         try {
             const parameters = mapMarchCenterToOfficialParameters(config, context, selectOfficialBaseUrl(config, context));
             const { status, score: value } = await adapter.getTaskResult(parameters, context);
-            scores.push(status === 'completed' && Number.isFinite(value) && value >= 0 && value <= 100
-                ? { status: 'scored', milli: Math.round(value * fullScore * 10) } : { status: 'pending' });
-        } catch { scores.push({ status: 'error' }); }
-    }
+            return status === 'completed' && Number.isFinite(value) && value >= 0 && value <= 100
+                ? { status: 'scored', milli: Math.round(value * fullScore * 10) }
+                : { status: status === 'scoring' ? 'scoring' : 'pending' };
+        } catch { return { status: 'error' }; }
+    };
+    await Promise.all(Array.from({ length: lanes }, work));
     return scores;
 }

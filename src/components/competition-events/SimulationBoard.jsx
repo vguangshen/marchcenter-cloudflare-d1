@@ -6,11 +6,11 @@ import { dateLabel, tableCsv } from './competitionEventDisplay';
 
 const PAGE = 50;
 const labels = {
-    judging: '待评委提交', scheduled: '未开始', active: '未进入', absent: '未入场', pending: '待评分', live: '暂计',
+    judging: '待评委提交', scheduled: '未开始', active: '未进入', absent: '未入场', pending: '待评分', scoring: '评分中', live: '暂计',
     binding: '产品配置已变更', missing: '未找到账号', error: '同步失败', invalid: '分值或格式异常', scored: '已计分'
 };
 const tones = {
-    scored: 'ok', live: 'live', pending: 'wait', judging: 'wait', scheduled: 'idle', active: 'idle', absent: 'idle',
+    scored: 'ok', live: 'live', pending: 'wait', scoring: 'wait', judging: 'wait', scheduled: 'idle', active: 'idle', absent: 'idle',
     binding: 'bad', missing: 'bad', error: 'bad', invalid: 'bad'
 };
 const filters = [['all', '全部'], ['ranked', '已入榜'], ['pending', '待汇总']];

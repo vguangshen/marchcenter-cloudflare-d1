@@ -31,13 +31,18 @@
     }
   ],
   "queues": {
-    "producers": [{ "binding": "CARD_CHECKS", "queue": "mcgo-card-checks" }],
-    "consumers": [{ "queue": "mcgo-card-checks", "max_batch_size": 1, "max_batch_timeout": 1, "max_concurrency": 2, "max_retries": 2 }]
+    // Agent score checks before a cutoff cannot wait behind card checks, so they have a queue of their own.
+    "producers": [{ "binding": "CARD_CHECKS", "queue": "mcgo-card-checks" }, { "binding": "SCORE_SWEEPS", "queue": "mcgo-score-sweeps" }],
+    "consumers": [
+      { "queue": "mcgo-card-checks", "max_batch_size": 1, "max_batch_timeout": 1, "max_concurrency": 2, "max_retries": 2 },
+      { "queue": "mcgo-score-sweeps", "max_batch_size": 1, "max_batch_timeout": 0, "max_concurrency": 5, "max_retries": 0 }
+    ]
   },
   "triggers": {
     // Daily housekeeping, and every ten minutes the cleanup of classes whose
     // access window has ended (server/services/competitionExpiryCleanup.js).
-    "crons": ["15 1 * * *", "*/10 * * * *"]
+    // Every minute: agent race modules about to close (server/services/simulationScores.js).
+    "crons": ["15 1 * * *", "*/10 * * * *", "* * * * *"]
   },
   "observability": {
     "enabled": true,

@@ -2,6 +2,7 @@ import { applyJudging } from './simulationJudges.js';
 import pool from '../config/db.js';
 import { isSuperAdmin } from '../utils/roleAccess.js';
 import { withD1Lock } from '../utils/d1Lock.js';
+import { getRuntime } from '../config/runtime.js';
 import { createRequestDeadline } from '../utils/requestDeadline.js';
 import { officialDependencies } from '../utils/platformJumpDispatcher.js';
 import { readAgentScores, readProductScores } from '../utils/officialCompat/simulationScoreAdapter.js';
@@ -9,6 +10,17 @@ import { eventContext, resolveEventPlatform } from './competitionEvents.js';
 import { moduleRow, simulationStudent } from './simulationRaces.js';
 
 const DAY = 86400000;
+// An agent task is queried once per player, so it takes a small batch.
+const AGENT_BATCH = 10;
+// Agent scores freeze at the cutoff, so every player is checked each minute just before it.
+export const AGENT_SWEEP_CRON = '* * * * *';
+const AGENT_SWEEP_MS = 5 * 60000;
+// A sweep still running at the cutoff has ended by then, so nothing overwrites a settled score.
+const AGENT_SETTLE_MS = 60000;
+// Tasks being graded at the cutoff are asked about every minute for this long, then every ten minutes.
+const AGENT_GRADING_MS = 15 * 60000;
+// A grade that never arrives gives way to the earlier score after this long.
+const AGENT_GRADE_WAIT_MS = 3600000;
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
 export async function scoreHistory(user) {
@@ -74,8 +86,9 @@ export async function scoreBoard(user, raceId) {
 }
 
 // Only signed entries can reach the product. Neither the destination nor the platform login is caller input.
-async function sync(id, owner, externalSignal) {
-    return withD1Lock('simulation-scores:' + id, async () => {
+// A sweep checks one fixed slice of an agent module's players, so slices can run side by side.
+async function sync(id, { owner, sweep, grading: eachMinute, signal: externalSignal } = {}) {
+    return withD1Lock('simulation-scores:' + id + (sweep ? ':' + sweep.slice : ''), async () => {
         const row = await moduleRow(id, { includeClosed: true });
         if (owner && row.creator_id !== owner.id) throw fail(403, '仅发起人可同步成绩');
         const [[panel]] = await pool.query('SELECT 1 FROM simulation_judges WHERE module_id=? LIMIT 1', [id]);
@@ -83,59 +96,124 @@ async function sync(id, owner, externalSignal) {
         const now = Date.now();
         if (!row.published_at || now < row.starts_at) throw fail(409, '模块尚未开始');
         const end = Math.min(row.ends_at, row.closed_at ?? Infinity);
-        // An agent task is queried once per player, so it takes a small batch like Java.
         const agent = row.platform_sso_method === 'paasV2';
-        const batchLimit = agent ? 10 : row.platform_sso_method === 'java' ? 12 : 100;
-        const [players] = await pool.query(`SELECT e.user_id, e.score_status, e.score_milli, e.scored_at, i.platform_username, u.username FROM simulation_entries e JOIN simulation_invites i
-            ON i.user_id = e.user_id AND i.race_id = ? JOIN users u ON u.id = e.user_id WHERE e.module_id = ? AND i.accepted_at IS NOT NULL
+        const closed = agent && now >= end;
+        if (sweep ? !agent || closed : closed && now < end + AGENT_SETTLE_MS) return { checked: 0, scored: 0 };
+        // After the cutoff an agent module mostly settles from stored scores.
+        const batchLimit = agent && !closed ? AGENT_BATCH : row.platform_sso_method === 'java' ? 12 : 100;
+        const columns = `SELECT e.user_id, e.score_status, e.score_milli, e.scored_at, e.checked_at, i.platform_username, u.username FROM simulation_entries e JOIN simulation_invites i
+            ON i.user_id = e.user_id AND i.race_id = ? JOIN users u ON u.id = e.user_id WHERE e.module_id = ? AND i.accepted_at IS NOT NULL`;
+        let [players] = sweep ? await pool.query(`${columns} ORDER BY e.entered_at, e.user_id LIMIT ? OFFSET ?`,
+            [row.race_id, id, AGENT_BATCH, sweep.slice * AGENT_BATCH]) : await pool.query(`${columns}
             AND (e.checked_at IS NULL OR e.checked_at < ? OR (e.checked_at < ? AND ? >= ?))
             ${owner ? '' : "AND (e.score_status <> 'scored' OR e.scored_at < ?)"}
             ORDER BY e.checked_at, e.user_id LIMIT ?`,
-        [row.race_id, id, now - (owner ? 15000 : 300000), end, now, end, ...(owner ? [] : [end]), batchLimit]);
+        [row.race_id, id, now - (owner ? 15000 : eachMinute ? 45000 : 300000), end, now, end, ...(owner ? [] : [end]), batchLimit]);
+        if (sweep) {
+            // A finished task can still be redone, but it needs checking less often and last.
+            const done = p => p.score_status === 'scored';
+            players = players.filter(p => now - (p.checked_at ?? 0)
+                >= (done(p) ? (sweep.final ? 45000 : 150000) : sweep.final ? 10000 : 45000))
+                .sort((a, b) => done(a) - done(b) || (b.score_status === 'error') - (a.score_status === 'error'));
+        }
+        // A task handed in before the cutoff may still be graded after it.
+        const grading = closed ? players.filter(p => p.score_status === 'scoring').slice(0, AGENT_BATCH) : [];
+        if (closed) players = players.filter(p => p.score_status !== 'scoring' || grading.includes(p));
         if (!players.length) return { checked: 0, scored: 0 };
         const finish = async scores => {
             const results = players.map((p, i) => ({ user: p.user_id, ...scores[i] }));
+            // A check that began before the stored one is out of date and is dropped.
             // One statement per module, even for a 100-person SOAP roster. Keep the previous
             // value on transport failure but take it out of the official standings.
             await pool.query(`UPDATE simulation_entries AS entry SET
                 checked_at = ?, score_status = json_extract(s.value, '$.status'),
                 scored_at = CASE WHEN json_extract(s.value, '$.milli') IS NOT NULL THEN ? ELSE scored_at END,
                 score_milli = COALESCE(json_extract(s.value, '$.milli'), score_milli)
-                FROM json_each(?) AS s WHERE entry.module_id = ? AND entry.user_id = json_extract(s.value, '$.user')`,
-            [now, now, JSON.stringify(results), id]);
+                FROM json_each(?) AS s WHERE entry.module_id = ? AND entry.user_id = json_extract(s.value, '$.user')
+                AND (entry.checked_at IS NULL OR entry.checked_at <= ?)`,
+            [now, now, JSON.stringify(results), id, now]);
             return { batchLimit, checked: scores.length, scored: scores.filter(s => s.status === 'scored').length };
         };
-        // An agent task has no platform-side deadline and reports no completion time, so after
-        // the cutoff only the last score seen while the module was open becomes final.
-        if (agent && now >= end) {
-            return finish(players.map(p => p.score_milli != null && (p.scored_at < end || p.score_status === 'scored')
-                ? { status: 'scored', milli: p.score_milli } : { status: 'pending' }));
-        }
+        // An agent task has no platform-side deadline and reports no completion time, so after the
+        // cutoff only the last score seen while the module was open becomes final, plus the
+        // grade of a task that was already handed in at the last check.
+        const frozen = p => p.score_milli != null
+            ? { status: 'scored', milli: p.score_milli } : { status: 'pending' };
+        if (closed && !grading.length) return finish(players.map(frozen));
+        const asked = closed ? grading : players;
         const context = { ...eventContext(row, 'teacher', row.starts_at, row.ends_at), userId: row.creator_id };
-        const deadline = createRequestDeadline(40000, externalSignal);
+        const deadline = createRequestDeadline(sweep ? 25000 : 40000, externalSignal);
         let scores;
         try {
             const { effectiveConfig, dependencies } = await resolveEventPlatform(row, context);
             const deps = officialDependencies(effectiveConfig, context, {
                 ...dependencies, official: { signal: deadline.signal, timeoutMs: 12000 }
             });
-            const names = players.map(p => simulationStudent(row, p.user_id, p.platform_username));
+            const names = asked.map(p => simulationStudent(row, p.user_id, p.platform_username));
             // The same race identity as the player's launch, never the player's own agent task.
             scores = agent
-                ? await readAgentScores(effectiveConfig, players.map((p, i) => eventContext({ ...row, platform_student_name: names[i] },
-                    'student', row.starts_at, row.ends_at, { id: p.user_id, username: p.username })), deps, row.full_score)
+                ? await readAgentScores(effectiveConfig, asked.map((p, i) => eventContext({ ...row, platform_student_name: names[i] },
+                    'student', row.starts_at, row.ends_at, { id: p.user_id, username: p.username })), deps, row.full_score,
+                    { lanes: sweep ? 3 : 1, until: closed ? Infinity : end })
                 : await readProductScores(effectiveConfig, context, deps, { kind: row.score_kind, fullScore: row.full_score, names });
         } catch {
-            scores = players.map(() => ({ status: 'error' }));
+            scores = asked.map(() => ({ status: 'error' }));
         } finally { deadline.dispose(); }
+        if (agent) {
+            // A failed check does not undo a hand-in that was already seen.
+            scores = scores.map((s, i) => s.status === 'error' && asked[i].score_status === 'scoring' ? { status: 'scoring' } : s);
+            if (closed) {
+                const graded = new Map(asked.map((p, i) => [p, scores[i]]));
+                scores = players.map(p => {
+                    const mark = graded.get(p);
+                    const waiting = mark?.status === 'scoring' && (p.score_milli == null || now < end + AGENT_GRADE_WAIT_MS);
+                    return mark?.status === 'scored' || waiting ? mark : frozen(p);
+                });
+            }
+        }
         await moduleRow(id, { includeClosed: true });
         return finish(scores);
-    }, { signal: externalSignal, waitMs: 500, leaseMs: 60000 });
+    }, { signal: externalSignal, waitMs: sweep?.final ? 15000 : 500, leaseMs: 60000 });
 }
 
 export async function refreshScores(user, id, signal) {
     if (!isSuperAdmin(user)) throw fail(403, '仅发起人可同步成绩');
-    return sync(id, user, signal);
+    return sync(id, { owner: user, signal });
+}
+
+/** Queues a check of every player in each agent module about to close, one slice per message,
+ * and the settling of each one that has just closed. */
+export async function sweepAgentScores() {
+    const now = Date.now();
+    const [due] = await pool.query(`SELECT m.id, m.ends_at AS cutoff, count(*) AS players FROM simulation_modules m
+        JOIN simulation_races r ON r.id = m.race_id JOIN simulation_entries e ON e.module_id = m.id
+        WHERE m.platform_sso_method = 'paasV2' AND m.ready_at IS NOT NULL AND m.competition_id IS NOT NULL
+        AND r.published_at IS NOT NULL AND r.closed_at IS NULL AND m.starts_at <= ? AND m.ends_at > ? AND m.ends_at <= ?
+        AND (m.ends_at > ? OR e.score_status <> 'scored' OR e.scored_at < m.ends_at)
+        AND NOT EXISTS (SELECT 1 FROM simulation_judges j WHERE j.module_id = m.id)
+        GROUP BY m.id`, [now, now - AGENT_GRADING_MS, now + AGENT_SWEEP_MS, now]);
+    const messages = [];
+    for (const { id, cutoff, players } of due) {
+        if (cutoff <= now) {
+            if (now >= cutoff + AGENT_SETTLE_MS) messages.push({ body: { scores: id } });
+            continue;
+        }
+        const slices = Math.ceil(players / AGENT_BATCH);
+        for (let slice = 0; slice < slices; slice++) messages.push({ body: { scores: id, slice } });
+        // This is the last run before the cutoff: look once more in its final seconds.
+        if (cutoff - now > 75000) continue;
+        const delaySeconds = Math.max(0, Math.floor((cutoff - now) / 1000) - 25);
+        for (let slice = 0; slice < slices; slice++) messages.push({ body: { scores: id, slice, final: true }, delaySeconds });
+    }
+    const queue = getRuntime().env.SCORE_SWEEPS;
+    // A queue takes at most 100 messages at a time.
+    if (queue) for (let i = 0; i < messages.length; i += 100) await queue.sendBatch(messages.slice(i, i + 100));
+    else for (const { body } of messages) await runAgentSweep(body);
+    return { due: due.length, messages: messages.length };
+}
+
+export async function runAgentSweep({ scores: id, slice, final = false }) {
+    return sync(id, slice == null ? { grading: true } : { sweep: { slice, final } });
 }
 
 export async function syncDueScores() {
@@ -155,9 +233,11 @@ export async function syncDueScores() {
         try { await sync(id); }
         catch (error) {
             failed++;
-            // A changed binding must not keep taking a slot ahead of unqueried modules.
-            if (error.status === 409) {
-                await pool.query(`UPDATE simulation_entries SET checked_at = ?, score_status = 'binding'
+            // A changed binding must not keep taking a slot ahead of unqueried modules. A handed-in
+            // task stays known, and a module that is merely being synced already is left alone.
+            if (error.status === 409 && error.code !== 'LOCK_BUSY') {
+                await pool.query(`UPDATE simulation_entries SET checked_at = ?,
+                    score_status = CASE score_status WHEN 'scoring' THEN 'scoring' ELSE 'binding' END
                     WHERE module_id = ? AND (score_status <> 'scored' OR scored_at < ?)
                     AND (checked_at IS NULL OR checked_at < ?)`, [now, id, cutoff, now]);
             }

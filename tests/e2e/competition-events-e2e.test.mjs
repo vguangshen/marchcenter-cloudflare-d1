@@ -1198,7 +1198,7 @@ test('simulation: a MCGo agent task runs as a race module with its own race iden
 
     // A task finished after the cutoff is not counted: only the last live score becomes final.
     const asked = harness.platform.state.requests.length;
-    await harness.run('UPDATE simulation_modules SET ends_at = ? WHERE id = ?', Date.now() - 1000, agentModule.id);
+    await harness.run('UPDATE simulation_modules SET starts_at = 1, ends_at = ? WHERE id = ?', Date.now() - 61000, agentModule.id);
     await harness.run('UPDATE simulation_entries SET checked_at = 0 WHERE module_id = ?', agentModule.id);
     harness.platform.queueJava('GetTaskState', [success({ finish: 1 })]);
     harness.platform.queueJava('GetTrainingScore', [success({ objScore: 90, subScore: 10 })]);
@@ -1210,6 +1210,113 @@ test('simulation: a MCGo agent task runs as a race module with its own race iden
     assert.equal(cell(accounts.student.username).status, 'pending');
     const { personal } = await harness.database.prepare('SELECT COUNT(*) AS personal FROM user_agent_task_results').first();
     assert.equal(personal, 0, 'a race never touches the player\'s own agent task');
+});
+
+test('simulation scores: every agent player is checked before the cutoff and a handed-in task may be graded after it', async () => {
+    const root = API + '/simulations';
+    const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 1024 });
+    const pem = publicKey.export({ type: 'spki', format: 'pem' });
+    const apiBaseUrl = 'https://localhost:9289/agent-sweep';
+    const configId = await harness.seedConfig({ method: 'paasV2', apiBaseUrl, jumpBaseUrl: apiBaseUrl + '/enter', externalPublicKey: pem,
+        publicKey: pem, productId: 'E2E', softwareUnique: 'agent-fixture' });
+    const card = await seedCard({ configId, method: 'paasV2', url: apiBaseUrl + '/enter' });
+    await harness.run('UPDATE competitions SET paas_v2_plug_flag = ?, paas_v2_software_unique = ? WHERE id = ?', 'sweep-task', 'agent-fixture', card);
+    const id = randomUUID();
+    const now = Date.now();
+    const module = competitionId => ({ competitionId, title: '收尾任务' + competitionId, startsAt: now + 60000, endsAt: now + 7200000 });
+    assert.equal((await call('root', root, { id, title: '收尾联赛', players: [11, 16], modules: [module(card), module(await cardFor('net'))] })).status, 201);
+    const moduleId = (await call('root', root + '?manage=1')).data.races.find(r => r.id === id).modules[0].id;
+    await harness.run('UPDATE simulation_races SET published_at = ? WHERE id = ?', now, id);
+    await harness.run('UPDATE simulation_modules SET ready_at = ?, starts_at = ? WHERE id = ?', now, now - 3600000, moduleId);
+    // More players than one slice holds; the last to enter must be checked as well.
+    const users = [accounts.admin.id, accounts.student.id];
+    for (let i = 0; i < 10; i++) {
+        const username = 'sweep-' + i;
+        await harness.run("INSERT INTO users (username, password_hash, role) VALUES (?, 'x', 'student')", username);
+        users.unshift((await harness.rows('SELECT id FROM users WHERE username = ?', username))[0].id);
+    }
+    try {
+        for (const [i, user] of users.entries()) {
+            await harness.run('INSERT INTO simulation_invites (race_id, user_id, accepted_at) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET accepted_at = excluded.accepted_at', id, user, now);
+            await harness.run('INSERT INTO simulation_entries (module_id, user_id, entered_at) VALUES (?, ?, ?)', moduleId, user, now - 9000 + i);
+        }
+        const worker = await harness.miniflare.getWorker();
+        const sweep = () => worker.scheduled({ cron: '* * * * *', scheduledTime: new Date() });
+        const asked = () => harness.platform.state.requests.filter(r => r.operationName === 'GetTaskState').length;
+        const entries = async () => new Map((await harness.rows('SELECT user_id, score_status, score_milli, scored_at FROM simulation_entries WHERE module_id = ?', moduleId))
+            .map(e => [e.user_id, e]));
+        const ends = at => harness.run('UPDATE simulation_modules SET ends_at = ? WHERE id = ?', at, moduleId);
+        const success = data => ({ code: '10000', data });
+        const queueAnswers = states => {
+            harness.platform.queueJava('GetTokenInfo', states.map((_, i) => success('sweep-token-' + i)));
+            harness.platform.queueJava('GetTaskState', states.map(finish => success({ finish })));
+        };
+        await ends(Date.now() + 600000);
+        await sweep();
+        assert.equal(asked(), 0, 'nothing is swept long before the cutoff');
+
+        await ends(Date.now() + 240000);
+        // Ten unfinished, one handed in and still being graded, one graded.
+        queueAnswers([...Array(10).fill(2), 3, 1]);
+        harness.platform.queueJava('GetTrainingScore', [success({ score: 80 })]);
+        await sweep();
+        assert.equal(asked(), 12, 'one sweep reaches every player');
+        let marks = await entries();
+        assert.equal(marks.get(users[0]).score_status, 'pending');
+        // Players of a slice are asked side by side, so either of the last two may be the graded one.
+        const [handedIn, graded] = marks.get(users[10]).score_status === 'scoring' ? [users[10], users[11]] : [users[11], users[10]];
+        assert.equal(marks.get(handedIn).score_status, 'scoring');
+        assert.deepEqual([marks.get(graded).score_status, marks.get(graded).score_milli], ['scored', 80000]);
+        await sweep();
+        assert.equal(asked(), 12, 'a player checked moments ago is left alone');
+
+        // The last run before the cutoff looks again; a failed check keeps the hand-in.
+        await ends(Date.now() + 60000);
+        await harness.run("UPDATE simulation_entries SET checked_at = ? WHERE module_id = ? AND score_status <> 'scored'", Date.now() - 20000, moduleId);
+        queueAnswers([1, ...Array(9).fill(2), 'broken']);
+        harness.platform.queueJava('GetTrainingScore', [success({ score: 60 })]);
+        await sweep();
+        assert.equal(asked(), 23);
+        marks = await entries();
+        const late = users.slice(0, 10).find(user => marks.get(user).score_status === 'scored');
+        assert.equal(marks.get(late).score_milli, 60000);
+        assert.equal(marks.get(handedIn).score_status, 'scoring');
+
+        // After the cutoff only the handed-in task is asked about; all others settle at once.
+        const settle = async state => {
+            await harness.run('UPDATE simulation_entries SET checked_at = 0 WHERE module_id = ?', moduleId);
+            queueAnswers([state]);
+            await worker.scheduled({ cron: '*/10 * * * *', scheduledTime: new Date() });
+        };
+        await ends(Date.now() - 1000);
+        await worker.scheduled({ cron: '*/10 * * * *', scheduledTime: new Date() });
+        await sweep();
+        assert.equal((await entries()).get(late).score_milli, 60000);
+        assert.equal(asked(), 23, 'nothing is asked or settled while a last check may still be running');
+        const cutoff = Date.now() - 70000;
+        await ends(cutoff);
+        await harness.run('UPDATE simulation_entries SET scored_at = ? WHERE module_id = ? AND score_milli IS NOT NULL', cutoff - 5000, moduleId);
+        // A late check that failed keeps the score seen before it.
+        await harness.run("UPDATE simulation_entries SET score_status = 'error' WHERE module_id = ? AND user_id = ?", moduleId, late);
+        await settle(3);
+        assert.equal(asked(), 24);
+        marks = await entries();
+        assert.ok(marks.get(late).scored_at >= cutoff && marks.get(graded).scored_at >= cutoff);
+        assert.equal(marks.get(users.slice(0, 10).find(user => user !== late)).score_status, 'pending');
+        assert.equal(marks.get(handedIn).score_status, 'scoring');
+        // The minute run keeps asking, so a grade does not wait for the ten-minute one.
+        await harness.run("UPDATE simulation_entries SET checked_at = ? WHERE module_id = ? AND score_status = 'scoring'", Date.now() - 50000, moduleId);
+        queueAnswers([1]);
+        harness.platform.queueJava('GetTrainingScore', [success({ score: 95 })]);
+        await sweep();
+        assert.equal(asked(), 25);
+        marks = await entries();
+        assert.deepEqual([marks.get(handedIn).score_status, marks.get(handedIn).score_milli], ['scored', 95000]);
+        assert.equal(marks.get(late).score_milli, 60000);
+    } finally {
+        await harness.run('DELETE FROM simulation_races WHERE id = ?', id);
+        await harness.run("DELETE FROM users WHERE username LIKE 'sweep-%'");
+    }
 });
 
 test('simulation: the race arena page loads by its own address and old product returns are redirected to it', async () => {

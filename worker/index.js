@@ -1,4 +1,4 @@
-import { syncDueScores } from '../server/services/simulationScores.js';
+import { AGENT_SWEEP_CRON, runAgentSweep, sweepAgentScores, syncDueScores } from '../server/services/simulationScores.js';
 import express from '../server/compat/express.js';
 import { allowedOrigins } from '../server/config/allowedOrigins.js';
 import { getEnv, runWithRuntime } from '../server/config/runtime.js';
@@ -359,6 +359,16 @@ export default {
     },
 
     async queue(batch, env, ctx) {
+        if (batch.queue === 'mcgo-score-sweeps') {
+            await runWithRuntime(env, ctx, async () => {
+                for (const { body } of batch.messages) {
+                    // The next minute's sweep or the regular sync covers a failed one.
+                    try { await runAgentSweep(body); }
+                    catch (error) { console.error('[score sweep]', body?.scores, body?.slice, error?.message || error); }
+                }
+            });
+            return;
+        }
         if (batch.queue !== 'mcgo-card-checks') throw new Error('Unexpected queue');
         await runWithRuntime(env, ctx, async () => {
             // One failing check retries only its own message, not the whole batch.
@@ -376,6 +386,13 @@ export default {
     },
 
     async scheduled(controller, env, ctx) {
+        if (controller?.cron === AGENT_SWEEP_CRON) {
+            await runWithRuntime(env, ctx, async () => {
+                const summary = await sweepAgentScores();
+                if (summary.due) console.log('智能体成绩收尾 completed', summary);
+            });
+            return;
+        }
         if (controller?.cron === EXPIRY_CLEANUP_CRON) {
             await runWithRuntime(env, ctx, async () => {
                 // Classes of deleted accounts, then classes whose access ended.

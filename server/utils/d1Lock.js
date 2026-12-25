@@ -36,5 +36,6 @@ export async function withD1Lock(name, action, { waitMs = 5000, leaseMs = 30000,
     signal?.throwIfAborted();
     const error = new Error('当前操作正在处理中，请稍后重试');
     error.status = 409;
+    error.code = 'LOCK_BUSY';
     throw error;
 }
