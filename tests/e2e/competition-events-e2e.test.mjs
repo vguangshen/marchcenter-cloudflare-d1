@@ -27,6 +27,14 @@ before(async () => {
     }
     await harness.run('UPDATE users SET is_disabled = 1 WHERE id = ?', accounts.disabledTeacher.id);
 });
+// Groups: teachers 13 and 14 and student 16 belong to administrator 11, teacher 17 to 12.
+async function seedGroups() {
+    for (const [teacherId, adminId] of [[13, 11], [14, 11], [17, 12]]) {
+        await harness.run('INSERT INTO classes (name, teacher_user_id, created_by) VALUES (?, ?, ?)', 'group-' + teacherId, teacherId, adminId);
+        await harness.run('UPDATE users SET class_id = (SELECT id FROM classes WHERE teacher_user_id = ?) WHERE id = ?', teacherId, teacherId);
+    }
+    await harness.run('UPDATE users SET class_id = (SELECT id FROM classes WHERE teacher_user_id = 13) WHERE id = 16');
+}
 beforeEach(async () => { await harness.reset(); });
 after(async () => { await harness?.dispose(); });
 
@@ -97,9 +105,10 @@ async function cardSelections() {
     return new Map(response.data.cards.map(card => [card.id, card.ssoSelection]));
 }
 
-test('the former competition events are gone and only a super administrator reads the race cards', async () => {
+test('the former competition events are gone and teachers cannot read the race cards', async () => {
     const card = await cardFor();
-    for (const actor of ['admin', 'teacher', 'student']) assert.equal((await call(actor, API + '/cards')).status, 403);
+    for (const actor of ['teacher', 'student']) assert.equal((await call(actor, API + '/cards')).status, 403);
+    assert.deepEqual((await call('admin', API + '/cards')).data.cards, [], 'nothing is granted to this administrator');
     for (const path of ['/mine', '/manage', '/teachers']) assert.equal((await call('root', API + path)).status, 404);
     assert.equal((await call('root', API, { competitionId: card, teacherIds: [accounts.teacher.id] })).status, 404);
     for (const id of [randomUUID(), 7, null]) assert.equal((await launch('teacher', card, id)).status, 404);
@@ -263,7 +272,110 @@ test('ordinary card access cannot impersonate a contest teacher or student accou
     for (const name of [module.platformClassName, module.teacherAccountName, contestStudent]) assert.ok(!serialized.includes(name));
 });
 
-test('simulation: super administrator publishes independent timed modules to accepted accounts only', async () => {
+test('simulation: an administrator races only with their own cards and group, and only while they hold the card', async () => {
+    await seedGroups();
+    const grant = (id, userId = 11) => harness.run('INSERT INTO user_permissions (user_id, competition_id) VALUES (?, ?)', userId, id);
+    await harness.run('INSERT INTO user_access_policies (user_id, configured) VALUES (11, 1), (12, 1)');
+    const net = await cardFor('net');
+    const java = await cardFor('java');
+    const foreign = await cardFor('java', { url: PLATFORM_URL + '-foreign' });
+    const plain = await seedCard({ configId: null, method: null, url: PLATFORM_URL });
+    await harness.run('UPDATE competitions SET created_by = 11 WHERE id = ?', plain);
+    const unapproved = await seedCard({ configId: null, method: null, url: PLATFORM_URL + '/not-approved' });
+    for (const id of [net, java, plain, unapproved]) await grant(id);
+    await grant(foreign, 12);
+    // A plain link of their own, or a new address, never borrows platform credentials.
+    assert.deepEqual((await call('admin', API + '/cards')).data.cards.map(card => card.id).sort(), [net, java].sort());
+
+    const names = async (actor, q = 'event-') => (await call(actor, RACES + '/players?q=' + q)).data.players.map(p => p.id).sort();
+    assert.deepEqual(await names('admin'), [13, 14, 16]);
+    assert.deepEqual(await names('otherAdmin'), [17]);
+    const lookup = await call('admin', RACES + '/players/lookup', { usernames: ['event-teacher', 'event-peer-teacher', 'event-other-admin'] });
+    assert.deepEqual([lookup.data.players.map(p => p.id), lookup.data.missing], [[13], ['event-peer-teacher', 'event-other-admin']]);
+
+    const id = randomUUID();
+    const now = Date.now();
+    const body = (cards, players) => ({ id, title: '分组联赛', players, modules: cards.map(competitionId => ({
+        competitionId, title: '模块', startsAt: now, startNow: true, endsAt: now + 3600000 })) });
+    const create = (cards, players) => call('admin', RACES, body(cards, players));
+    for (const players of [[13, 17], [12], [1]]) assert.equal((await create([net, java], players)).status, 400);
+    for (const card of [foreign, plain, unapproved]) {
+        const denied = await create([net, card], [13]);
+        assert.equal(denied.status, 400, denied.text);
+    }
+    // The answer does not tell an ungranted card from a missing one.
+    assert.equal((await create([net, foreign], [13])).text, (await create([net, 999999], [13])).text);
+    await harness.run("UPDATE competitions SET lock_time = '2020-01-01T00:00:00Z' WHERE id = ?", java);
+    assert.equal((await create([net, java], [13])).status, 403);
+    await harness.run('UPDATE competitions SET lock_time = NULL WHERE id = ?', java);
+    assert.deepEqual(harness.platform.state.requests, []);
+    assert.equal((await create([net, java], [13, 16])).status, 201);
+    const race = RACES + '/' + id;
+
+    // Teacher 13 and their student leave the group before the race is published.
+    await harness.run('UPDATE classes SET created_by = 12 WHERE teacher_user_id = 13');
+    const draft = (await call('admin', race + '/draft')).data;
+    assert.deepEqual([draft.players, draft.disabledPlayers], [[], ['event-student', 'event-teacher']]);
+    const manage = async actor => (await call(actor, RACES + '?manage=1')).data.races;
+    assert.deepEqual([await manage('otherAdmin'), await manage('root')], [[], []]);
+    const modules = (await manage('admin'))[0].modules;
+    assert.equal((await call('admin', RACES + '/' + modules[0].id + '/prepare', {})).status, 409);
+    await harness.run('UPDATE classes SET created_by = 11 WHERE teacher_user_id = 13');
+
+    const revoke = card => harness.run('DELETE FROM user_permissions WHERE user_id = 11 AND competition_id = ?', card);
+    await revoke(net);
+    assert.equal((await call('admin', RACES + '/' + modules[0].id + '/prepare', {})).status, 403);
+    assert.deepEqual(harness.platform.state.requests, [], 'a revoked card creates no class');
+    await grant(net);
+    for (const actor of ['otherAdmin', 'root']) assert.equal((await call(actor, RACES + '/' + modules[0].id + '/prepare', {})).status, 403);
+    for (const m of modules) {
+        const prepared = await call('admin', RACES + '/' + m.id + '/prepare', {});
+        assert.equal(prepared.status, 200, prepared.text);
+    }
+
+    // Someone else's race can be neither changed, scored nor closed.
+    for (const actor of ['otherAdmin', 'root']) {
+        assert.equal((await call(actor, race + '/scores')).status, 404);
+        assert.equal((await call(actor, race + '/close', {})).status, 404);
+        assert.equal((await call(actor, race + '/score-visibility', { hidden: true })).status, 404);
+        assert.equal((await call(actor, RACES + '/' + modules[0].id + '/scores', {})).status, 403);
+        assert.equal((await call(actor, RACES + '/' + modules[0].id + '/judges', { judges: [14] })).status, 404);
+    }
+    assert.equal((await call('admin', RACES + '/' + modules[1].id + '/judges', { judges: [17] })).status, 400);
+    assert.equal((await call('admin', RACES + '/' + modules[1].id + '/judges', { judges: [14] })).status, 200);
+    // A judge who submitted and then left the group keeps their place while another is added.
+    await harness.run("UPDATE simulation_judges SET submitted_at = 1, marks = '{}' WHERE user_id = 14");
+    await harness.run("INSERT INTO simulation_judges (id, module_id, user_id, invited_at) VALUES ('waiting', ?, 17, 1)", modules[1].id);
+    await harness.run('UPDATE classes SET created_by = 12 WHERE teacher_user_id = 14');
+    await harness.run('INSERT INTO classes (name, teacher_user_id, created_by) VALUES (?, 15, 11)', 'group-15');
+    await harness.run('UPDATE users SET is_disabled = 0, class_id = (SELECT id FROM classes WHERE teacher_user_id = 15) WHERE id = 15');
+    const replaced = await call('admin', RACES + '/' + modules[1].id + '/judges', { judges: [14, 15] });
+    await harness.run('UPDATE users SET is_disabled = 1 WHERE id = 15');
+    assert.equal(replaced.status, 200, replaced.text);
+
+    assert.equal((await call('student', race + '/accept', {})).status, 200);
+    const enter = () => launch('student', net, 'sim:' + modules[0].id);
+    assert.equal((await enter()).status, 200);
+    const board = await call('admin', race + '/scores');
+    assert.equal(board.data.manager, true);
+    assert.equal(board.data.rows[0].name, 'event-student');
+    assert.equal((await call('admin', RACES + '/' + modules[0].id + '/scores', {})).status, 200);
+
+    // The race stops with the organiser's own right to the card or to organise.
+    await revoke(net);
+    assert.equal((await enter()).status, 403);
+    await grant(net);
+    for (const [off, on] of [['is_disabled = 1', 'is_disabled = 0'], ["role = 'teacher'", "role = 'admin'"]]) {
+        await harness.run('UPDATE users SET ' + off + ' WHERE id = 11');
+        assert.equal((await enter()).status, 403);
+        await harness.run('UPDATE users SET ' + on + ' WHERE id = 11');
+    }
+    assert.equal((await enter()).status, 200);
+    assert.equal((await call('admin', race + '/close', {})).status, 200);
+    assert.equal((await enter()).status, 409);
+});
+
+test('simulation: an organiser publishes independent timed modules to accepted accounts only', async () => {
     const root = API + '/simulations';
     const net = await cardFor('net');
     const java = await cardFor('java');
@@ -272,7 +384,7 @@ test('simulation: super administrator publishes independent timed modules to acc
     const body = { id, title: '双模块联赛', players: [11, 13, 16], modules: [net, java].map((competitionId, index) => ({
         competitionId, title: '模块' + index, instructions: '开赛后发布', ...(index ? {} : { notes: '请先检查设备' }), startsAt, endsAt: startsAt + 3600000
     })) };
-    for (const actor of ['teacher', 'admin', 'student']) {
+    for (const actor of ['teacher', 'student']) {
         assert.equal((await call(actor, root, body)).status, 403);
         assert.equal((await call(actor, root + '?manage=1')).status, 403);
         assert.equal((await call(actor, root + '/players')).status, 403);
@@ -366,8 +478,8 @@ test('simulation: an unpublished race returns to the editor and only its changed
     const manage = async () => (await call('root', root + '?manage=1')).data.races.find(race => race.id === id);
     const save = (changes, actor = 'root') => call(actor, path, { ...body, ...changes }, { method: 'PUT' });
     const prepare = async module => { const result = await call('root', root + '/' + module.id + '/prepare', {}); assert.equal(result.status, 200, result.text); };
-    assert.equal((await call('admin', path + '/draft')).status, 403);
-    assert.equal((await save({}, 'admin')).status, 403);
+    assert.equal((await call('admin', path + '/draft')).status, 404);
+    assert.equal((await save({}, 'admin')).status, 404);
     assert.equal((await call('root', root + '/' + randomUUID() + '/draft')).status, 404);
 
     const draft = (await call('root', path + '/draft')).data;
@@ -443,7 +555,7 @@ test('simulation: a module card look is validated, stored and sent only with its
 test('simulation: super administrator bulk looks up pasted usernames with the search filters', async () => {
     const lookup = API + '/simulations/players/lookup';
     const usernames = ['EVENT-STUDENT', 'event-teacher', 'event-disabled-teacher', 'e2e-admin', 'nobody-here', 'event-teacher '];
-    for (const actor of ['teacher', 'admin', 'student']) assert.equal((await call(actor, lookup, { usernames })).status, 403);
+    for (const actor of ['teacher', 'student']) assert.equal((await call(actor, lookup, { usernames })).status, 403);
     assert.equal((await call('root', lookup, { usernames: [] })).status, 400);
     assert.equal((await call('root', lookup, { usernames: Array.from({ length: 101 }, (_, i) => 'u' + i) })).status, 400);
     assert.equal((await call('root', lookup, { usernames: [7] })).status, 400);
@@ -547,7 +659,7 @@ test('simulation judging: private invitations, locked ballots, score averaging a
     const modules = (await call('root', root + '?manage=1')).data.races[0].modules;
     for (const m of modules) await call('root', root + '/' + m.id + '/prepare', {});
     const assign = (judges, actor = 'root') => call(actor, root + '/' + modules[0].id + '/judges', { judges });
-    assert.equal((await assign([13], 'admin')).status, 403);
+    assert.equal((await assign([13], 'admin')).status, 404);
     for (const invalid of [[16],[15],[13,13],[99999]]) assert.equal((await assign(invalid)).status, 400);
     const invited = await assign([13,11]);
     assert.equal(invited.status, 200, invited.text);

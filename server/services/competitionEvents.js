@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import pool from '../config/db.js';
 import { ACCOUNT_CAPABLE_METHODS } from '../utils/competitionMaintenance.js';
 import { COMPETITION_STUDENT_SUFFIX } from '../utils/competitionStudentAccounts.js';
+import { readAccessibleCompetitionIds } from '../utils/accessControl.js';
 import { describePlatformFailure } from '../utils/officialCompat/failureCause.js';
 import { validateOfficialDirectUrl, validateOfficialPaasV2Address } from '../utils/officialCompat/officialJumpConfig.js';
 import { PAAS_V2_ANSWER_TYPE } from '../utils/officialCompat/paasV2/paasV2Adapter.js';
@@ -12,7 +13,7 @@ const BOUND_METHOD = "CASE WHEN json_valid(config.config_data) THEN json_extract
 const BOUND_CANARY = "CASE WHEN json_valid(config.config_data) THEN json_extract(config.config_data, '$.canaryOnly') END";
 const LEGACY_METHOD = `CASE WHEN NULLIF(card.sso_method, '') IS NULL THEN (${BOUND_METHOD}) END`;
 const LEGACY_CANARY = `CASE WHEN NULLIF(card.sso_method, '') IS NULL THEN (${BOUND_CANARY}) END`;
-const CARD_FIELDS = `card.url, card.sso_method, card.sso_config_id, card.class_type, card.paas_v2_plug_flag, card.paas_v2_software_unique,
+const CARD_FIELDS = `card.url, card.created_by AS card_created_by, card.sso_method, card.sso_config_id, card.class_type, card.paas_v2_plug_flag, card.paas_v2_software_unique,
     ${BOUND_CANARY} AS bound_canary_only,
     ${LEGACY_METHOD} AS fallback_sso_method, ${LEGACY_CANARY} AS fallback_canary_only`;
 const CONFIG_JOIN = 'LEFT JOIN sso_configs config ON config.id = card.sso_config_id';
@@ -161,17 +162,19 @@ function agentCardDto(row) {
     };
 }
 
-/** Cards a super administrator can use as race modules. */
-export async function readRaceCards() {
-    const [{ rows, profiles }, agents] = await Promise.all([readCompetitionCardCatalog(), readSimulationAgentCards()]);
-    const select = competitionSsoSelector(profiles, rows);
+/** Cards an organiser can use as race modules: an administrator only the ones granted to them. */
+export async function readRaceCards(user) {
+    const [{ rows, profiles }, agents, accessible] = await Promise.all([
+        readCompetitionCardCatalog(), readSimulationAgentCards(), readAccessibleCompetitionIds(user)
+    ]);
+    const select = competitionSsoSelector(user, profiles, rows);
     const cards = rows.flatMap(row => {
         const ssoSelection = select(row);
         return ssoSelection
             ? [{ id: row.id, title: row.title, category: row.category, loginMode: 'student_sso', ssoSelection }]
             : [];
     });
-    return [...cards, ...agents.map(agentCardDto)];
+    return [...cards, ...agents.map(agentCardDto)].filter(card => !accessible || accessible.has(card.id));
 }
 
 /**

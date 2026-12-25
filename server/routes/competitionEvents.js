@@ -4,7 +4,7 @@ import { acceptRace, closeRace, setScoresHidden, createRace, findPlayers, listRa
 import express from '../compat/express.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { isCompetitionEventId, readRaceCards } from '../services/competitionEvents.js';
-import { isSuperAdmin } from '../utils/roleAccess.js';
+import { canOrganiseRaces } from '../utils/roleAccess.js';
 
 const router = express.Router();
 
@@ -92,8 +92,8 @@ router.post('/simulations/:id/close', endpoint('关闭比赛失败', async (req,
 }));
 
 router.get('/cards', endpoint('读取竞赛卡片失败', async (req, res) => {
-    if (!isSuperAdmin(req.user)) throw requestError(403, '仅超级管理员可管理模拟比赛');
-    res.json({ cards: await readRaceCards() });
+    if (!canOrganiseRaces(req.user)) throw requestError(403, '仅管理员可管理模拟比赛');
+    res.json({ cards: await readRaceCards(req.user) });
 }));
 
 export default router;

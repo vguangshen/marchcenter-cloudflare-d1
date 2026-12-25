@@ -1124,7 +1124,7 @@ export default function Dashboard({ auth, site, appearance }) {
                     activeThemeColor={activeThemeColor}
                     ticketUnread={ticketUnread}
                     onOpenTickets={() => setIsTicketCenterOpen(true)}
-                    onSimulation={currentUserRole === 'super_admin' ? () => setSimulationManager(currentUserId) : undefined}
+                    onSimulation={isAdmin || currentUserRole === 'admin' ? () => setSimulationManager(currentUserId) : undefined}
                     onOpenUsers={() => { setSettingsTab('users'); navigatePage('settings'); }}
                     onImpersonate={isAdmin && !isImpersonating ? () => setIsImpersonateOpen(true) : undefined}
                 />
@@ -1284,7 +1284,7 @@ export default function Dashboard({ auth, site, appearance }) {
                             {authStatus === 'authenticated' && token && <Suspense fallback={null}>
                                 <SimulationRaces key={currentUserId} userId={currentUserId}
                                     token={token} dashboardNow={dashboardNow}
-                                    manage={currentUserRole === 'super_admin' && simulationManager === currentUserId}
+                                    manage={(isAdmin || currentUserRole === 'admin') && simulationManager === currentUserId}
                                     onClose={() => setSimulationManager(null)} />
                             </Suspense>}
                             <div className="relative grid min-h-[360px] pb-20">

@@ -2,11 +2,12 @@ import { createHash } from 'node:crypto';
 import { competitionName, legacyCompetitionName, PINYIN_NAMING, platformNames } from '../utils/competitionStudentAccounts.js';
 import pool from '../config/db.js';
 import { cleanLook } from '../../src/constants/simulationLook.js';
-import { assertCompetitionAccess } from '../utils/accessControl.js';
+import { assertCompetitionAccess, readAccessibleCompetitionIds } from '../utils/accessControl.js';
 import { createRequestDeadline } from '../utils/requestDeadline.js';
 import { withD1Lock } from '../utils/d1Lock.js';
 import { executePlatformCompetitionEntry, preflightPlatformJump, preparePlatformCompetition } from '../utils/platformJumpDispatcher.js';
-import { isSuperAdmin } from '../utils/roleAccess.js';
+import { raceInviteScope } from '../utils/classAccess.js';
+import { canOrganiseRaces, isSuperAdmin } from '../utils/roleAccess.js';
 import { competitionSsoSelector } from './competitionSsoSelection.js';
 import {
     CARD_FIELDS, CONFIG_JOIN, currentBinding, describePreparationFailure, eventContext, isolatedStudentName,
@@ -17,29 +18,31 @@ function check(condition, message, status = 400) {
     if (!condition) throw Object.assign(new Error(message), { status });
 }
 
-function admin(user) {
-    check(isSuperAdmin(user), '仅超级管理员可管理模拟比赛', 403);
+function organiser(user) {
+    check(canOrganiseRaces(user), '仅管理员可管理模拟比赛', 403);
 }
 
 export async function findPlayers(user, query) {
-    admin(user);
+    organiser(user);
     check(typeof query === 'string' && query.length <= 100, '搜索内容过长');
-    const [players] = await pool.query(`SELECT id, username, role FROM users
-        WHERE id <> ? AND is_disabled = 0 AND instr(lower(username), lower(?)) > 0
-        ORDER BY username COLLATE NOCASE, id LIMIT 50`, [user.id, query.trim()]);
+    const scope = raceInviteScope(user);
+    const [players] = await pool.query(`SELECT u.id, u.username, u.role FROM users u
+        WHERE u.id <> ? AND u.is_disabled = 0 AND ${scope.sql} AND instr(lower(u.username), lower(?)) > 0
+        ORDER BY u.username COLLATE NOCASE, u.id LIMIT 50`, [user.id, ...scope.params, query.trim()]);
     return { players };
 }
 
 // Bulk invitation: exact usernames pasted by the organiser, with the same filters as the search.
 export async function lookupPlayers(user, input) {
-    admin(user);
+    organiser(user);
     const names = input?.usernames;
     check(Array.isArray(names) && names.length && names.length <= 100
         && names.every(n => typeof n === 'string' && n.trim() && n.length <= 100), '请粘贴 1 至 100 个用户名');
     const wanted = [...new Map(names.map(n => [n.trim().toLowerCase(), n.trim()])).values()];
-    const [players] = await pool.query(`SELECT id, username, role FROM users
-        WHERE id <> ? AND is_disabled = 0 AND lower(username) IN (SELECT lower(value) FROM json_each(?))
-        ORDER BY username COLLATE NOCASE, id`, [user.id, JSON.stringify(wanted)]);
+    const scope = raceInviteScope(user);
+    const [players] = await pool.query(`SELECT u.id, u.username, u.role FROM users u
+        WHERE u.id <> ? AND u.is_disabled = 0 AND ${scope.sql} AND lower(u.username) IN (SELECT lower(value) FROM json_each(?))
+        ORDER BY u.username COLLATE NOCASE, u.id`, [user.id, ...scope.params, JSON.stringify(wanted)]);
     const found = new Set(players.map(p => p.username.toLowerCase()));
     return { players, missing: wanted.filter(n => !found.has(n.toLowerCase())) };
 }
@@ -52,21 +55,28 @@ async function arrange(user, id, input) {
     check(Array.isArray(players) && players.length && players.length <= 100 && new Set(players).size === players.length
         && players.every(n => Number.isSafeInteger(n) && n > 0 && n !== user.id), '请选择 1 至 100 名其他用户');
     const roster = JSON.stringify(players);
-    const [participants] = await pool.query(`SELECT id, username FROM users WHERE is_disabled = 0
-        AND id IN (SELECT value FROM json_each(?))`, [roster]);
-    check(participants.length === players.length, '部分账号已停用或不存在，请重新选择');
+    const scope = raceInviteScope(user);
+    const [participants] = await pool.query(`SELECT u.id, u.username FROM users u WHERE u.is_disabled = 0 AND ${scope.sql}
+        AND u.id IN (SELECT value FROM json_each(?))`, [...scope.params, roster]);
+    check(participants.length === players.length, '部分账号已停用、不存在或不在可邀请范围，请重新选择');
     const keys = participants.map(p => competitionName('XS', p.username, title, id).toLowerCase());
     check(new Set(keys).size === keys.length, '部分选手的产品账号名称重复，请调整用户名');
-    const [{ rows, profiles }, agents] = await Promise.all([readCompetitionCardCatalog(), readSimulationAgentCards()]);
-    const select = competitionSsoSelector(profiles, rows);
+    const [{ rows, profiles }, agents, accessible] = await Promise.all([
+        readCompetitionCardCatalog(), readSimulationAgentCards(), readAccessibleCompetitionIds(user)
+    ]);
+    const select = competitionSsoSelector(user, profiles, rows);
     const now = Date.now();
     const seen = new Set();
     const resolved = [];
     for (const item of modules) {
         const agent = agents.find(row => row.id === item?.competitionId);
         const card = agent ?? rows.find(row => row.id === item?.competitionId);
-        check(card && !seen.has(card.id), '产品不存在或已重复选择');
+        // A card that was never granted reads like one that does not exist.
+        check(card && (!accessible || accessible.has(card.id)) && !seen.has(card.id), '产品不存在或已重复选择');
         seen.add(card.id);
+        // An administrator arranges only cards they may use themselves right now.
+        try { await assertCompetitionAccess(user, card.id); }
+        catch (error) { check(false, `「${card.title}」不可用：${error.message}`, error.status); }
         // An agent task always launches with the paasV2 profile bound to its own card.
         const selection = agent ? { mode: 'auto', profile: { id: agent.sso_config_id, method: 'paasV2' } } : select(card);
         const profile = selection?.mode === 'auto' ? selection.profile : selection?.profiles.find(x => x.id === item.ssoConfigId);
@@ -109,7 +119,7 @@ function insertModule(user, id, raceTitle, position, item) {
 }
 
 export async function createRace(user, input) {
-    admin(user);
+    organiser(user);
     const id = input?.id;
     check(isCompetitionEventId(id), '比赛编号不正确');
     const [[existing]] = await pool.query('SELECT creator_id FROM simulation_races WHERE id = ?', [id]);
@@ -128,7 +138,7 @@ export async function createRace(user, input) {
 
 // Only a race whose invitations have not gone out may change.
 async function openDraft(user, id) {
-    admin(user);
+    organiser(user);
     const [[race]] = await pool.query('SELECT id, title, published_at, closed_at FROM simulation_races WHERE id = ? AND creator_id = ?', [id, user.id]);
     check(race, '比赛不存在', 404);
     check(!race.published_at && !race.closed_at, '比赛已发出邀请或已关闭，不能再编辑', 409);
@@ -138,12 +148,13 @@ async function openDraft(user, id) {
 /** The arrangement of an unpublished race, for the editor. */
 export async function readDraft(user, id) {
     const { title } = await openDraft(user, id);
+    const scope = raceInviteScope(user);
     const [[modules], [invited]] = await Promise.all([
         pool.query(`SELECT competition_id AS competitionId, title, instructions, notes, starts_at AS startsAt, ends_at AS endsAt,
             platform_sso_config_id AS ssoConfigId, score_kind AS scoreKind, full_score AS fullScore, points, look
             FROM simulation_modules WHERE race_id = ? ORDER BY position`, [id]),
-        pool.query(`SELECT u.id, u.username, u.role, u.is_disabled AS disabled FROM simulation_invites i JOIN users u ON u.id = i.user_id
-            WHERE i.race_id = ? ORDER BY u.username COLLATE NOCASE, u.id`, [id])
+        pool.query(`SELECT u.id, u.username, u.role, u.is_disabled OR NOT COALESCE(${scope.sql}, 0) AS disabled FROM simulation_invites i JOIN users u ON u.id = i.user_id
+            WHERE i.race_id = ? ORDER BY u.username COLLATE NOCASE, u.id`, [...scope.params, id])
     ]);
     const players = invited.filter(player => !player.disabled).map(({ id: userId, username, role }) => ({ id: userId, username, role }));
     return { id, title, players, disabledPlayers: invited.filter(player => player.disabled).map(player => player.username),
@@ -210,7 +221,7 @@ function publishPrepared(id) {
 // since an uploaded icon is an image inside the row. Opening it is also what joins the
 // race: an invited player needs no separate acceptance and may wait there for the start.
 export async function listRaces(user, manage, arena = '') {
-    if (manage) admin(user);
+    if (manage) organiser(user);
     else if (arena) await joinRace(user, arena);
     const now = Date.now();
     const [rows] = await pool.query(`SELECT r.id AS raceId, r.title AS raceTitle, r.published_at AS publishedAt,
@@ -259,7 +270,7 @@ export async function acceptRace(user, id) {
 }
 
 export async function closeRace(user, id) {
-    admin(user);
+    organiser(user);
     const [result] = await pool.query('UPDATE simulation_races SET closed_at = ? WHERE creator_id = ? AND id = ? AND closed_at IS NULL',
         [Date.now(), user.id, id]);
     check(result.affectedRows, '比赛已关闭或不存在', 404);
@@ -267,7 +278,7 @@ export async function closeRace(user, id) {
 }
 
 export async function setScoresHidden(user, id, hidden) {
-    admin(user);
+    organiser(user);
     check(typeof hidden === 'boolean', '成绩可见设置不正确');
     const [result] = await pool.query('UPDATE simulation_races SET scores_hidden = ? WHERE creator_id = ? AND id = ?',
         [Number(hidden), user.id, id]);
@@ -312,17 +323,21 @@ export async function moduleRow(id, { includeClosed = false } = {}) {
 
 // Prepare independently so a failed provider never forces another module to be rebuilt.
 export async function prepareModule(user, id, signal) {
-    admin(user);
+    organiser(user);
     check(isCompetitionEventId(id), '模块编号不正确');
     return withD1Lock('simulation:' + id, async () => {
         const row = await moduleRow(id);
         check(row.creator_id === user.id, '仅发起人可准备模块', 403);
         if (row.ready_at) return { success: true };
+        // A retry must not create platform classes on a card the administrator no longer holds.
+        await assertCompetitionAccess(user, row.competition_id);
         const started = Date.now();
         check(started < row.ends_at, '模块已结束，请重新安排比赛', 409);
-        const [players] = await pool.query(`SELECT u.id, i.platform_username FROM simulation_invites i JOIN users u ON u.id = i.user_id
-            WHERE i.race_id = ? ORDER BY u.id`, [row.race_id]);
+        const scope = raceInviteScope(user);
+        const [players] = await pool.query(`SELECT u.id, i.platform_username, ${scope.sql} AS invitable FROM simulation_invites i
+            JOIN users u ON u.id = i.user_id WHERE i.race_id = ? ORDER BY u.id`, [...scope.params, row.race_id]);
         check(players.length, '没有可用的参赛账号', 409);
+        check(players.every(player => player.invitable), '部分选手已不在可邀请范围，请编辑比赛并重新选择选手', 409);
         const context = { ...eventContext(row, 'teacher', row.starts_at, row.ends_at), userId: user.id,
             studentList: players.map(player => simulationStudent(row, player.id, player.platform_username)) };
         const { effectiveConfig, dependencies } = await resolveEventPlatform(row, context);
@@ -352,6 +367,15 @@ export async function prepareModule(user, id, signal) {
     }, { signal, leaseMs: 120000, waitMs: 3000 });
 }
 
+// Players use a card through its organiser, so a race stops with the organiser's own right to that card.
+async function assertOrganiserAccess(creatorId, competitionId) {
+    const [[creator]] = await pool.query('SELECT id, role, is_disabled FROM users WHERE id = ?', [creatorId]);
+    if (isSuperAdmin(creator)) return;
+    check(canOrganiseRaces(creator) && !creator.is_disabled, '本场比赛的发起人已无管理权限', 403);
+    try { await assertCompetitionAccess(creator, competitionId); }
+    catch (error) { check(false, `发起人已不能使用该产品：${error.message}`, 403); }
+}
+
 export async function launchSimulation(user, id, competitionId, { onStage, signal, dashboard }) {
     const read = async () => {
         const row = await moduleRow(id);
@@ -361,6 +385,7 @@ export async function launchSimulation(user, id, competitionId, { onStage, signa
         const [[invite]] = await pool.query(`SELECT i.accepted_at, i.platform_username FROM simulation_invites i JOIN users u ON u.id = i.user_id
             WHERE i.race_id = ? AND i.user_id = ? AND u.is_disabled = 0`, [row.race_id, user.id]);
         check(invite?.accepted_at, '请从比赛页面进入模块', 403);
+        await assertOrganiserAccess(row.creator_id, competitionId);
         await assertCompetitionAccess(user, competitionId, { acceptedSimulation: true });
         return { ...row, platform_student_name: simulationStudent(row, user.id, invite.platform_username) };
     };

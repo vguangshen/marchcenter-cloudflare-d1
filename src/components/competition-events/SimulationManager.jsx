@@ -153,7 +153,7 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
         const controller = new AbortController();
         const opts = { signal: controller.signal, retry: 0 };
         const fail = e => { if (!controller.signal.aborted) setError(e.message); };
-        api.get('/competition-events/cards?simulation=1', opts).then(r => {
+        api.get('/competition-events/cards', opts).then(r => {
             if (!controller.signal.aborted) setCards(r.cards);
         }).catch(e => { if (!controller.signal.aborted) setCards([]); fail(e); });
         api.get(manageUrl, opts).then(r => {
@@ -251,7 +251,7 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
         if (arranging && editing?.id === race.id) return navigate(0);
         await run(async () => {
             const [draft, fresh] = await Promise.all([api.get(root + '/' + race.id + '/draft', { retry: 0 }),
-                api.get('/competition-events/cards?simulation=1', { retry: 0 })]);
+                api.get('/competition-events/cards', { retry: 0 })]);
             const known = new Map(fresh.cards.map(card => [card.id, card]));
             const gone = draft.modules.filter(m => !known.has(m.competitionId)).map(m => m.title);
             navigate(0);
@@ -267,7 +267,7 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
                 return { ...m, scoreKind, card, start: localTime(startsAt), end: localTime(endsAt), look: look || undefined, ssoConfigId: offered ? ssoConfigId : undefined };
             }));
             setMessage([gone.length && '以下模块的产品已不可用，未载入：' + gone.join('、'),
-                draft.disabledPlayers.length && '以下账号已停用，未载入：' + draft.disabledPlayers.join('、')].filter(Boolean).join('。'));
+                draft.disabledPlayers.length && '以下账号已停用或不在可邀请范围，未载入：' + draft.disabledPlayers.join('、')].filter(Boolean).join('。'));
         }, '正在读取比赛编排…');
     }
     async function discard() {

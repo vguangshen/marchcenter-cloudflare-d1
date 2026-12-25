@@ -1,6 +1,7 @@
 import pool from '../config/db.js';
 import { ACCOUNT_CAPABLE_METHODS } from '../utils/competitionMaintenance.js';
 import { validateConfirmedOfficialBaseUrl } from '../utils/officialCompat/officialJumpConfig.js';
+import { isSuperAdmin } from '../utils/roleAccess.js';
 
 export async function readCompetitionSsoProfiles() {
     const [rows] = await pool.query(`
@@ -42,10 +43,11 @@ function cardLaunchProfile(card, bound, newestByMethod) {
 }
 
 /**
- * Only a super administrator, who may bind any card to a method in the
- * system's card editor, chooses race modules.
+ * An ordinary administrator can reuse an existing association but cannot
+ * introduce a new destination for credentials. A super administrator already
+ * has the authority to bind the card to a method in the system's card editor.
  */
-export function competitionSsoSelector(profiles, cards) {
+export function competitionSsoSelector(user, profiles, cards) {
     const byId = new Map(profiles.map(profile => [profile.id, profile]));
     const profilesByTarget = new Map();
     const approve = (url, profile) => {
@@ -70,12 +72,15 @@ export function competitionSsoSelector(profiles, cards) {
             return profile && matchesTransport(profile) ? { mode: 'auto', profile: profileDto(profile) } : null;
         }
 
+        // An administrator's plain link must not lead platform credentials to its address.
+        if (card.card_created_by && !isSuperAdmin(user)) return null;
+
         // Unbound cards have no ordinary free-login entry, so the race pins
         // an already approved profile for this exact platform address.
         const candidates = profiles.filter(profile => matchesTransport(profile)
             && profilesByTarget.get(target)?.has(profile.id));
         if (candidates.length === 1) return { mode: 'auto', profile: profileDto(candidates[0]) };
-        const options = candidates.length
+        const options = candidates.length || !isSuperAdmin(user)
             ? candidates : profiles.filter(matchesTransport);
         return options.length ? { mode: 'manual', profiles: options.map(profileDto) } : null;
     };

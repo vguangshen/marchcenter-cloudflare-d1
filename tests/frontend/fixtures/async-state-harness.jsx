@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import Root from '../../../src/Root.jsx';
 import AgentTaskCard from '../../../src/components/cards/AgentTaskCard.jsx';
@@ -12,6 +12,7 @@ import UserManager from '../../../src/components/views/settings/UserManager.jsx'
 import { useAgentTaskResults } from '../../../src/hooks/useAgentTaskResults.js';
 import { useAuthSession } from '../../../src/hooks/useAuthSession.js';
 import { useCompetitionActions } from '../../../src/hooks/useCompetitionActions.js';
+import { useModalSizeTransition } from '../../../src/hooks/useModalSizeTransition.js';
 import { getBrandImageCenterOffset } from '../../../src/utils/brandImageAlignment.js';
 import { prepareLogoDataUrl } from '../../../src/utils/logoUpload.js';
 
@@ -65,7 +66,7 @@ window.__maxCoverRequests = 0;
 window.__agentResult = mode === 'agent-modules' ? { status: 'completed', score: 86.5 } : null;
 window.__failRefresh = scenario.get('rejectRefresh') === '1';
 window.__profileUser = {
-    id: 7, username: 'fixture-user', role: mode === 'maintenance' || scenario.has('directory') ? 'super_admin' : incomingGifts ? 'teacher' : 'student',
+    id: 7, username: 'fixture-user', role: scenario.get('role') || (mode === 'maintenance' || scenario.has('directory') ? 'super_admin' : incomingGifts ? 'teacher' : 'student'),
     avatarDataUrl: avatar,
     // remind=1: an administrator-created account inside its 7-day reminder
     // period, without an email. mustChange=1: the period has already ended.
@@ -356,6 +357,17 @@ function UserDirectoryFixture() {
     return <UserManager users={[teacher]} currentUser={{ id: 800, role: 'admin' }} total={53}
         listRevision={revision} onToggleStatus={() => setRevision(value => value + 1)} />;
 }
+function PaneHeightFixture() {
+    const [tall, setTall] = useState(true);
+    const dialog = useRef(null);
+    const content = useRef(null);
+    useModalSizeTransition(dialog, content);
+    return <div role="dialog" ref={dialog} style={{ width: 300, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+        <button type="button" onClick={() => setTall(value => !value)}>切换</button>
+        <div style={{ flex: '1 1 auto', minHeight: 0, overflow: 'hidden' }}><div ref={content} style={{ height: tall ? 400 : 100 }} /></div>
+        <footer>底部</footer>
+    </div>;
+}
 function WindowMotionFixture() {
     const [open, setOpen] = useState(false);
     return (
@@ -388,7 +400,7 @@ function AiSettingsFixture() {
 const fixtures = {
     profile: ProfileFixture, platform: PlatformFixture, auth: AuthFixture,
     'agent-score': AgentScoreFixture, 'user-directory': UserDirectoryFixture,
-    'window-motion': WindowMotionFixture, 'gift-editor': GiftEditorFixture,
+    'window-motion': WindowMotionFixture, 'pane-height': PaneHeightFixture, 'gift-editor': GiftEditorFixture,
     'add-user': AddUserFixture, 'ai-settings': AiSettingsFixture
 };
 // Root, like main.jsx: the workbench, or the race arena page at /race/<id>.

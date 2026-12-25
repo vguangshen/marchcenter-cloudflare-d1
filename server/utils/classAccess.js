@@ -11,6 +11,14 @@ import { normalizeRole, ROLES } from './roleAccess.js';
  */
 export const GROUP_OWNER_SQL = '(SELECT owner_class.created_by FROM classes owner_class WHERE owner_class.id = u.class_id)';
 
+// Teachers and students (alias `u`) whose group belongs to administrator `?`.
+export const IN_ADMIN_GROUP_SQL = "(u.role IN ('teacher', 'student') AND u.class_id IN (SELECT id FROM classes WHERE created_by = ?))";
+
+/** Accounts (alias `u`) an organiser may invite to a race: an administrator only its own group. */
+export function raceInviteScope(user) {
+    return normalizeRole(user.role) === ROLES.SUPER_ADMIN ? { sql: '1', params: [] } : { sql: IN_ADMIN_GROUP_SQL, params: [user.id] };
+}
+
 /**
  * Whether `actor` may see or manage `target` beyond the role hierarchy:
  * a teacher only its own students, an administrator only the teachers it

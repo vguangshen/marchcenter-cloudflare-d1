@@ -51,7 +51,7 @@ test('an administrator makes and manages only their own cards and reuses only gr
         assert.deepEqual((await h.rows('SELECT title, url FROM competitions WHERE created_by = 20 ORDER BY id')), [
             { title: '校内赛二', url: 'https://example.invalid/b' }, { title: '改名', url: 'http://localhost:9289/DS50108' }]);
 
-        // A plain link to a platform address opens no free login, whoever launches it.
+        // A plain link to a platform address opens no free login, whether launched or used in a race.
         const [{ url: hiddenUrl }] = await h.rows('SELECT url FROM competitions WHERE id = ?', hidden);
         const bait = (await create({ title: '平台地址', url: hiddenUrl })).data.id;
         assert.notEqual((await h.api('/api/sso/execute', { headers: admin, body: { competitionId: bait, method: 'java', configId } })).status, 200);

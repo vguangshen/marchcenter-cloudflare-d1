@@ -80,6 +80,59 @@ after(async () => {
     await new Promise(resolve => server?.close(resolve));
 });
 
+test('a dialog resizes from its current height, also when its pane changes back halfway', async () => {
+    const page = await browser.newPage({ reducedMotion: 'no-preference' });
+    try {
+        await page.goto(origin + '/?mode=pane-height');
+        const dialog = page.getByRole('dialog');
+        await dialog.waitFor();
+        const sizes = await dialog.evaluate(async element => {
+            const frame = () => new Promise(requestAnimationFrame);
+            async function nextAnimation(previous) {
+                const end = performance.now() + 1500;
+                while (performance.now() < end) {
+                    await frame();
+                    const animation = element.getAnimations().find(item => item !== previous);
+                    if (animation) return animation;
+                }
+                throw new Error('Dialog did not start a height animation');
+            }
+            await frame();
+            await frame();
+            const initial = element.offsetHeight;
+            element.querySelector('button').click();
+            const shrink = await nextAnimation();
+            shrink.pause();
+            shrink.currentTime = 100;
+            const mid = element.offsetHeight;
+            const target = Number.parseFloat(shrink.effect.getKeyframes()[1].height);
+            element.querySelector('button').click();
+            const grow = await nextAnimation(shrink);
+            grow.pause();
+            grow.currentTime = 0;
+            const reversed = element.offsetHeight;
+            grow.finish();
+            return { initial, mid, target, reversed, final: element.offsetHeight };
+        });
+        assert.ok(sizes.mid < sizes.initial && sizes.mid > sizes.target, JSON.stringify(sizes));
+        assert.ok(Math.abs(sizes.reversed - sizes.mid) <= 2, JSON.stringify(sizes));
+        assert.equal(sizes.final, sizes.initial);
+    } finally { await page.close(); }
+});
+
+test('simulation: an administrator opens the race manager from the system tools', async () => {
+    const page = await browser.newPage({ viewport: { width: 1250, height: 820 } });
+    page.setDefaultTimeout(5000);
+    try {
+        await page.goto(origin + '/?mode=app&simulationTest=1&role=admin');
+        const tools = page.getByRole('button', { name: '系统工具', exact: true });
+        await tools.press('ArrowDown');
+        assert.equal(await page.getByRole('button', { name: '开启竞赛' }).count(), 0);
+        await page.getByRole('button', { name: '模拟比赛', exact: true }).click();
+        await page.locator('.sim').getByPlaceholder(/电子商务综合/).waitFor();
+    } finally { await page.close(); }
+});
+
 test('window motion releases keyboard focus when closing and skips delayed removal with reduced motion', async () => {
     for (const reducedMotion of ['no-preference', 'reduce']) {
         const page = await browser.newPage({ reducedMotion });
@@ -1903,7 +1956,7 @@ test('simulation: system tools assembles an agent task and two products, prepare
                 ssoSelection: { mode: 'auto', profile } });
             let race;
             window.__simulationApi = (method, url, body) => {
-                if (url.includes('/cards?simulation=1')) return { cards };
+                if (url.includes('/cards')) return { cards };
                 if (url.includes('/players?')) return { players: [{ id: 3, username: '选手甲', role: 'student' }, {id:4,username:'评委乙',role:'teacher'}] };
                 if (url.endsWith('/scores')) return { modules: race.modules, title: race.title, manager:true, rows:[], invitees:['选手甲'] };
                 if (url.endsWith('/judges')) { window.panel = body; return { success:true }; }
@@ -2008,7 +2061,7 @@ test('simulation: an unpublished race goes back to the editor with all its conte
                 modules: window.draft.modules.map((m, i) => ({ ...m, id: 'm' + i })) };
             const open = { ...race, id: 'r2', title: '已发布', publishedAt: 1 };
             window.__simulationApi = (method, url, body) => {
-                if (url.includes('/cards?simulation=1')) return { cards };
+                if (url.includes('/cards')) return { cards };
                 if (url.endsWith('/draft')) return window.draft;
                 if (method === 'PUT') { window.saved = { url, body }; Object.assign(race, { title: body.title, modules: body.modules.map((m, i) => ({ ...m, id: 'n' + i })) }); return { id: 'r1' }; }
                 if (url.endsWith('/prepare')) throw new Error('产品配置已变更');
@@ -2027,7 +2080,7 @@ test('simulation: an unpublished race goes back to the editor with all its conte
         await record.waitFor();
         assert.equal(await modal.getByRole('button', { name: '编辑', exact: true }).count(), 1, 'a published race has no edit button');
         await record.getByRole('button', { name: '编辑', exact: true }).click();
-        await modal.getByText(/未载入：已删产品。以下账号已停用，未载入：停用乙/).waitFor();
+        await modal.getByText(/未载入：已删产品。以下账号已停用或不在可邀请范围，未载入：停用乙/).waitFor();
         const name = modal.getByPlaceholder(/电子商务综合/);
         assert.equal(await name.inputValue(), '省赛模拟');
         const items = modal.locator('.sim-module');
@@ -2133,7 +2186,7 @@ test('simulation: the organiser styles module cards with a live preview, and the
         await page.addInitScript(() => {
             const cards = ['网络营销', '数据分析'].map((title, i) => ({ id: i + 1, title, category: '实训', ssoSelection: { mode: 'auto' } }));
             window.__simulationApi = (method, url, body) => {
-                if (url.includes('/cards?simulation=1')) return { cards };
+                if (url.includes('/cards')) return { cards };
                 if (url.includes('/players?')) return { players: [{ id: 3, username: '选手甲', role: 'student' }] };
                 if (method === 'POST') { sessionStorage.setItem('race', JSON.stringify(body)); throw new Error('stop'); }
                 const saved = JSON.parse(sessionStorage.getItem('race') || 'null');
@@ -2216,7 +2269,7 @@ test('simulation: each module takes an original brief, which stays editable and 
         await page.addInitScript(() => {
             window.__confirmAnswer = true;
             const cards = ['网店运营', '数字营销推广'].map((title, i) => ({ id: i+1, title, category: '电商', ssoSelection: { mode: 'auto' } }));
-            window.__simulationApi = (_method, url) => url.includes('/cards?simulation=1') ? { cards } : { serverNow: Date.now(), races: [] };
+            window.__simulationApi = (_method, url) => url.includes('/cards') ? { cards } : { serverNow: Date.now(), races: [] };
         });
         await page.goto(origin + '/?mode=maintenance&simulationTest=1');
         await page.addStyleTag({ path: path.resolve('src/components/competition-events/simulation.css') });
@@ -2344,7 +2397,7 @@ test('simulation: the organiser hides results from students, whose arena then ha
                     race.scoresHidden = body.hidden;
                     sessionStorage.setItem('fixture-hidden', body.hidden ? '1' : '0');
                 }
-                if (url.includes('/cards?simulation=1')) return { cards: [] };
+                if (url.includes('/cards')) return { cards: [] };
                 return { races: [structuredClone(race)], serverNow: Date.now() };
             };
         });
@@ -2736,7 +2789,7 @@ test('simulation: organiser selects all search results and bulk adds pasted user
             const cards = ['网店运营', '数字营销推广'].map((title, i) => ({ id: i + 1, title, category: '电商', ssoSelection: { mode: 'auto' } }));
             const players = Array.from({ length: 120 }, (_, i) => ({ id: 100 + i, username: 'stu' + (100 + i), role: 'student' }));
             window.__simulationApi = (method, url, body) => {
-                if (url.includes('/cards?simulation=1')) return { cards };
+                if (url.includes('/cards')) return { cards };
                 if (url.includes('/players?')) {
                     const q = decodeURIComponent(url.split('q=')[1] || '');
                     return { players: players.filter(p => p.username.includes(q)) };
@@ -2764,7 +2817,7 @@ test('simulation: organiser selects all search results and bulk adds pasted user
         await modal.getByText('批量粘贴用户名', { exact: true }).click();
         await modal.getByLabel('批量粘贴用户名').fill('stu101\nstu102, stu110，ghost01  ghost01');
         await modal.getByRole('button', { name: '按用户名添加' }).click();
-        await modal.getByText('已添加 2 人；未找到或已停用 1 个：ghost01').waitFor();
+        await modal.getByText('已添加 2 人；未找到或不能邀请 1 个：ghost01').waitFor();
         assert.deepEqual(await page.evaluate(() => window.lookup.usernames), ['stu101', 'stu102', 'stu110', 'ghost01']);
         assert.equal(await modal.getByLabel('批量粘贴用户名').inputValue(), 'ghost01');
         await modal.getByText('发布并邀请 12 人').waitFor();
@@ -2789,7 +2842,7 @@ test('simulation: organiser selects all search results and bulk adds pasted user
         await modal.locator('.sim-tags').getByRole('button', { name: '移除 stu110' }).click();
         await modal.getByLabel('批量粘贴用户名').fill('stu200 stu201 ghost02');
         await modal.getByRole('button', { name: '按用户名添加' }).click();
-        await modal.getByText('已添加 1 人；1 人超出 100 人上限未添加：stu201；未找到或已停用 1 个：ghost02').waitFor();
+        await modal.getByText('已添加 1 人；1 人超出 100 人上限未添加：stu201；未找到或不能邀请 1 个：ghost02').waitFor();
         assert.equal(await modal.getByLabel('批量粘贴用户名').inputValue(), 'stu201\nghost02');
         await modal.getByText('发布并邀请 100 人').waitFor();
     } finally { await page.close(); }
@@ -2835,7 +2888,7 @@ test('simulation: two 50-point products with a Beijing start earlier today can c
         await page.addInitScript(() => {
             const cards = ['网店运营', '数字营销推广'].map((title, i) => ({ id: i+1, title, category: '电商', ssoSelection: { mode: 'auto' } }));
             window.__simulationApi = (_method, url) => {
-                if (url.includes('/cards?simulation=1')) return { cards };
+                if (url.includes('/cards')) return { cards };
                 if (url.includes('/players?')) return { players: [{id:3, username:'测试选手',role:'student'}] };
                 return { serverNow:Date.now(), races:[] };
             };

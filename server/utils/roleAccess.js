@@ -21,6 +21,11 @@ export function isSuperAdmin(user) {
     return normalizeRole(user?.role) === ROLES.SUPER_ADMIN;
 }
 
+/** Administrators and super administrators organise simulated races. */
+export function canOrganiseRaces(user) {
+    return ROLE_RANK[normalizeRole(user?.role)] >= ROLE_RANK[ROLES.ADMIN];
+}
+
 export function canManageUsers(user) {
     return ROLE_RANK[normalizeRole(user?.role)] >= ROLE_RANK[ROLES.TEACHER];
 }

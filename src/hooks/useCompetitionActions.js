@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { isItmcOfficial } from '../utils/cardPreparation';
 import { api } from '../utils/api';
 import { confirmAction, notify } from '../utils/uiFeedback';
-import { renderLaunchWindow, renderSpinnerWindow, submitLaunchForm } from '../utils/launchWindow';
+import { renderLaunchWindow, submitLaunchForm } from '../utils/launchWindow';
 import { SSO_LAUNCH_TIMEOUT_MS, SSO_REPAIR_TIMEOUT_MS, SSO_RESPONSE_GRACE_MS } from '../constants/ssoTiming.js';
 
 const EMPTY_PANEL = Object.freeze({
@@ -254,9 +254,8 @@ export function useCompetitionActions({
         }));
     };
 
-    const handleOpenCompetition = async (link, loginRole = 'student', studentTarget = null, { scoreDetails = false, competitionEventId = null } = {}) => {
+    const handleOpenCompetition = async (link, loginRole = 'student', studentTarget = null, { scoreDetails = false } = {}) => {
         if (!token) {
-            if (competitionEventId) return false;
             setCreatePanel({
                 visible: true, step: 0, title: link.title, message: '',
                 error: '请先登录后再进入系统', linkId: link.id
@@ -266,14 +265,14 @@ export function useCompetitionActions({
         const studentIndex = loginRole === 'expert'
             ? Number(studentTarget?.studentIndex ?? studentTarget?.rosterIndex ?? studentTarget ?? 1)
             : studentTarget;
-        const requestKey = competitionEventId || `${link.id}:${loginRole}:${studentIndex || ''}`;
+        const requestKey = `${link.id}:${loginRole}:${studentIndex || ''}`;
         if (openingCompetitionRef.current.has(requestKey)) return;
         openingCompetitionRef.current.add(requestKey);
         setOpeningCompetitionKeys(previous => new Set(previous).add(requestKey));
         let launchWindow = null;
         let launchController;
         let windowMonitor;
-        const ordinary = !competitionEventId && !scoreDetails && loginRole !== 'expert' && link.ssoMethod !== 'paasV2';
+        const ordinary = !scoreDetails && loginRole !== 'expert' && link.ssoMethod !== 'paasV2';
         const clickOnly = ordinary && isItmcOfficial(link) && link.ssoMethod !== 'direct'
             && Boolean(link.ssoMethod || link.ssoConfigId);
         const showPanel = clickOnly || (ordinary && preparation?.needsProgress(link, loginRole, studentIndex));
@@ -282,8 +281,7 @@ export function useCompetitionActions({
             if (!opened) throw new Error('浏览器阻止了新窗口，请允许本站打开弹窗后重试');
             try { opened.opener = null; } catch { /* best effort */ }
             try {
-                if (competitionEventId) renderSpinnerWindow(opened, link.title || '正在进入');
-                else if (!ordinary) renderLaunchWindow(opened, {
+                if (!ordinary) renderLaunchWindow(opened, {
                     title: scoreDetails ? '正在打开得分详情' : loginRole === 'expert' ? '正在进入评委端' : '正在进入竞赛平台',
                     message: scoreDetails ? '正在确认大渔工坊的任务状态…' : loginRole === 'expert'
                         ? '正在绑定所选学生并获取评委票据…'
@@ -329,7 +327,7 @@ export function useCompetitionActions({
                 void markAsExecuted(link.id);
                 return;
             }
-            if (competitionEventId || link.ssoMethod || link.ssoConfigId) {
+            if (link.ssoMethod || link.ssoConfigId) {
                 const isAdditionalStudent = Number.isInteger(Number(studentIndex)) && Number(studentIndex) > 1;
                 launchController = new AbortController();
                 if (showPanel) {
@@ -369,7 +367,7 @@ export function useCompetitionActions({
                 }
                 const data = await api.stream('/sso/execute/stream', {
                     method: 'POST',
-                    body: JSON.stringify(competitionEventId ? { competitionId: link.id, competitionEventId } : {
+                    body: JSON.stringify({
                         competitionId: link.id,
                         ...readiness,
                         method: link.ssoMethod || null,
@@ -389,15 +387,10 @@ export function useCompetitionActions({
                 window.clearInterval(windowMonitor);
                 if (launchController.signal.aborted || localStorage.getItem('authToken') !== token) {
                     launchWindow?.close();
-                    if (!competitionEventId) clearCreatePanel();
+                    clearCreatePanel();
                     return;
                 }
                 if (!data?.success || (!data.redirectUrl && !data.postForm)) throw new Error('平台接口未返回有效的登录地址');
-                if (competitionEventId) {
-                    if (data.postForm) submitPostForm(launchWindow, data.postForm);
-                    else navigateLaunchWindow(launchWindow, data.redirectUrl);
-                    return true;
-                }
                 if (showPanel) {
                     // Keep the workbench in view while the remote checks run.
                     // Browsers may block a new tab after a long async request.
@@ -467,12 +460,8 @@ export function useCompetitionActions({
                 try { launchWindow.close(); } catch { /* already closed */ }
             }
             if (launchController?.signal.aborted) {
-                if (!competitionEventId) clearCreatePanel();
+                clearCreatePanel();
                 return;
-            }
-            if (competitionEventId) {
-                if (localStorage.getItem('authToken') === token) notify(error.message || '进入模块失败，请重试', 'error');
-                return false;
             }
             if (showPanel) {
                 if (localStorage.getItem('authToken') === token) {

@@ -1,5 +1,6 @@
 import pool from '../config/db.js';
-import { isSuperAdmin } from '../utils/roleAccess.js';
+import { raceInviteScope } from '../utils/classAccess.js';
+import { canOrganiseRaces } from '../utils/roleAccess.js';
 import { withD1Lock } from '../utils/d1Lock.js';
 
 function check(condition, status, message) {
@@ -7,7 +8,7 @@ function check(condition, status, message) {
 }
 
 export async function assignJudges(user, id, input) {
-    check(isSuperAdmin(user), 403, '仅发起人可邀请评委');
+    check(canOrganiseRaces(user), 403, '仅发起人可邀请评委');
     const ids = input?.judges;
     check(Array.isArray(ids) && ids.length <= 10 && new Set(ids).size === ids.length
         && ids.every(n => Number.isSafeInteger(n) && n > 0 && n !== user.id), 400, '请选择最多 10 名其他用户');
@@ -20,16 +21,16 @@ export async function assignJudges(user, id, input) {
         const archived = submitted.filter(j => j.user_id == null).length;
         check(!submitted.length || (ids.length + archived === existing.length && submitted.every(j => j.user_id == null || ids.includes(j.user_id))),
             409, '已有评委提交，仅可等额替换未提交的评委');
-        const [users] = await pool.query(`SELECT id FROM users WHERE id IN (SELECT value FROM json_each(?))
-            AND is_disabled=0 AND id NOT IN (SELECT user_id FROM simulation_invites WHERE race_id=?)`,
-        [JSON.stringify(ids), module.id]);
-        check(users.length === ids.length, 400, '不能邀请本场选手、停用或不存在的账号');
+        // Only new judges are checked: one who submitted must stay, wherever their account is now.
+        const added = ids.filter(uid => !existing.some(j => j.user_id === uid));
+        const scope = raceInviteScope(user);
+        const [users] = await pool.query(`SELECT u.id FROM users u WHERE u.id IN (SELECT value FROM json_each(?))
+            AND u.is_disabled=0 AND ${scope.sql} AND u.id NOT IN (SELECT user_id FROM simulation_invites WHERE race_id=?)`,
+        [JSON.stringify(added), ...scope.params, module.id]);
+        check(users.length === added.length, 400, '不能邀请本场选手，或停用、不存在、不在可邀请范围的账号');
         const changes = existing.filter(j => !j.submitted_at && !ids.includes(j.user_id)).map(j => ['DELETE FROM simulation_judges WHERE id=?', [j.id]]);
-        for (const uid of ids) {
-            if (!existing.some(j => j.user_id === uid)) changes.push([
-                'INSERT INTO simulation_judges(id,module_id,user_id,invited_at) VALUES(?,?,?,?)',
-                [crypto.randomUUID(), id, uid, Date.now()]]);
-        }
+        for (const uid of added) changes.push(['INSERT INTO simulation_judges(id,module_id,user_id,invited_at) VALUES(?,?,?,?)',
+            [crypto.randomUUID(), id, uid, Date.now()]]);
         if (changes.length) await pool.batch(changes);
         return { success: true };
     }, { leaseMs: 15000, waitMs: 1000 });

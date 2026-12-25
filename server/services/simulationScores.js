@@ -1,6 +1,6 @@
 import { applyJudging } from './simulationJudges.js';
 import pool from '../config/db.js';
-import { isSuperAdmin } from '../utils/roleAccess.js';
+import { canOrganiseRaces } from '../utils/roleAccess.js';
 import { withD1Lock } from '../utils/d1Lock.js';
 import { getRuntime } from '../config/runtime.js';
 import { createRequestDeadline } from '../utils/requestDeadline.js';
@@ -66,7 +66,7 @@ export async function scoreBoard(user, raceId) {
     const [[race]] = await pool.query(`SELECT r.id, r.title, r.closed_at, r.creator_id, r.scores_hidden, i.accepted_at
         FROM simulation_races r LEFT JOIN simulation_invites i ON i.race_id = r.id AND i.user_id = ?
         WHERE r.id = ? AND r.published_at IS NOT NULL`, [user.id, raceId]);
-    const manager = isSuperAdmin(user) && race?.creator_id === user.id;
+    const manager = canOrganiseRaces(user) && race?.creator_id === user.id;
     if (!manager && !race?.accepted_at) throw fail(404, '暂无可查看的成绩');
     if (!manager && race.scores_hidden) throw fail(403, '管理员暂未公开本场成绩与排名');
     const [modules] = await pool.query(`SELECT id, title, starts_at AS startsAt, ends_at AS endsAt,
@@ -177,7 +177,7 @@ async function sync(id, { owner, sweep, grading: eachMinute, signal: externalSig
 }
 
 export async function refreshScores(user, id, signal) {
-    if (!isSuperAdmin(user)) throw fail(403, '仅发起人可同步成绩');
+    if (!canOrganiseRaces(user)) throw fail(403, '仅发起人可同步成绩');
     return sync(id, { owner: user, signal });
 }
 

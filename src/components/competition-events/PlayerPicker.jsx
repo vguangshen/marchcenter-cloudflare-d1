@@ -66,7 +66,7 @@ export default function PlayerPicker({ root, selected, change, judging = false, 
     const summary = report && !report.error && ['已添加 ' + report.added + ' 人',
         report.over.length > 0 && report.over.length + ' 人超出 ' + limit + ' 人上限未添加：' + report.over.join('、'),
         report.blocked.length > 0 && '本场选手不可担任评委：' + report.blocked.join('、'),
-        report.missing.length > 0 && '未找到或已停用 ' + report.missing.length + ' 个：' + report.missing.join('、')].filter(Boolean).join('；');
+        report.missing.length > 0 && '未找到或不能邀请 ' + report.missing.length + ' 个：' + report.missing.join('、')].filter(Boolean).join('；');
     return <div className="sim-picker">
         <section className="sim-panel sim-pick-search">
             <div className="sim-pick-head"><h3><Users size={16} aria-hidden="true"/>{judging ? '邀请评委' : '邀请参赛账号'}</h3>

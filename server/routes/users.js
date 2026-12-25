@@ -6,7 +6,7 @@ import { getUserAccess, getUsersAccess } from "../utils/accessControl.js";
 import {
     assignableRoles, canManageRole, canSeeUser, normalizeRole, ROLES
 } from "../utils/roleAccess.js";
-import { canSeeUserInClass, getActorWithClass, GROUP_OWNER_SQL, isClassInAdminGroup } from "../utils/classAccess.js";
+import { canSeeUserInClass, getActorWithClass, GROUP_OWNER_SQL, IN_ADMIN_GROUP_SQL, isClassInAdminGroup } from "../utils/classAccess.js";
 import {
     ADMIN_RESET_DEFAULT_PASSWORD, PASSWORD_CHANGE_GRACE_DAYS, PASSWORD_ENFORCEMENT_CONFIG_KEY, PASSWORD_ENFORCEMENT_SQL,
     hashPassword, passwordChangeDeadline
@@ -129,8 +129,6 @@ function userPageParams(query) {
     return { page, pageSize, offset: (page - 1) * pageSize };
 }
 
-// Teachers and students whose group belongs to administrator `?`.
-const IN_ADMIN_GROUP_SQL = "(u.role IN ('teacher', 'student') AND u.class_id IN (SELECT id FROM classes WHERE created_by = ?))";
 // Teachers and students not in any administrator's group.
 const DIRECT_GROUP_SQL = `(u.role IN ('teacher', 'student') AND NOT EXISTS (
     SELECT 1 FROM classes owner_class JOIN users owner ON owner.id = owner_class.created_by
