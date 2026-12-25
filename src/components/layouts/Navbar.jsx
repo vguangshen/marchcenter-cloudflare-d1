@@ -228,10 +228,10 @@ function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, 
                                     <span className="nav-tools__icon" aria-hidden="true"><SquarePlus /></span>
                                     创建竞赛卡片
                                 </button>
-                                <button type="button" className="nav-tools__row" onClick={() => finish(onAddAgent)}>
+                                {onAddAgent && <button type="button" className="nav-tools__row" onClick={() => finish(onAddAgent)}>
                                     <span className="nav-tools__icon nav-tools__icon--agent" aria-hidden="true"><Bot /></span>
                                     创建智能体
-                                </button>
+                                </button>}
                             </div>
                         </div>}
                         {onStartCompetition && (
@@ -479,7 +479,7 @@ const Navbar = ({
 
                         {canManageUsers && (
                             <SystemToolsMenu settingsActive={activePage === 'settings'} onSettings={() => setActivePage('settings')}
-                                onExitSettings={() => setActivePage('dashboard')} canEdit={isAdmin}
+                                onExitSettings={() => setActivePage('dashboard')} canEdit={isAdmin || user?.role === 'admin'}
                                 editing={isCardEditMode} onEdit={() => setIsCardEditMode(value => !value)}
                                 onAddContest={onAdd} onAddAgent={onAddTaskApp} onStartCompetition={onStartCompetition} onSimulation={onSimulation} onOpenUsers={onOpenUsers} onImpersonate={onImpersonate} />
                         )}

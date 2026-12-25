@@ -74,6 +74,7 @@ const CompetitionEventsManager = lazy(() => import('./components/competition-eve
 const TeacherCompetitionNotice = lazy(() => import('./components/competition-events/TeacherCompetitionNotice'));
 
 const AddUserModal = lazy(() => import('./components/modals/AddUserModal'));
+const AdminCardModal = lazy(() => import('./components/modals/AdminCardModal'));
 const EditModal = lazy(() => import('./components/modals/EditModal'));
 const TaskAppModal = lazy(() => import('./components/modals/TaskAppModal'));
 const PermissionModal = lazy(() => import('./components/modals/PermissionModal'));
@@ -673,9 +674,8 @@ export default function Dashboard({ auth, site, appearance }) {
         if (!Array.isArray(links)) return [];
 
         // A card whose time is up disappears for everyone; in card edit mode
-        // the super administrator still sees it, to extend or delete it.
-        const showExpired = isAdmin && isCardEditMode;
-        const base = showExpired ? links : links.filter(link => !isCardExpired(link, dashboardNow));
+        // whoever manages it still sees it, to extend or delete it.
+        const base = links.filter(link => (isCardEditMode && (isAdmin || link.ownCard)) || !isCardExpired(link, dashboardNow));
         const keyword = String(searchTerm || '').trim().toLocaleLowerCase('zh-CN');
         if (!keyword) return base;
         return base.filter(link => {
@@ -1112,7 +1112,7 @@ export default function Dashboard({ auth, site, appearance }) {
                     activePage={previewView === 'dashboard' ? 'dashboard' : activePage} setActivePage={navigatePage}
                     siteConfig={siteConfig} searchTerm={searchTerm} setSearchTerm={setSearchTerm}
                     onAdd={() => { setEditingLink(null); setIsModalOpen(true); }}
-                    onAddTaskApp={() => { setEditingLink(null); setTaskAppSoftwareUnique(''); setPlatformToEdit(''); setTaskAppBoxAction(''); setIsTaskAppModalOpen(true); }}
+                    onAddTaskApp={!isAdmin ? undefined : () => { setEditingLink(null); setTaskAppSoftwareUnique(''); setPlatformToEdit(''); setTaskAppBoxAction(''); setIsTaskAppModalOpen(true); }}
                     immersiveMode={activeImmersive}
                     isCardEditMode={isCardEditMode}
                     setIsCardEditMode={setIsCardEditMode}
@@ -1344,7 +1344,7 @@ export default function Dashboard({ auth, site, appearance }) {
                                                                 <ContestCard
                                                                     now={dashboardNow}
                                                                     preparationState={preparationStates[link.id] || 'idle'}
-                                                                    link={link} isAdmin={isAdmin} userRole={currentUser?.role} overrideTime={link._overrideTime}
+                                                                    link={link} isAdmin={isAdmin} canEdit={isAdmin || Boolean(link.ownCard)} userRole={currentUser?.role} overrideTime={link._overrideTime}
                                                                     onEdit={(l)=>{setEditingLink(l); setIsModalOpen(true);}}
                                                                     onDelete={handleDelete}
                                                                     onAiGuide={(l)=>{setCurrentAiLink(l); setIsAiModalOpen(true);}}
@@ -1474,7 +1474,10 @@ export default function Dashboard({ auth, site, appearance }) {
                             { id: event.competitionId, title: event.title }, 'teacher', null, { competitionEventId: event.id }
                         )} />
                 )}</WindowTransition>
-                <WindowTransition>{isModalOpen && <EditModal isOpen onClose={() => setIsModalOpen(false)} onSave={handleSave} initialData={editingLink} existingCategories={competitionFieldHistory.categories} existingTitles={competitionFieldHistory.titles} ssoConfigs={ssoConfigs} authToken={token} />}</WindowTransition>
+                <WindowTransition>{isModalOpen && currentUserRole === 'admin' && <AdminCardModal onClose={() => setIsModalOpen(false)} onSave={handleSave} card={editingLink}
+                    categories={competitionFieldHistory.categories} titles={competitionFieldHistory.titles}
+                    sources={links.filter(link => link.ssoMethod && link.ssoMethod !== 'paasV2' && !link.reusesLogin)} />}</WindowTransition>
+                <WindowTransition>{isModalOpen && isAdmin && <EditModal isOpen onClose={() => setIsModalOpen(false)} onSave={handleSave} initialData={editingLink} existingCategories={competitionFieldHistory.categories} existingTitles={competitionFieldHistory.titles} ssoConfigs={ssoConfigs} authToken={token} />}</WindowTransition>
                 <WindowTransition>{isTaskAppModalOpen && <TaskAppModal isOpen onClose={() => { setIsTaskAppModalOpen(false); setPlatformToEdit(''); setTaskAppBoxAction(''); setEditingLink(null); }} agentGroups={directory.groups} initialBoxAction={taskAppBoxAction} onGroupsChange={() => directory.load()} onSave={() => fetchLinks()} onCatalogRefreshed={fetchLinks} onPlatformsChange={async () => { const platforms = await loadAgentPlatforms(); await fetchLinks({ animate: false }); return platforms; }} platforms={agentPlatforms} initialData={editingLink} initialSoftwareUnique={taskAppSoftwareUnique} initialPlatformSoftwareUnique={platformToEdit} ssoConfigs={ssoConfigs} existingLinks={links} />}</WindowTransition>
                 <WindowTransition>{isAiModalOpen && <AiGuideModal isOpen onClose={() => setIsAiModalOpen(false)} link={currentAiLink} aiConfig={aiConfig} />}</WindowTransition>
                 <WindowTransition>{isPermissionModalOpen && <PermissionModal isOpen onClose={() => setIsPermissionModalOpen(false)} user={targetUserForPermission} allLinks={links} agentPlatforms={agentPlatforms} currentPermissions={targetUserForPermission?.permissions || []} currentUserTimeRules={targetUserForPermission?.timeRules || {}} onSave={handleSavePermissions} />}</WindowTransition>

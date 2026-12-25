@@ -198,7 +198,7 @@ const updateManualPanelColumnOffsets = () => {
 
 // 🚀 ContestCard 主组件
 const ContestCard = ({
-    link, isAdmin, userRole, preparationState, onEdit, onDelete, onAiGuide, overrideTime, onOpen, createPanel, setCreatePanel, immersiveMode,
+    link, isAdmin, canEdit = isAdmin, userRole, preparationState, onEdit, onDelete, onAiGuide, overrideTime, onOpen, createPanel, setCreatePanel, immersiveMode,
     isCardEditMode, categoryArrangeEnabled = false, studentAccounts = [], expertTargets = [], onCreateStudent, isCreatingStudent, onDeleteStudent, deletingStudentKey,
     openingCompetitionKeys = new Set(), onRequestManualCredential, onOpenAdminEntry, aiGuideAvailable = false,
     onDeleteClass, onInitializeClass, onRepairAccountReadiness, onRestoreClass, classActionKey = null,
@@ -413,7 +413,7 @@ const ContestCard = ({
             if (onRestoreClass) onRestoreClass(link);
             return;
         }
-        if (isAdmin && isCardEditMode) return;
+        if (canEdit && isCardEditMode) return;
         if (isLocked && !isAdmin) return;
         if (onOpen) onOpen(link, loginRole, studentIndex);
     };
@@ -937,7 +937,7 @@ const ContestCard = ({
                 )}
 
                 {/* 管理员按钮 */}
-                {isAdmin && isCardEditMode && !isClassRemoved && (
+                {canEdit && isCardEditMode && !isClassRemoved && (
                     <div className="absolute top-2 right-2 flex gap-2 sm:gap-1 z-30 animate-in fade-in zoom-in duration-300">
                         <button type="button" onClick={(e) => { e.preventDefault(); onEdit(link); }} aria-label={`编辑「${link.title}」`} title="编辑" className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white/90 text-indigo-600 shadow-sm hover:bg-indigo-50 sm:h-7 sm:w-7"><Edit2 className="h-4 w-4 sm:h-3 sm:w-3" /></button>
                         <button type="button" onClick={(e) => { e.preventDefault(); onDelete(link.id); }} aria-label={`删除「${link.title}」`} title="删除" className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white/90 text-red-600 shadow-sm hover:bg-red-50 sm:h-7 sm:w-7"><Trash2 className="h-4 w-4 sm:h-3 sm:w-3" /></button>

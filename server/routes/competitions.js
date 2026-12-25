@@ -1,7 +1,7 @@
 import { parseAccessWindow } from '../utils/accessWindow.js';
 import express from '../compat/express.js';
 import pool from "../config/db.js";
-import { authMiddleware, adminOnly } from "../middleware/auth.js";
+import { authMiddleware, adminOnly, cardEditorOnly } from "../middleware/auth.js";
 import { assertCompetitionAccess } from "../utils/accessControl.js";
 import { decodeStoredConfig, decryptSecretValue, encryptSecretValue } from '../utils/configSecrets.js';
 import { isSuperAdmin, normalizeRole, ROLES } from '../utils/roleAccess.js';
@@ -13,6 +13,7 @@ import { describeWait, pickEstimate, scopesFromKey } from '../services/scoreWait
 import { attachCompetitionMaintenance } from '../utils/competitionMaintenance.js';
 
 import { checkable, startCardCheck } from '../services/cardChecks.js';
+import { assertOwnCard, createAdminCard, updateAdminCard } from '../services/adminCards.js';
 
 const router = express.Router();
 const busy = "sso_check_state IN ('new','testing','queued','checking','recovering','cleanup_retry','cleanup_only','retrying')";
@@ -240,7 +241,8 @@ router.get("/", authMiddleware, async (req, res) => {
         const restricted = normalizeRole(req.user.role) !== ROLES.SUPER_ADMIN;
         const query = `
                 SELECT
-                    ${restricted ? '' : 'c.sso_check_state AS ssoCheckState, c.sso_check_note AS ssoCheckNote, c.sso_check_at AS ssoCheckAt,'}
+                    ${restricted ? 'COALESCE(c.created_by = ?, 0) AS ownCard,' : 'c.sso_check_state AS ssoCheckState, c.sso_check_note AS ssoCheckNote, c.sso_check_at AS ssoCheckAt,'}
+                    c.source_competition_id IS NOT NULL AS reusesLogin,
                     c.id, c.title, c.subtitle, c.url, c.category, c.status_text AS statusText,
                     c.description, c.color, c.custom_icon AS customIcon, c.logo_background AS logoBackground, c.card_style AS cardStyle,
                     c.unlock_time AS unlockTime, c.lock_time AS lockTime, c.custom_prompt AS customPrompt,
@@ -324,7 +326,7 @@ router.get("/", authMiddleware, async (req, res) => {
                 ORDER BY c.id DESC
             `;
         const [rows] = await pool.query(query, [
-            userId, userId, userId, userId, userId,
+            ...(restricted ? [userId] : []), userId, userId, userId, userId, userId,
             ...(restricted ? [userId] : []), userId, userId, PAAS_V2_ANSWER_TYPE, userId
         ]);
         const waitingCards = [];
@@ -487,7 +489,11 @@ router.post('/batch-paas-v2', authMiddleware, adminOnly, async (req, res) => {
     }
 });
 
-router.post("/", authMiddleware, adminOnly, async (req, res) => {
+router.post("/", authMiddleware, cardEditorOnly, async (req, res) => {
+    if (!isSuperAdmin(req.user)) {
+        try { return res.json({ id: await createAdminCard(req.user, req.body || {}, cardStyleOf(req.body?.cardStyle)) }); }
+        catch (err) { return res.status(err.status || 500).json({ error: err.message }); }
+    }
     const d = { restoreOriginalPasswordBeforeSso: true, ...req.body };
     const stage = checkable(d) ? 'new' : null;
     try {
@@ -528,9 +534,13 @@ router.post("/", authMiddleware, adminOnly, async (req, res) => {
 // ==========================================
 // 🔐 更新竞赛 (Admin)
 // ==========================================
-router.put("/:id", authMiddleware, adminOnly, async (req, res) => {
+router.put("/:id", authMiddleware, cardEditorOnly, async (req, res) => {
     const d = req.body;
     try {
+        if (!isSuperAdmin(req.user)) {
+            await updateAdminCard(req.user, req.params.id, d || {}, cardStyleOf(d?.cardStyle));
+            return res.json({ id: Number(req.params.id) });
+        }
         await assertEditable([req.params.id]);
         const times = parseAccessWindow(d);
         const accountDb = accountDatabaseSelection(d);
@@ -566,18 +576,29 @@ router.put("/:id", authMiddleware, adminOnly, async (req, res) => {
             `DELETE FROM ${table} WHERE competition_id = ? AND EXISTS (SELECT 1 FROM competitions WHERE id = ? AND ${editable} AND (${changedTask}))`,
             [id, id, ...taskBinding]
         ]);
+        // Cards that reuse this login follow it to its new platform.
+        const followsLogin = `source_competition_id = ? AND (${changedPlatform}) AND EXISTS (SELECT 1 FROM competitions WHERE id = ? AND ${editable})`;
+        const following = [id, ...platformBinding, id];
+        const follow = ssoMethod && ssoMethod !== 'paasV2' ? [
+            ...['user_workflow_status', 'user_platform_account_status'].map(table => [
+                `DELETE FROM ${table} WHERE competition_id IN (SELECT id FROM competitions WHERE ${followsLogin})`, following]),
+            [`UPDATE competitions SET url = ?, sso_config_id = ?, sso_method = ?, class_type = ? WHERE ${followsLogin}`, [...platformBinding, ...following]]
+        ] : [];
         const [updated, status] = (await pool.batch([
+            ...follow,
             ...clearTaskState,
             [`DELETE FROM user_platform_account_status WHERE competition_id = ? AND EXISTS (
                 SELECT 1 FROM competitions WHERE id = ? AND ${editable} AND (${changedPlatform}))`, [id, id, ...platformBinding]],
-            [`UPDATE competitions SET title=?, subtitle=?, url=?, category=?, status_text=?, description=?, color=?, custom_icon=?, logo_background=?, card_style=?, unlock_time=?, lock_time=?, custom_prompt=?, sso_config_id=?, sso_method=?, class_type=?, account_api_id=?, account_db_provider=?, account_db_name=?, account_table_name=?, account_username_column=?, account_password_column=?, account_password_algorithm=?, manual_credential_enabled=?, restore_original_password_before_sso=?, restore_original_password_ciphertext=?, admin_entry_enabled=?, admin_entry_credentials=?, class_delete_mapping=?, paas_v2_plug_flag=?, paas_v2_answer_type=?, paas_v2_software_unique=?, paas_v2_cover=? WHERE id=? AND ${editable}`, [
+            [`UPDATE competitions SET title=?, subtitle=?, url=?, category=?, status_text=?, description=?, color=?, custom_icon=?, logo_background=?, card_style=?, unlock_time=?, lock_time=?, custom_prompt=?, sso_config_id=?, sso_method=?, class_type=?, account_api_id=?, account_db_provider=?, account_db_name=?, account_table_name=?, account_username_column=?, account_password_column=?, account_password_algorithm=?, manual_credential_enabled=?, restore_original_password_before_sso=?, restore_original_password_ciphertext=?, admin_entry_enabled=?, admin_entry_credentials=?, class_delete_mapping=?, paas_v2_plug_flag=?, paas_v2_answer_type=?, paas_v2_software_unique=?, paas_v2_cover=?,
+                source_competition_id = CASE WHEN url IS NOT ? OR sso_method IS NOT ? THEN NULL ELSE source_competition_id END WHERE id=? AND ${editable}`, [
                 d.title, d.subtitle, d.url, d.category, d.statusText, d.description, d.color, d.customIcon,
                 d.logoBackground || 'transparent',
                 cardStyleOf(d.cardStyle),
                 times.unlockTime,
                 times.lockTime,
                 d.customPrompt, effectiveSsoConfigId, ssoMethod, classType, accountDb.apiId, accountDb.provider, accountDb.name, accountDb.table, accountDb.usernameColumn, accountDb.passwordColumn, accountDb.passwordAlgorithm, accountDb.manualCredentialEnabled, accountDb.restoreOriginalPasswordBeforeSso, storedRestoreCiphertext, adminEntry.enabled, adminEntry.encrypted, classDeleteSelection(d), plugFlag, answerType, softwareUnique, d.paasV2Cover || null,
-                id
+                // Another system chosen by a super administrator no longer depends on the reused card.
+                d.url, ssoMethod, id
             ]],
             ['SELECT EXISTS (SELECT 1 FROM user_workflow_status WHERE competition_id = ? AND user_id = ?) AS has_executed', [id, req.user.id]]
         ])).slice(-2);
@@ -599,8 +620,9 @@ router.put("/:id", authMiddleware, adminOnly, async (req, res) => {
 // ==========================================
 // 🔐 删除竞赛 (Admin)
 // ==========================================
-router.delete("/:id", authMiddleware, adminOnly, async (req, res) => {
+router.delete("/:id", authMiddleware, cardEditorOnly, async (req, res) => {
     try {
+        if (!isSuperAdmin(req.user)) await assertOwnCard(req.user, req.params.id);
         await assertEditable([req.params.id]);
         const [[competition]] = await pool.query('SELECT id FROM competitions WHERE id = ? LIMIT 1', [req.params.id]);
         if (!competition) return res.status(404).json({ error: '竞赛不存在' });

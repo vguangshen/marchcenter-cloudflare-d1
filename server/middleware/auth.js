@@ -1,7 +1,7 @@
 // server/middleware/auth.js
 import pool from "../config/db.js";
 import { getJwtSecret } from "../config/env.js";
-import { canManageUsers, isSuperAdmin, normalizeRole } from "../utils/roleAccess.js";
+import { canManageUsers, isSuperAdmin, normalizeRole, ROLES } from "../utils/roleAccess.js";
 import { sessionTokenHash, verifyToken } from "../utils/token.js";
 import { waitUntil } from "../config/runtime.js";
 import { createLastSeenWriteTracker } from "../utils/lastSeenWriteTracker.js";
@@ -133,6 +133,14 @@ export const authMiddleware = async (req, res, next) => {
 export const adminOnly = (req, res, next) => {
     if (!isSuperAdmin(req.user)) {
         return res.status(403).json({ error: "需要超级管理员权限" });
+    }
+    next();
+};
+
+/** Super administrators manage every card; administrators only those they created. */
+export const cardEditorOnly = (req, res, next) => {
+    if (![ROLES.SUPER_ADMIN, ROLES.ADMIN].includes(normalizeRole(req.user.role))) {
+        return res.status(403).json({ error: "需要管理员权限" });
     }
     next();
 };

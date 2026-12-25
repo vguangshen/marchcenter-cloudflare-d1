@@ -1085,7 +1085,8 @@ test('simulation: confirmed immediate modules use server time and preserve the e
     const created = await call('root', root, body);
     assert.equal(created.status, 201, created.text);
     const [first, second] = (await call('root', root + '?manage=1')).data.races.find(r => r.id === id).modules;
-    assert.ok(first.startsAt >= now && first.startsAt <= Date.now());
+    // The Worker is another process, and its clock can differ from this one by some milliseconds.
+    assert.ok(Math.abs(first.startsAt - now) < 5000);
     assert.equal(first.endsAt, body.modules[0].endsAt);
     assert.equal(second.startsAt, body.modules[1].startsAt);
     for (const m of [first, second]) assert.equal((await call('root', root + '/' + m.id + '/prepare', {})).status, 200);

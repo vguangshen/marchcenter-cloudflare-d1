@@ -1609,6 +1609,19 @@ test('expiry cleanup waits until access has ended for the whole class', async ()
     }
 });
 
+test('expiry cleanup keeps a class still used through a card that reuses the login', async () => {
+    const competitionId = await expiringJavaCard({ lockTime: FUTURE });
+    await harness.run('INSERT INTO user_competition_time_rules (user_id, competition_id, unlock_time, lock_time) VALUES (7, ?, NULL, ?)', competitionId, PAST);
+    await harness.run('INSERT INTO competitions (id, title, url, sso_method, source_competition_id) SELECT 9100, title, url, sso_method, id FROM competitions WHERE id = ?', competitionId);
+    await harness.run('INSERT INTO user_workflow_status (user_id, competition_id) VALUES (7, 9100)');
+    await runExpiryCleanup();
+    assert.equal(classDeleteRequests().length, 0);
+    await harness.run('UPDATE competitions SET lock_time = ? WHERE id = 9100', PAST);
+    harness.platform.queueJava('delete', { success: true, results: [{ table: 'user_class', deletedRows: 1 }] });
+    await runExpiryCleanup();
+    assert.equal(classDeleteRequests().length, 1);
+});
+
 test('expiry cleanup leaves super administrators, switched-off class deletion and other platforms alone', async () => {
     // A super administrator is not bound by the card's window.
     let competitionId = await expiringJavaCard();

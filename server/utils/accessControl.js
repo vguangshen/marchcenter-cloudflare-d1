@@ -56,7 +56,11 @@ export function isTimeRuleActive(rule, now = new Date()) {
 
 export async function assertCompetitionAccess(user, competitionId, { assignedStudentEntry = false, acceptedSimulation = false } = {}) {
     const [[competition]] = await pool.query(
-        'SELECT id, unlock_time AS unlockTime, lock_time AS lockTime, sso_check_state AS checkState FROM competitions WHERE id = ? LIMIT 1',
+        `SELECT id, unlock_time AS unlockTime, lock_time AS lockTime, sso_check_state AS checkState,
+            created_by AS createdBy, source_competition_id AS sourceId,
+            EXISTS (SELECT 1 FROM competitions source WHERE source.id = competitions.source_competition_id AND source.url IS competitions.url
+                AND source.sso_method IS competitions.sso_method) AS sameSource
+            FROM competitions WHERE id = ? LIMIT 1`,
         [competitionId]
     );
     if (!competition) {
@@ -93,5 +97,17 @@ export async function assertCompetitionAccess(user, competitionId, { assignedStu
         const error = new Error('该竞赛当前不在允许访问时间内');
         error.status = 403;
         throw error;
+    }
+    // An administrator's card that reuses a free login works only while
+    // they may use the original and it still leads to the same platform.
+    if (competition.sourceId && !acceptedSimulation) {
+        const [[creator]] = await pool.query('SELECT id, role FROM users WHERE id = ?', [competition.createdBy]);
+        try {
+            if (!creator) throw new Error('创建者账号已删除');
+            if (!competition.sameSource) throw new Error('原卡片已删除或更换了系统');
+            await assertCompetitionAccess(creator, competition.sourceId);
+        } catch (error) {
+            throw Object.assign(new Error(`沿用的免密卡片不可用：${error.message}`), { status: 403 });
+        }
     }
 }

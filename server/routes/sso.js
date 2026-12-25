@@ -198,7 +198,7 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
     if (competitionId) {
         await assertCompetitionAccess(req.user, competitionId);
         const [cards] = await pool.query(
-            `SELECT id, url, category, unlock_time AS unlockTime, lock_time AS lockTime,
+            `SELECT id, url, category, source_competition_id AS reusesLogin, unlock_time AS unlockTime, lock_time AS lockTime,
                     sso_method AS ssoMethod, sso_config_id AS ssoConfigId, class_type AS classType,
                     account_api_id AS accountApiId, account_db_name AS accountDbName,
                     account_table_name AS accountTableName,

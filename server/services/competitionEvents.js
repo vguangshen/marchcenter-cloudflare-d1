@@ -19,7 +19,7 @@ const BOUND_METHOD = "CASE WHEN json_valid(config.config_data) THEN json_extract
 const BOUND_CANARY = "CASE WHEN json_valid(config.config_data) THEN json_extract(config.config_data, '$.canaryOnly') END";
 const LEGACY_METHOD = `CASE WHEN NULLIF(card.sso_method, '') IS NULL THEN (${BOUND_METHOD}) END`;
 const LEGACY_CANARY = `CASE WHEN NULLIF(card.sso_method, '') IS NULL THEN (${BOUND_CANARY}) END`;
-const CARD_FIELDS = `card.url, card.sso_method, card.sso_config_id, card.class_type, card.paas_v2_plug_flag, card.paas_v2_software_unique,
+const CARD_FIELDS = `card.url, card.created_by AS card_created_by, card.sso_method, card.sso_config_id, card.class_type, card.paas_v2_plug_flag, card.paas_v2_software_unique,
     ${BOUND_CANARY} AS bound_canary_only,
     ${LEGACY_METHOD} AS fallback_sso_method, ${LEGACY_CANARY} AS fallback_canary_only`;
 const CONFIG_JOIN = 'LEFT JOIN sso_configs config ON config.id = card.sso_config_id';

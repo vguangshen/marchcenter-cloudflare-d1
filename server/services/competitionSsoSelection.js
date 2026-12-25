@@ -80,6 +80,9 @@ export function competitionSsoSelector(user, profiles, cards) {
             return profile && matchesTransport(profile) ? { mode: 'auto', profile: profileDto(profile) } : null;
         }
 
+        // An administrator's plain link must not lead platform credentials to its address.
+        if (card.card_created_by && user.role !== ROLES.SUPER_ADMIN) return null;
+
         // Unbound cards have no ordinary free-login entry, so the event pins
         // an already approved profile for this exact platform address.
         const candidates = profiles.filter(profile => matchesTransport(profile)

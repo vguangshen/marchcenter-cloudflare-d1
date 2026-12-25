@@ -80,6 +80,10 @@ async function readExpiryCandidates() {
         LEFT JOIN user_competition_time_rules rule ON rule.user_id = everyone.member_id AND rule.competition_id = c.id
         LEFT JOIN competition_expiry_cleanups cleanup ON cleanup.user_id = owner.id AND cleanup.competition_id = c.id
         WHERE owner.role != 'super_admin' AND ${CLASS_DELETE_ENABLED}
+            -- an administrator's card reusing this login shares the class and may still be open
+            AND NOT EXISTS (SELECT 1 FROM members reused JOIN competitions reuse ON reuse.id = reused.competition_id
+                WHERE reuse.source_competition_id = c.id AND reused.owner_id = everyone.owner_id
+                AND min(COALESCE(unixepoch(reuse.lock_time), 1e12), COALESCE(unixepoch(c.lock_time), 1e12)) > unixepoch())
     `);
     const classes = new Map();
     for (const row of rows) {
