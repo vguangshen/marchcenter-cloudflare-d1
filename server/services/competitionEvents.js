@@ -455,6 +455,9 @@ function eventContext(row, role, startTime, endTime, user) {
         startTime,
         endTime,
         startExam: false,
+        // Java entry with flag 1 wipes the student's answers and exam log; 2 keeps them,
+        // so a contestant can leave and come back. Contest accounts start out empty anyway.
+        flag: '2',
         studentList: [],
         ...(user ? { user, userName: user.username } : {})
     };

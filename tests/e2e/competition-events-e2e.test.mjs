@@ -443,6 +443,8 @@ test('the publisher enters the dedicated Java teacher account and each invited t
         [event.teacherAccountName]);
     const studentTickets = launches.filter(item => ['trainingExamPaper', 'trainingExamPaperV2'].includes(item.operationName));
     assert.equal(studentTickets.length, 2);
+    // Flag 1, the ordinary entry's setting, would erase the answers of a returning contestant.
+    assert.deepEqual(studentTickets.map(ticket => ticket.body.flag), ['2', '2']);
     assert.deepEqual(studentTickets.map(ticket => ticket.body.u), [
         expectedName(event, accounts.teacher.username), expectedName(event, accounts.otherTeacher.username)
     ]);
@@ -652,7 +654,7 @@ test('ordinary card access cannot impersonate a contest teacher or student accou
     assert.equal(new URL(teacherEntry.data.redirectUrl).searchParams.get('className'), ordinaryClass);
     const requests = harness.platform.state.requests.slice(requestCount);
     assert.deepEqual(requests.filter(item => item.operationName === 'getLoginTeacherName').map(item => item.body.u), [ordinaryClass]);
-    assert.deepEqual(requests.filter(item => item.operationName === 'trainingExamPaper').map(item => item.body.u), [ordinaryStudent]);
+    assert.deepEqual(requests.filter(item => item.operationName === 'trainingExamPaper').map(item => [item.body.u, item.body.flag]), [[ordinaryStudent, '1']]);
     const serialized = JSON.stringify(requests.map(item => item.body));
     for (const name of [event.platformClassName, event.teacherAccountName, contestStudent]) assert.ok(!serialized.includes(name));
 });
@@ -822,6 +824,12 @@ test('simulation: super administrator publishes independent timed modules to acc
     const other = await launch('admin', java, 'sim:' + second.id);
     assert.equal(other.status, 200, other.text);
     assert.equal(new URL(other.data.redirectUrl).pathname, '/DS50108/open/enterIndex');
+    // Coming back must keep the answers (flag 2) and resend the same module times.
+    assert.equal((await launch('admin', java, 'sim:' + second.id)).status, 200);
+    const [times] = await harness.rows('SELECT starts_at, ends_at FROM simulation_modules WHERE id = ?', second.id);
+    const tickets = harness.platform.state.requests.filter(item => item.operationName === 'trainingExamPaper');
+    assert.deepEqual(tickets.map(({ body: { flag, st, ed } }) => [flag, st, ed]),
+        Array(2).fill(['2', String(times.starts_at), String(times.ends_at)]));
     assert.equal(new URL(other.data.redirectUrl).searchParams.get('returnUrl'), 'http://marchcenter.local/race/' + id);
     await harness.run('UPDATE simulation_modules SET ends_at = ? WHERE id = ?', Date.now() - 10, first.id);
     assert.equal((await launch('student', net, 'sim:' + first.id)).status, 409);
