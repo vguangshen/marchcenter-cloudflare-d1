@@ -273,7 +273,6 @@ export function useCompetitionActions({
         let launchWindow = null;
         let launchController;
         let windowMonitor;
-        const eventEntryLabel = loginRole === 'teacher' ? '教师端' : '学生端';
         const ordinary = !competitionEventId && !scoreDetails && loginRole !== 'expert' && link.ssoMethod !== 'paasV2';
         const clickOnly = ordinary && isItmcOfficial(link) && link.ssoMethod !== 'direct'
             && Boolean(link.ssoMethod || link.ssoConfigId);
@@ -283,10 +282,10 @@ export function useCompetitionActions({
             if (!opened) throw new Error('浏览器阻止了新窗口，请允许本站打开弹窗后重试');
             try { opened.opener = null; } catch { /* best effort */ }
             try {
-                if (String(competitionEventId || '').startsWith('sim:')) renderSpinnerWindow(opened, link.title || '正在进入');
+                if (competitionEventId) renderSpinnerWindow(opened, link.title || '正在进入');
                 else if (!ordinary) renderLaunchWindow(opened, {
-                    title: competitionEventId ? `正在打开${eventEntryLabel}` : scoreDetails ? '正在打开得分详情' : loginRole === 'expert' ? '正在进入评委端' : '正在进入竞赛平台',
-                    message: competitionEventId ? '正在校验本次竞赛的班级和账号…' : scoreDetails ? '正在确认大渔工坊的任务状态…' : loginRole === 'expert'
+                    title: scoreDetails ? '正在打开得分详情' : loginRole === 'expert' ? '正在进入评委端' : '正在进入竞赛平台',
+                    message: scoreDetails ? '正在确认大渔工坊的任务状态…' : loginRole === 'expert'
                         ? '正在绑定所选学生并获取评委票据…'
                         : '正在同步账号并准备免密登录…',
                     tone: loginRole === 'expert' ? 'violet' : 'indigo'
@@ -472,7 +471,7 @@ export function useCompetitionActions({
                 return;
             }
             if (competitionEventId) {
-                if (localStorage.getItem('authToken') === token) notify(error.message || `进入${eventEntryLabel}失败，请重试`, 'error');
+                if (localStorage.getItem('authToken') === token) notify(error.message || '进入模块失败，请重试', 'error');
                 return false;
             }
             if (showPanel) {

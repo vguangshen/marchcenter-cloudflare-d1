@@ -60,10 +60,6 @@ test('administrators see and manage only their own group, and the super administ
     assert.ok(direct.data.users.some(user => user.id === directTeacher.id));
     assert.ok(!direct.data.users.some(user => [admin.id, groupTeacher.id].includes(user.id)));
     assert.equal((await harness.api('/api/users?group=abc')).status, 400);
-
-    // The teacher search for competitions is limited to the administrator's group too.
-    const invitees = await asAdmin('/api/competition-events/teachers?q=teacher');
-    assert.deepEqual(invitees.data.teachers.map(teacher => teacher.id), [groupTeacher.id]);
 });
 
 test('only the super administrator switches roles, moving classes and groups consistently', async () => {

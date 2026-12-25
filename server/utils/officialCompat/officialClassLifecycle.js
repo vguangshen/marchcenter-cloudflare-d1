@@ -1,5 +1,5 @@
 import { createOfficialAdapter } from './adapterRegistry.js';
-import { isCompetitionName, isNamedCompetitionStudentAccount } from '../competitionStudentAccounts.js';
+import { isCompetitionName } from '../competitionStudentAccounts.js';
 import { OfficialJumpExecutionError } from './errors.js';
 import {
     mapMarchCenterToOfficialParameters,
@@ -38,9 +38,7 @@ export async function prepareOfficialCompetition(config, context, dependencies) 
     const parameters = mapMarchCenterToOfficialParameters(config, context, baseUrl);
     const { className, loginName, teacherUserName, studentList } = parameters;
     const participants = Array.isArray(studentList) ? studentList : [];
-    const namedStudentAccounts = context.namedStudentAccounts === true;
-    const validStudentName = namedStudentAccounts ? isNamedCompetitionStudentAccount
-        : name => PLATFORM_ACCOUNT.test(name) || isCompetitionName(name, 'XS');
+    const validStudentName = name => PLATFORM_ACCOUNT.test(name) || isCompetitionName(name, 'XS');
     if (context.loginRole !== 'teacher' || loginName !== teacherUserName || participants.length === 0
         || [className, loginName].some((name, index) => typeof name !== 'string'
             || !(PLATFORM_ACCOUNT.test(name) || isCompetitionName(name, index ? 'JS' : 'BJ')))
@@ -54,7 +52,7 @@ export async function prepareOfficialCompetition(config, context, dependencies) 
     const adapter = await classAdapter(config, method, serviceName, baseUrl, dependencies);
     let result;
     for (let attempt = 0; attempt < MAX_TOKEN_ATTEMPTS; attempt += 1) {
-        result = await adapter.prepareCompetitionClass(parameters, { requireNewStudentAccounts: namedStudentAccounts });
+        result = await adapter.prepareCompetitionClass(parameters);
         if (result?.code === SUCCESS && result.succ === true) return;
         if (method !== 'java' || result?.code !== TOKEN_INVALID) break;
         dependencies.tokenStore.delete(`${baseUrl}/open`);

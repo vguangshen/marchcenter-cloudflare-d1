@@ -70,8 +70,6 @@ const EmailServiceManager = lazy(SETTINGS_TAB_MODULES.email);
 const SupportChatManager = lazy(SETTINGS_TAB_MODULES.support);
 const SystemLogManager = lazy(SETTINGS_TAB_MODULES.logs);
 const SimulationRaces = lazy(() => import('./components/competition-events/SimulationRaces'));
-const CompetitionEventsManager = lazy(() => import('./components/competition-events/CompetitionEventsManager'));
-const TeacherCompetitionNotice = lazy(() => import('./components/competition-events/TeacherCompetitionNotice'));
 
 const AddUserModal = lazy(() => import('./components/modals/AddUserModal'));
 const AdminCardModal = lazy(() => import('./components/modals/AdminCardModal'));
@@ -268,7 +266,6 @@ export default function Dashboard({ auth, site, appearance }) {
     // Modals
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [simulationManager, setSimulationManager] = useState(null);
-    const [isCompetitionEventsOpen, setIsCompetitionEventsOpen] = useState(false);
     const [isImpersonateOpen, setIsImpersonateOpen] = useState(false);
     const [isTaskAppModalOpen, setIsTaskAppModalOpen] = useState(false);
     const [taskAppSoftwareUnique, setTaskAppSoftwareUnique] = useState('');
@@ -281,7 +278,6 @@ export default function Dashboard({ auth, site, appearance }) {
     const isTicketStaff = currentUserRole === 'super_admin' || currentUserRole === 'admin';
     // Only the super administrator answers support conversations; administrators chat like any user.
     const canManageSupport = isAdmin;
-    const canManageCompetitionEvents = isAdmin || currentUserRole === 'admin';
     const platformRequestRef = useRef(0);
     const [isAiModalOpen, setIsAiModalOpen] = useState(false);
     const [isPermissionModalOpen, setIsPermissionModalOpen] = useState(false);
@@ -1129,7 +1125,6 @@ export default function Dashboard({ auth, site, appearance }) {
                     ticketUnread={ticketUnread}
                     onOpenTickets={() => setIsTicketCenterOpen(true)}
                     onSimulation={currentUserRole === 'super_admin' ? () => setSimulationManager(currentUserId) : undefined}
-                    onStartCompetition={canManageCompetitionEvents ? () => setIsCompetitionEventsOpen(true) : undefined}
                     onOpenUsers={() => { setSettingsTab('users'); navigatePage('settings'); }}
                     onImpersonate={isAdmin && !isImpersonating ? () => setIsImpersonateOpen(true) : undefined}
                 />
@@ -1453,13 +1448,6 @@ export default function Dashboard({ auth, site, appearance }) {
             {authStatus === 'authenticated' && token && (
                 <SupportChatWidget key={`${currentUserId}:${currentUserRole}`} token={token} isStaff={canManageSupport} />
             )}
-            {authStatus === 'authenticated' && token && currentUserRole === 'teacher' && (
-                <Suspense fallback={null}>
-                    <TeacherCompetitionNotice key={currentUserId} token={token} onEnter={event => handleOpenCompetition(
-                        { id: event.competitionId, title: event.title }, 'student', null, { competitionEventId: event.id }
-                    )} />
-                </Suspense>
-            )}
             {authStatus === 'authenticated' && token && !isAdmin && (
                 <GiftNotice key={currentUserId} gifts={receivedGifts} onRead={markGiftAsRead} />
             )}
@@ -1467,12 +1455,6 @@ export default function Dashboard({ auth, site, appearance }) {
             <Suspense key={`windows:${currentUserId}:${currentUserRole}`} fallback={<ModalLoadingNotice />}>
                 <WindowTransition>{isAdmin && isImpersonateOpen && (
                     <ImpersonateDialog onClose={() => setIsImpersonateOpen(false)} onStart={startImpersonation} />
-                )}</WindowTransition>
-                <WindowTransition>{canManageCompetitionEvents && isCompetitionEventsOpen && (
-                    <CompetitionEventsManager key={currentUserId} onClose={() => setIsCompetitionEventsOpen(false)}
-                        onEnterTeacher={event => handleOpenCompetition(
-                            { id: event.competitionId, title: event.title }, 'teacher', null, { competitionEventId: event.id }
-                        )} />
                 )}</WindowTransition>
                 <WindowTransition>{isModalOpen && currentUserRole === 'admin' && <AdminCardModal onClose={() => setIsModalOpen(false)} onSave={handleSave} card={editingLink}
                     categories={competitionFieldHistory.categories} titles={competitionFieldHistory.titles}

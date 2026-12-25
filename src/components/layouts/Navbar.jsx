@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
     LogOut, Search, LayoutDashboard, Settings,
-    Pencil, Check, Megaphone, LayoutGrid, Rows3, Bot, LifeBuoy, ChevronDown, ChevronRight, SquarePlus, Flag, Trophy, Users, VenetianMask
+    Pencil, Check, Megaphone, LayoutGrid, Rows3, Bot, LifeBuoy, ChevronDown, ChevronRight, SquarePlus, Flag, Users, VenetianMask
 } from 'lucide-react';
 import { DEFAULT_SITE_CONFIG, GLASS_INPUT } from '../../constants/config';
 import { THEMES } from '../../constants/themes';
@@ -52,7 +52,7 @@ function NavButton({
     );
 }
 
-function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, editing, onEdit, onAddContest, onAddAgent, onStartCompetition, onSimulation, onOpenUsers, onImpersonate }) {
+function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, editing, onEdit, onAddContest, onAddAgent, onSimulation, onOpenUsers, onImpersonate }) {
     const menuId = useId();
     const creationId = useId();
     const root = useRef(null);
@@ -60,7 +60,6 @@ function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, 
     const menuToggle = useRef(null);
     const menu = useRef(null);
     const editButton = useRef(null);
-    const startButton = useRef(null);
     const usersButton = useRef(null);
     const impersonateButton = useRef(null);
     const disclosure = useRef(null);
@@ -73,10 +72,9 @@ function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, 
     const [placement, setPlacement] = useState({ side: 'below', offset: 0 });
     const label = settingsActive ? '退出设置' : '系统工具';
     const editLabel = editing ? '完成编辑' : '编辑';
-    const hasMenu = canEdit || Boolean(onStartCompetition) || Boolean(onOpenUsers) || Boolean(onImpersonate);
+    const hasMenu = canEdit || Boolean(onSimulation) || Boolean(onOpenUsers) || Boolean(onImpersonate);
     // Rows after the first stack below the menu box as separate pills.
-    const competitionRow = canEdit ? 1 : 0;
-    const simulationRow = competitionRow + (onStartCompetition ? 1 : 0);
+    const simulationRow = canEdit ? 1 : 0;
     const usersRow = simulationRow + (onSimulation ? 1 : 0);
     const impersonateRow = usersRow + (onOpenUsers ? 1 : 0);
     const extraRows = Math.max(impersonateRow + (onImpersonate ? 1 : 0) - 1, 0);
@@ -143,7 +141,7 @@ function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, 
         if (canOpenMenu && event.key === 'ArrowDown' && (event.target === trigger.current || event.target === menuToggle.current)) {
             event.preventDefault();
             revealMenu('explicit');
-            requestAnimationFrame(() => (editButton.current || startButton.current || usersButton.current || impersonateButton.current)?.focus());
+            requestAnimationFrame(() => (editButton.current || usersButton.current || impersonateButton.current)?.focus());
             return;
         }
         if (!open || (event.key !== 'Escape' && event.key !== 'ArrowLeft')) return;
@@ -234,15 +232,6 @@ function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, 
                                 </button>}
                             </div>
                         </div>}
-                        {onStartCompetition && (
-                            <button ref={startButton} type="button"
-                                className={`nav-tools__row nav-tools__competition${stackedRow(competitionRow).className}`}
-                                style={stackedRow(competitionRow).style}
-                                onClick={() => finish(onStartCompetition)}>
-                                <span className="nav-tools__icon" aria-hidden="true"><Trophy /></span>
-                                开启竞赛
-                            </button>
-                        )}
                         {onSimulation && (
                             <button type="button" className={'nav-tools__row nav-tools__competition' + stackedRow(simulationRow).className}
                                 style={stackedRow(simulationRow).style} onClick={() => finish(onSimulation)}>
@@ -286,7 +275,7 @@ const Navbar = ({
     onEntryTransitionEnd,
     activeThemeColor = 'blue',
     ticketUnread = 0,
-    onOpenTickets, onStartCompetition, onSimulation, onOpenUsers, onImpersonate
+    onOpenTickets, onSimulation, onOpenUsers, onImpersonate
 }) => {
     const isChristmas = immersiveMode === 'christmas';
     const isLunar = immersiveMode === 'lunar_new_year';
@@ -481,7 +470,7 @@ const Navbar = ({
                             <SystemToolsMenu settingsActive={activePage === 'settings'} onSettings={() => setActivePage('settings')}
                                 onExitSettings={() => setActivePage('dashboard')} canEdit={isAdmin || user?.role === 'admin'}
                                 editing={isCardEditMode} onEdit={() => setIsCardEditMode(value => !value)}
-                                onAddContest={onAdd} onAddAgent={onAddTaskApp} onStartCompetition={onStartCompetition} onSimulation={onSimulation} onOpenUsers={onOpenUsers} onImpersonate={onImpersonate} />
+                                onAddContest={onAdd} onAddAgent={onAddTaskApp} onSimulation={onSimulation} onOpenUsers={onOpenUsers} onImpersonate={onImpersonate} />
                         )}
 
                         {onOpenTickets && (

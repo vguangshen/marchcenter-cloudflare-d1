@@ -58,7 +58,7 @@ async function arrange(user, id, input) {
     const keys = participants.map(p => competitionName('XS', p.username, title, id).toLowerCase());
     check(new Set(keys).size === keys.length, '部分选手的产品账号名称重复，请调整用户名');
     const [{ rows, profiles }, agents] = await Promise.all([readCompetitionCardCatalog(), readSimulationAgentCards()]);
-    const select = competitionSsoSelector(user, profiles, rows);
+    const select = competitionSsoSelector(profiles, rows);
     const now = Date.now();
     const seen = new Set();
     const resolved = [];
@@ -337,7 +337,8 @@ export async function prepareModule(user, id, signal) {
                 deadline.signal.throwIfAborted();
             } catch (error) {
                 if (deadline.signal.aborted) throw Object.assign(new Error('准备模块超时或已取消，请重试'), { status: 504 });
-                throw Object.assign(new Error(describePreparationFailure(row, error, started)), { status: 502 });
+                const { message, status, failure } = describePreparationFailure(row, error, started);
+                throw Object.assign(new Error(message), { status, ...(failure ? { platformFailure: failure } : {}) });
             } finally {
                 deadline.dispose();
             }

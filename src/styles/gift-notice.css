@@ -1,11 +1,11 @@
 .gift-notice-dock {
     --gift-gap: var(--support-chat-gap, .75rem);
     --gift-right: max(var(--gift-gap), env(safe-area-inset-right));
-    --gift-bottom: calc(var(--mc-dock-secondary-bottom) + var(--mc-dock-account-offset, 0px) + var(--gift-competition-tab, 0px));
+    --gift-bottom: calc(var(--mc-dock-secondary-bottom) + var(--mc-dock-account-offset, 0px));
     position: fixed;
     z-index: 80;
     left: max(var(--gift-gap), env(safe-area-inset-left));
-    right: calc(var(--gift-right) + var(--gift-support-panel, 0px) + var(--gift-competition-panel, 0px));
+    right: calc(var(--gift-right) + var(--gift-support-panel, 0px));
     bottom: var(--gift-bottom);
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -22,10 +22,6 @@
     pointer-events: auto;
 }
 .gift-notice-launcher { margin-right: calc(-1 * var(--gift-right)); }
-
-body:has(.competition-notice-dock) .gift-notice-dock {
-    --gift-competition-tab: calc(var(--mc-dock-tab-height) + var(--mc-dock-tab-gap));
-}
 
 .gift-notice {
     --mc-glass-clip: inset(0 round 1.25rem);
@@ -77,21 +73,13 @@ body:has(.competition-notice-dock) .gift-notice-dock {
 
 @media (width >= 53rem) {
     body:has(.support-chat-dock > #support-chat-panel:not([hidden])) .gift-notice-dock { --gift-support-panel: 24.75rem; }
-    body:has(.competition-notice-dock[data-state="open"]) .gift-notice-dock { --gift-competition-panel: 22.75rem; }
-
-    body:has(.support-chat-dock > #support-chat-panel:not([hidden]), .competition-notice-dock[data-state="open"]) .gift-notice-dock[data-state="edge"] {
-        visibility: hidden;
-    }
-}
-
-@media (53rem <= width < 72rem) {
-    body:has(.support-chat-dock > #support-chat-panel:not([hidden])):has(.competition-notice-dock[data-state="open"]) .gift-notice-dock {
+    body:has(.support-chat-dock > #support-chat-panel:not([hidden])) .gift-notice-dock[data-state="edge"] {
         visibility: hidden;
     }
 }
 
 @media (width < 53rem) {
-    body:has(.support-chat-dock > #support-chat-panel:not([hidden]), .competition-notice-dock[data-state="open"]) .gift-notice-dock {
+    body:has(.support-chat-dock > #support-chat-panel:not([hidden])) .gift-notice-dock {
         visibility: hidden;
     }
 }

@@ -7,7 +7,6 @@ import { buildCiphertext } from '../../server/utils/officialCompat/ticketCodec.j
 const API = '/api/competition-events';
 const SSO = '/api/sso/execute';
 const PLATFORM_URL = 'http://localhost:9289/DS50108';
-const CLASS_NAME = '模拟竞赛专用班级';
 const accounts = {
     admin: { id: 11, username: 'event-admin', role: 'admin' },
     otherAdmin: { id: 12, username: 'event-other-admin', role: 'admin' },
@@ -17,9 +16,6 @@ const accounts = {
     student: { id: 16, username: 'event-student', role: 'student' },
     peerTeacher: { id: 17, username: 'event-peer-teacher', role: 'teacher' }
 };
-// Administrators only invite teachers they created: the event teachers belong
-// to the first administrator's group and the peer teacher to the second's.
-const TEACHER_GROUPS = [[13, 11], [14, 11], [15, 11], [17, 12]];
 const headers = { anonymous: { Authorization: '' } };
 let harness;
 
@@ -30,11 +26,6 @@ before(async () => {
         headers[key] = { Authorization: `Bearer ${await harness.issueToken(account)}` };
     }
     await harness.run('UPDATE users SET is_disabled = 1 WHERE id = ?', accounts.disabledTeacher.id);
-    for (const [teacherId, adminId] of TEACHER_GROUPS) {
-        const teacher = Object.values(accounts).find(item => item.id === teacherId);
-        await harness.run('INSERT INTO classes (name, teacher_user_id, created_by) VALUES (?, ?, ?)', teacher.username, teacherId, adminId);
-        await harness.run('UPDATE users SET class_id = (SELECT id FROM classes WHERE teacher_user_id = ?) WHERE id = ?', teacherId, teacherId);
-    }
 });
 beforeEach(async () => { await harness.reset(); });
 after(async () => { await harness?.dispose(); });
@@ -43,19 +34,8 @@ function call(actor, path, body, options) {
     return harness.api(path, { headers: headers[actor], body, ...options });
 }
 
-// Administrators only use cards a super administrator granted them, so every
-// card in these scenarios is granted to both event-managing administrators.
-async function grantManagers(competitionId) {
-    for (const account of [accounts.admin, accounts.otherAdmin]) {
-        await harness.run(`INSERT INTO user_access_policies (user_id, configured) VALUES (?, 1)
-            ON CONFLICT(user_id) DO UPDATE SET configured = 1`, account.id);
-        await harness.run('INSERT OR IGNORE INTO user_permissions (user_id, competition_id) VALUES (?, ?)', account.id, competitionId);
-    }
-    return competitionId;
-}
-
-async function seedCard(options) {
-    return grantManagers(await harness.seedCompetition(options));
+function seedCard(options) {
+    return harness.seedCompetition(options);
 }
 
 async function cardFor(method = 'java', { url = PLATFORM_URL, classType = 1 } = {}) {
@@ -63,57 +43,14 @@ async function cardFor(method = 'java', { url = PLATFORM_URL, classType = 1 } = 
     return seedCard({ configId, method, url, classType });
 }
 
-test('an administrator only opens competitions on cards a super administrator granted', async () => {
-    await harness.run('DELETE FROM user_permissions WHERE user_id = ?', accounts.admin.id);
-    const configId = await harness.seedConfig(officialConfig('java', { officialBaseUrl: PLATFORM_URL }));
-    const card = await harness.seedCompetition({ configId, method: 'java', url: PLATFORM_URL });
-
-    const before = await call('admin', `${API}/cards`);
-    assert.equal(before.status, 200, before.text);
-    assert.deepEqual(before.data.cards, []);
-    const denied = await call('admin', API, eventInput(card));
-    assert.equal(denied.status, 403, denied.text);
-    assert.deepEqual(harness.platform.state.requests, [], 'an ungranted card must not reach the platform');
-
-    const granted = await harness.api(`/api/users/${accounts.admin.id}/permissions`, {
-        method: 'PATCH', body: { permissions: [card], timeRules: {} }
-    });
-    assert.equal(granted.status, 200, granted.text);
-    assert.deepEqual((await call('admin', `${API}/cards`)).data.cards.map(item => item.id), [card]);
-    await openEvent('admin', card);
-});
-
 // Platform account names carry Chinese titles as pinyin initials; legacy races kept the Chinese.
 const PINYIN = { 校内模拟赛: 'xnmns', 技能榜: 'jnb', 智能体联赛: 'zntls' };
 function expectedName(event, username, role = 'XS', title = '校内模拟赛', { legacy = false } = {}) {
     return [role, username, legacy ? title : PINYIN[title], event.id.replaceAll('-', '').slice(0, 12)].join('-');
 }
 
-function eventInput(competitionId, teacherIds = [accounts.teacher.id], title = '校内模拟赛') {
-    return { competitionId, teacherIds, title, className: CLASS_NAME, durationHours: 1, requestId: randomUUID() };
-}
-
-async function openEvent(actor, competitionId, teacherIds = [accounts.teacher.id], title = '校内模拟赛') {
-    const response = await call(actor, API, eventInput(competitionId, teacherIds, title));
-    assert.equal(response.status, 201, response.text);
-    assert.equal(response.data.event.status, 'open', response.text);
-    return response.data.event;
-}
-
-async function events(actor, pathname) {
-    const response = await call(actor, `${API}${pathname}`);
-    assert.equal(response.status, 200, response.text);
-    return response.data.events;
-}
-
 function launch(actor, competitionId, competitionEventId, extras = {}) {
     return call(actor, SSO, { competitionId, competitionEventId, ...extras });
-}
-
-async function cardSelections(actor) {
-    const response = await call(actor, `${API}/cards`);
-    assert.equal(response.status, 200, response.text);
-    return new Map(response.data.cards.map(card => [card.id, card.ssoSelection]));
 }
 
 async function netProfile(name, soapUsername, options = {}) {
@@ -121,367 +58,119 @@ async function netProfile(name, soapUsername, options = {}) {
     return { id, name, method: 'net' };
 }
 
-test('competition events are limited to management roles and inactive or non-teacher recipients are rejected atomically', async () => {
+const RACES = API + '/simulations';
+
+// An open race of the given cards, in order; returns its modules before they are prepared.
+async function draftRace(cards, players = [accounts.teacher.id], ssoConfigIds = []) {
+    const id = randomUUID();
+    const created = await call('root', RACES, { id, title: '校内模拟赛', players, modules: cards.map((competitionId, index) => ({
+        competitionId, title: '模块' + index, startsAt: Date.now(), startNow: true, endsAt: Date.now() + 3600000, ssoConfigId: ssoConfigIds[index]
+    })) });
+    assert.equal(created.status, 201, created.text);
+    return raceModules(id);
+}
+
+async function raceModules(id) {
+    return (await call('root', RACES + '?manage=1')).data.races.find(race => race.id === id).modules.map(module => ({ ...module, raceId: id }));
+}
+
+function prepare(module) {
+    return call('root', RACES + '/' + module.id + '/prepare', {});
+}
+
+async function openRace(cards, players = [accounts.teacher.id], ssoConfigIds = []) {
+    const modules = await draftRace(cards, players, ssoConfigIds);
+    for (const module of modules) {
+        const prepared = await prepare(module);
+        assert.equal(prepared.status, 200, prepared.text);
+    }
+    for (const id of players) {
+        const actor = Object.keys(accounts).find(key => accounts[key].id === id);
+        assert.equal((await call(actor, RACES + '/' + modules[0].raceId + '/accept', {})).status, 200);
+    }
+    return modules;
+}
+
+async function cardSelections() {
+    const response = await call('root', API + '/cards');
+    assert.equal(response.status, 200, response.text);
+    return new Map(response.data.cards.map(card => [card.id, card.ssoSelection]));
+}
+
+test('the former competition events are gone and only a super administrator reads the race cards', async () => {
     const card = await cardFor();
-    const direct = await seedCard({ configId: null, method: 'direct', url: PLATFORM_URL });
-    const agent = await seedCard({ configId: null, method: 'paasV2', url: PLATFORM_URL });
-    const input = eventInput(card);
-    assert.equal((await call('anonymous', API, input)).status, 401);
-    for (const actor of ['teacher', 'student']) {
-        assert.equal((await call(actor, API, input)).status, 403);
-        for (const path of ['/manage', '/cards', '/teachers']) {
-            assert.equal((await call(actor, `${API}${path}`)).status, 403);
-        }
-    }
-    assert.equal((await call('student', `${API}/mine`)).status, 403);
-    assert.equal((await call('admin', `${API}/mine`)).status, 403);
-
-    const available = await call('admin', `${API}/cards`);
-    assert.equal(available.status, 200, available.text);
-    assert.deepEqual(available.data.cards.map(item => item.id), [card]);
-    const directory = await call('admin', `${API}/teachers`);
-    assert.equal(directory.status, 200, directory.text);
-    assert.deepEqual(new Set(directory.data.teachers.map(item => item.id)), new Set([accounts.teacher.id, accounts.otherTeacher.id]));
-
-    for (const invalidId of [accounts.disabledTeacher.id, accounts.student.id, accounts.admin.id]) {
-        const failed = await call('admin', API, { ...input, teacherIds: [accounts.teacher.id, invalidId] });
-        assert.equal(failed.status, 400, failed.text);
-    }
-    assert.equal((await call('admin', API, { ...input, teacherIds: [accounts.teacher.id, accounts.teacher.id] })).status, 400);
-    assert.equal((await call('admin', API, { ...input, className: '  ' })).status, 400);
-    for (const excludedCard of [direct, agent]) {
-        assert.equal((await call('admin', API, { ...input, competitionId: excludedCard })).status, 400);
-    }
-    assert.deepEqual(await events('admin', '/manage'), []);
-    assert.deepEqual(harness.platform.state.requests, [], 'invalid requests must not contact the platform');
-
-    const managed = await openEvent('admin', card, [accounts.teacher.id, accounts.otherTeacher.id]);
-    const anotherCard = await cardFor('java', { url: `${PLATFORM_URL}-other` });
-    const superCard = await cardFor('java', { url: `${PLATFORM_URL}-super` });
-    // The second administrator cannot invite the first administrator's teachers.
-    const foreignInvite = await call('otherAdmin', API, eventInput(anotherCard, [accounts.otherTeacher.id], '另一场比赛'));
-    assert.equal(foreignInvite.status, 400, foreignInvite.text);
-    assert.deepEqual((await call('otherAdmin', `${API}/teachers`)).data.teachers.map(item => item.id), [accounts.peerTeacher.id]);
-    const another = await openEvent('otherAdmin', anotherCard, [accounts.peerTeacher.id], '另一场比赛');
-    const superEvent = await openEvent('superAdmin', superCard, [accounts.teacher.id], '超级管理员发起');
-    assert.equal(managed.teacherCount, 2);
-    assert.equal(managed.className, CLASS_NAME);
-    assert.equal(managed.platformClassName, expectedName(managed, accounts.admin.username, 'BJ'));
-    assert.equal(managed.teacherAccountName, expectedName(managed, accounts.admin.username, 'JS'));
-    assert.equal(managed.canEnterTeacher, true);
-    assert.equal(managed.canRetry, false);
-    assert.deepEqual(new Set(managed.teacherNames), new Set([accounts.teacher.username, accounts.otherTeacher.username]));
-    assert.deepEqual((await events('admin', '/manage')).map(item => item.id), [managed.id]);
-    assert.deepEqual((await events('otherAdmin', '/manage')).map(item => item.id), [another.id]);
-    const superVisible = await events('superAdmin', '/manage');
-    assert.deepEqual(new Set(superVisible.map(item => item.id)), new Set([managed.id, another.id, superEvent.id]));
-    assert.equal(superVisible.find(item => item.id === managed.id).canEnterTeacher, false);
-    assert.equal(superVisible.find(item => item.id === superEvent.id).canEnterTeacher, true);
-    assert.equal((await call('otherAdmin', `${API}/${managed.id}/close`, {})).status, 404);
-    assert.notEqual(managed.platformClassName, another.platformClassName);
-    assert.notEqual(managed.teacherAccountName, another.teacherAccountName);
-    assert.deepEqual(await harness.rows('SELECT * FROM user_platform_account_status'), []);
-});
-
-test('only selected teachers see, acknowledge and enter an event, using its configured card', async () => {
-    const card = await cardFor();
-    const otherCard = await cardFor('java', { url: 'http://localhost:9289/another-entry' });
-    const event = await openEvent('admin', card);
-    const otherEvent = await openEvent('admin', otherCard, [accounts.otherTeacher.id]);
-    const [notice] = await events('teacher', '/mine');
-    assert.equal(notice.id, event.id);
-    assert.equal(notice.title, event.title);
-    assert.equal(notice.className, event.className);
-    assert.equal(notice.competitionId, card);
-    assert.equal(notice.seenAt, null);
-    assert.equal(notice.enteredAt, null);
-    assert.equal('teacherNames' in notice, false);
-    assert.equal('teacherAccountName' in notice, false);
-    assert.doesNotMatch(JSON.stringify(notice), /localhost|teacherAccountName|PASSWORD_E2E|PLATFORM_TOKEN_/);
-    assert.deepEqual((await events('otherTeacher', '/mine')).map(item => item.id), [otherEvent.id]);
-    assert.equal((await call('otherTeacher', `${API}/${event.id}/seen`, {})).status, 404);
-    assert.equal((await launch('otherTeacher', card, event.id)).status, 404);
-    assert.equal((await launch('student', card, event.id)).status, 404);
-    assert.equal((await launch('teacher', otherCard, event.id)).status, 404);
-    assert.equal((await launch('teacher', card, otherEvent.id)).status, 404);
-
-    const list = await call('teacher', '/api/competitions');
-    assert.equal(list.status, 200, list.text);
-    assert.ok(!list.data.some(item => item.id === card), 'the invitation does not grant ordinary workbench access');
-    const ordinary = await call('teacher', SSO, { competitionId: card, context: { loginRole: 'student' } });
-    assert.equal(ordinary.status, 403, ordinary.text);
-
-    const seen = await call('teacher', `${API}/${event.id}/seen`, {});
-    assert.equal(seen.status, 200, seen.text);
-    const [afterSeen] = await events('teacher', '/mine');
-    assert.ok(afterSeen.seenAt);
-    assert.equal(afterSeen.enteredAt, null);
-    assert.equal((await call('teacher', `${API}/${event.id}/seen`, {})).status, 200);
-    assert.equal((await events('teacher', '/mine'))[0].seenAt, afterSeen.seenAt);
-
-    const entered = await launch('teacher', card, event.id);
-    assert.equal(entered.status, 200, entered.text);
-    assert.equal(new URL(entered.data.redirectUrl).pathname, '/DS50108/open/enterIndex');
-    const [afterEntry] = await events('teacher', '/mine');
-    assert.equal(afterEntry.seenAt, afterSeen.seenAt);
-    assert.ok(Date.parse(afterEntry.enteredAt) >= Date.parse(afterEntry.createdAt));
-    assert.equal((await events('otherTeacher', '/mine'))[0].enteredAt, null);
-    assert.deepEqual(await harness.rows('SELECT * FROM user_platform_account_status'), []);
+    for (const actor of ['admin', 'teacher', 'student']) assert.equal((await call(actor, API + '/cards')).status, 403);
+    for (const path of ['/mine', '/manage', '/teachers']) assert.equal((await call('root', API + path)).status, 404);
+    assert.equal((await call('root', API, { competitionId: card, teacherIds: [accounts.teacher.id] })).status, 404);
+    for (const id of [randomUUID(), 7, null]) assert.equal((await launch('teacher', card, id)).status, 404);
+    assert.deepEqual(harness.platform.state.requests, []);
 });
 
 test('a bound card uses the same system profile as its ordinary free-login entry', async () => {
     const original = await netProfile('卡片原有配置', 'original-contest-credential');
     const current = await netProfile('当前系统免密配置', 'current-contest-credential');
-    const card = await seedCard({ configId: original.id, method: 'net', url: PLATFORM_URL, classType: 3 });
+    await netProfile('仅诊断配置', 'canary-contest-credential', { canaryOnly: true });
+    const bound = await seedCard({ configId: original.id, method: 'net', url: PLATFORM_URL, classType: 3 });
+    const methodOnly = await seedCard({ configId: null, method: 'net', url: PLATFORM_URL, classType: 3 });
+    const selections = await cardSelections();
+    for (const card of [bound, methodOnly]) assert.deepEqual(selections.get(card), { mode: 'auto', profile: current });
+    assert.doesNotMatch(JSON.stringify([...selections]), /contest-credential|SOAP_PASSWORD_E2E|localhost/);
 
-    const selection = (await cardSelections('admin')).get(card);
-    assert.deepEqual(selection, { mode: 'auto', profile: current });
-    assert.doesNotMatch(JSON.stringify(selection), /contest-credential|SOAP_PASSWORD_E2E|localhost/);
-    const forged = await call('admin', API, { ...eventInput(card), ssoConfigId: original.id });
-    assert.ok([400, 409].includes(forged.status), forged.text);
-    assert.deepEqual(harness.platform.state.requests, []);
-
-    const event = await openEvent('admin', card);
-    assert.deepEqual(event.ssoConfiguration, current);
-    assert.ok(harness.platform.state.requests.length > 0);
+    const [first, second] = await draftRace([bound, methodOnly]);
+    assert.equal((await prepare(first)).status, 200);
+    const count = harness.platform.state.requests.length;
+    assert.ok(count > 0);
     assert.ok(harness.platform.state.requests.every(request => /<Uname>current-contest-credential<\/Uname>/.test(request.body)));
-    assert.equal((await launch('admin', card, event.id)).status, 200);
-    assert.equal((await launch('teacher', card, event.id)).status, 200);
-
-    // Like the card's own entry, the event follows later system configuration changes.
-    const replacement = await netProfile('更新后的系统免密配置', 'replacement-contest-credential');
-    assert.deepEqual((await events('admin', '/manage'))[0].ssoConfiguration, replacement);
-    assert.equal((await events('admin', '/manage'))[0].status, 'open');
-    assert.equal((await launch('teacher', card, event.id)).status, 200);
+    // Like the card's own entry, a race follows later system configuration changes.
+    await netProfile('更新后的系统免密配置', 'replacement-contest-credential');
+    assert.equal((await prepare(second)).status, 200);
+    const later = harness.platform.state.requests.slice(count);
+    assert.ok(later.length > 0);
+    assert.ok(later.every(request => /<Uname>replacement-contest-credential<\/Uname>/.test(request.body)));
 });
 
-test('a method-only card uses the newest system profile of that method through preparation retry', async () => {
-    await netProfile('原免密配置', 'original-contest-credential');
-    const card = await seedCard({ configId: null, method: 'net', url: PLATFORM_URL, classType: 3 });
-    const selected = await netProfile('当前免密配置', 'selected-contest-credential');
-    const canary = await netProfile('仅诊断配置', 'canary-contest-credential', { canaryOnly: true });
-    assert.deepEqual((await cardSelections('admin')).get(card), { mode: 'auto', profile: selected });
-    const rejected = await call('admin', API, { ...eventInput(card), ssoConfigId: canary.id });
-    assert.ok([400, 409].includes(rejected.status), rejected.text);
-    assert.deepEqual(harness.platform.state.requests, []);
-
-    harness.platform.queueSoap('AddTeacher', { code: 10010, succ: false, message: 'test preparation failure', data: [] });
-    const initialFailure = await call('admin', API, eventInput(card));
-    assert.equal(initialFailure.status, 502, initialFailure.text);
-    const [failed] = await events('admin', '/manage');
-    assert.equal(failed.status, 'failed');
-    assert.deepEqual(failed.ssoConfiguration, selected);
-    assert.ok(harness.platform.state.requests.every(request => /<Uname>selected-contest-credential<\/Uname>/.test(request.body)));
-
-    const latest = await netProfile('后来加入的同类配置', 'latest-contest-credential');
-    const before = harness.platform.state.requests.length;
-    const retry = await call('admin', `${API}/${failed.id}/prepare`, {});
-    assert.equal(retry.status, 200, retry.text);
-    assert.equal(retry.data.event.status, 'open');
-    assert.equal(retry.data.event.platformClassName, failed.platformClassName);
-    assert.deepEqual(retry.data.event.ssoConfiguration, latest);
-    const retryRequests = harness.platform.state.requests.slice(before);
-    assert.ok(retryRequests.length > 0);
-    assert.ok(retryRequests.every(request => /<Uname>latest-contest-credential<\/Uname>/.test(request.body)));
-    assert.equal((await launch('teacher', card, failed.id)).status, 200);
-});
-
-test('a failed competition created before profile pinning retries through its card entry configuration', async () => {
-    const bound = await netProfile('原卡片免密配置', 'legacy-contest-credential');
-    await netProfile('后来添加的同类配置', 'current-contest-credential');
-    const card = await seedCard({ configId: bound.id, method: 'net', url: PLATFORM_URL, classType: 3 });
-    const eventId = randomUUID();
-    const now = Date.now();
-    // The original schema fingerprint recorded the card and only filled fallback fields for cards without a method.
-    const legacyBinding = createHash('sha256')
-        .update(JSON.stringify([PLATFORM_URL, 'net', bound.id, 3, null, null])).digest('hex');
-    await harness.run(`INSERT INTO competition_events (id, competition_id, card_binding, title, class_name,
-        duration_hours, created_by, created_at, expires_at, preparation_failed_at)
-        VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
-        eventId, card, legacyBinding, '先前创建失败的竞赛', CLASS_NAME, accounts.admin.id, now, now + 3_600_000, now);
-    await harness.run('INSERT INTO competition_event_teachers (event_id, teacher_id) VALUES (?, ?)', eventId, accounts.teacher.id);
-    assert.equal((await events('admin', '/manage'))[0].canRetry, true);
-    assert.deepEqual(await events('teacher', '/mine'), []);
-
-    const retry = await call('admin', `${API}/${eventId}/prepare`, {});
-    assert.equal(retry.status, 200, retry.text);
-    assert.equal(retry.data.event.status, 'open');
-    assert.equal(retry.data.event.id, eventId);
-    const legacySuffix = eventId.replaceAll('-', '').slice(0, 22);
-    assert.equal(retry.data.event.platformClassName, `evc${legacySuffix}`);
-    assert.equal(retry.data.event.teacherAccountName, `evt${legacySuffix}`);
-    assert.ok(harness.platform.state.requests.length > 0);
-    assert.ok(harness.platform.state.requests.every(request => /<Uname>current-contest-credential<\/Uname>/.test(request.body)));
-    const legacyStudent = createHash('sha256').update(JSON.stringify([eventId, accounts.teacher.id])).digest('hex').slice(0, 22);
-    assert.ok(harness.platform.state.students.has(`evs${legacyStudent}`));
-    assert.equal((await launch('teacher', card, eventId)).status, 200);
-});
-
-test('unbound cards use exact project associations and cannot send platform credentials to an unapproved sibling URL', async () => {
+test('an unbound card offers the profiles approved for its exact address, and keeps the chosen one', async () => {
     const net = await netProfile('已关联的 .NET 配置', 'approved-contest-credential');
     await seedCard({ configId: net.id, method: 'net', url: PLATFORM_URL });
     const sameProject = await seedCard({ configId: null, method: null, url: PLATFORM_URL });
-    const siblingUrl = `${PLATFORM_URL}/not-approved`;
-    const sibling = await seedCard({ configId: null, method: null, url: siblingUrl });
+    const sibling = await seedCard({ configId: null, method: null, url: PLATFORM_URL + '/not-approved' });
+    assert.deepEqual((await cardSelections()).get(sameProject), { mode: 'auto', profile: net });
+    // Another address never picks a profile by itself.
+    assert.equal((await cardSelections()).get(sibling).mode, 'manual');
 
-    let selections = await cardSelections('admin');
-    assert.deepEqual(selections.get(sameProject), { mode: 'auto', profile: net });
-    assert.equal(selections.has(sibling), false);
-    const rejected = await call('admin', API, { ...eventInput(sibling), ssoConfigId: net.id });
-    assert.ok([400, 403, 409].includes(rejected.status), rejected.text);
-    assert.deepEqual(harness.platform.state.requests, []);
-    assert.deepEqual(await events('admin', '/manage'), []);
-
-    const java = {
-        id: await harness.seedConfig(officialConfig('java'), { name: '已关联的 Java 配置' }),
-        name: '已关联的 Java 配置',
-        method: 'java'
-    };
-    await seedCard({ configId: java.id, method: 'java', url: PLATFORM_URL });
-    selections = await cardSelections('admin');
-    assert.equal(selections.get(sameProject).mode, 'manual');
-    assert.deepEqual(new Set(selections.get(sameProject).profiles.map(profile => profile.id)), new Set([net.id, java.id]));
-    const recognized = await call('admin', API, { ...eventInput(sameProject), ssoConfigId: java.id });
-    assert.equal(recognized.status, 201, recognized.text);
-    assert.deepEqual(recognized.data.event.ssoConfiguration, java);
-    const launchResponse = await launch('teacher', sameProject, recognized.data.event.id);
-    assert.equal(launchResponse.status, 200, launchResponse.text);
-    assert.equal(new URL(launchResponse.data.redirectUrl).pathname, '/DS50108/open/enterIndex');
+    const javaId = await harness.seedConfig(officialConfig('java'), { name: '已关联的 Java 配置' });
+    await seedCard({ configId: javaId, method: 'java', url: PLATFORM_URL });
+    const selection = (await cardSelections()).get(sameProject);
+    assert.equal(selection.mode, 'manual');
+    assert.deepEqual(new Set(selection.profiles.map(profile => profile.id)), new Set([net.id, javaId]));
+    const [chosen, other] = await draftRace([sameProject, sibling], undefined, [javaId, net.id]);
+    assert.equal((await prepare(chosen)).status, 200);
     assert.ok(harness.platform.state.requests.every(request => request.path.startsWith('/DS50108/open/')));
-
-    const superSelection = (await cardSelections('superAdmin')).get(sibling);
-    assert.equal(superSelection.mode, 'manual');
-    assert.ok(superSelection.profiles.some(profile => profile.id === net.id));
-    const firstSiblingRequest = harness.platform.state.requests.length;
-    const reviewed = await call('superAdmin', API, { ...eventInput(sibling, [accounts.otherTeacher.id]), ssoConfigId: net.id });
-    assert.equal(reviewed.status, 201, reviewed.text);
-    assert.deepEqual(reviewed.data.event.ssoConfiguration, net);
-    const siblingRequests = harness.platform.state.requests.slice(firstSiblingRequest);
-    assert.ok(siblingRequests.length > 0);
-    assert.ok(siblingRequests.every(request => request.path.startsWith('/DS50108/not-approved/')));
+    const count = harness.platform.state.requests.length;
+    assert.equal((await prepare(other)).status, 200);
+    assert.ok(harness.platform.state.requests.slice(count).every(request => request.path.startsWith('/DS50108/not-approved/')));
 });
 
-test('closing, expiring or removing teacher eligibility revokes event entry', async () => {
+test('replacing the card entry stops its race module', async () => {
     const card = await cardFor();
-    const closed = await openEvent('admin', card);
-    const close = await call('superAdmin', `${API}/${closed.id}/close`, {});
-    assert.equal(close.status, 200, close.text);
-    assert.equal(close.data.event.status, 'closed');
-    const expired = await openEvent('admin', card);
-    const now = Date.now();
-    await harness.run('UPDATE competition_events SET created_at = ?, expires_at = ? WHERE id = ?', now - 5000, now - 1000, expired.id);
-    const remains = await openEvent('admin', card);
-
-    assert.deepEqual((await events('teacher', '/mine')).map(item => item.id), [remains.id]);
-    for (const inactive of [closed, expired]) {
-        assert.equal((await launch('teacher', card, inactive.id)).status, 404);
-        assert.equal((await launch('admin', card, inactive.id)).status, 404);
-        assert.equal((await call('teacher', `${API}/${inactive.id}/seen`, {})).status, 404);
-    }
-    const inactive = (await events('admin', '/manage')).find(item => item.id === expired.id);
-    assert.equal(inactive.status, 'expired');
-    await harness.run('UPDATE competitions SET unlock_time = ? WHERE id = ?', new Date(now + 60000).toISOString(), card);
-    const outsideWindow = await launch('teacher', card, remains.id);
-    assert.equal(outsideWindow.status, 403, outsideWindow.text);
-    await harness.run('UPDATE competitions SET unlock_time = NULL WHERE id = ?', card);
-
-    await harness.run('UPDATE users SET role = ? WHERE id = ?', 'student', accounts.teacher.id);
-    try {
-        const revoked = await launch('teacher', card, remains.id);
-        assert.equal(revoked.status, 404, revoked.text);
-    } finally {
-        await harness.run('UPDATE users SET role = ? WHERE id = ?', 'teacher', accounts.teacher.id);
-    }
+    const [module] = await openRace([card, await cardFor('net')]);
+    await harness.run('UPDATE competitions SET url = ? WHERE id = ?', PLATFORM_URL + '-replacement', card);
+    const count = harness.platform.state.requests.length;
+    assert.equal((await launch('teacher', card, 'sim:' + module.id)).status, 409);
+    assert.equal(harness.platform.state.requests.length, count);
 });
 
-test('the publisher enters the dedicated Java teacher account and each invited teacher enters its own student in that class', async () => {
-    const card = await cardFor('java', { classType: 3 });
-    const event = await openEvent('admin', card, [accounts.teacher.id, accounts.otherTeacher.id]);
-    const provisioning = harness.platform.state.requests.slice();
-    const preparedStudents = provisioning.filter(item => item.operationName === 'getUserName');
-    assert.ok(preparedStudents.length, 'Java must attach a participant to establish the remote class before publish');
-    const classNames = new Set(preparedStudents.map(item => item.body.className));
-    assert.deepEqual(classNames, new Set([event.platformClassName]));
-    assert.deepEqual(new Set(preparedStudents.map(item => item.body.teacherUserName)), new Set([event.teacherAccountName]));
-    assert.deepEqual(new Set(preparedStudents.map(item => item.body.classMode)), new Set(['3']));
-    assert.ok(provisioning.some(item => item.operationName === 'getLoginTeacherName' && item.body.u === event.teacherAccountName));
-    assert.notEqual(event.teacherAccountName, `mc${accounts.admin.username}`);
-
-    for (const actor of ['otherAdmin', 'superAdmin', 'student']) {
-        assert.ok([403, 404].includes((await launch(actor, card, event.id)).status));
-    }
-    const ordinarySuperEntry = await call('superAdmin', SSO, {
-        competitionId: card,
-        context: { loginRole: 'teacher', loginName: event.teacherAccountName }
-    });
-    assert.equal(ordinarySuperEntry.status, 403, ordinarySuperEntry.text);
-    assert.equal(harness.platform.state.requests.length, provisioning.length);
-    const teacherEntry = await launch('admin', card, event.id, {
-        context: { loginRole: 'student', accountName: 'forged-account', className: 'forged-class' }
-    });
-    assert.equal(teacherEntry.status, 200, teacherEntry.text);
-    const teacherUrl = new URL(teacherEntry.data.redirectUrl);
-    assert.equal(teacherUrl.pathname, '/DS50108/open/teacherIndex');
-    assert.equal(teacherUrl.searchParams.get('className'), event.platformClassName);
-    assert.equal(teacherUrl.searchParams.get('classMode'), '3');
-    assert.equal((await events('teacher', '/mine'))[0].enteredAt, null);
-
-    const response = await call('teacher', `${SSO}/stream`, {
-        competitionId: card, competitionEventId: event.id,
-        context: { loginRole: 'teacher', studentIndex: 2, loginName: 'forged-account', className: 'forged-class' }
-    });
-    assert.equal(response.status, 200, response.text);
-    const result = response.text.match(/^event: result\r?\ndata: (.+)$/m)?.[1];
-    assert.ok(result, response.text);
-    const studentEntry = JSON.parse(result).data;
-    assert.equal(studentEntry.success, true);
-    assert.equal(new URL(studentEntry.redirectUrl).pathname, '/DS50108/open/enterIndex');
-    const otherEntry = await launch('otherTeacher', card, event.id);
-    assert.equal(otherEntry.status, 200, otherEntry.text);
-    const launches = harness.platform.state.requests.slice(provisioning.length);
-    assert.deepEqual(launches.filter(item => item.operationName === 'getLoginTeacherName').map(item => item.body.u),
-        [event.teacherAccountName]);
-    const studentTickets = launches.filter(item => ['trainingExamPaper', 'trainingExamPaperV2'].includes(item.operationName));
-    assert.equal(studentTickets.length, 2);
-    // Flag 1, the ordinary entry's setting, would erase the answers of a returning contestant.
-    assert.deepEqual(studentTickets.map(ticket => ticket.body.flag), ['2', '2']);
-    assert.deepEqual(studentTickets.map(ticket => ticket.body.u), [
-        expectedName(event, accounts.teacher.username), expectedName(event, accounts.otherTeacher.username)
-    ]);
-    const synchronized = [...preparedStudents, ...launches.filter(item => item.operationName === 'getUserName')];
-    assert.deepEqual(new Set(studentTickets.map(item => item.body.u)), new Set(synchronized.map(item => item.body.u)));
-    assert.ok(synchronized.every(item => item.body.className === event.platformClassName
-        && item.body.teacherUserName === event.teacherAccountName && item.body.classMode === '3'));
-    assert.doesNotMatch(JSON.stringify(launches), /forged-account|forged-class/);
-    assert.ok((await events('teacher', '/mine'))[0].enteredAt);
-    assert.ok((await events('otherTeacher', '/mine'))[0].enteredAt);
-    assert.deepEqual(await harness.rows('SELECT * FROM user_platform_account_status'), []);
-});
-
-test('replacing the card entry disables existing invitations', async () => {
-    const card = await cardFor();
-    const event = await openEvent('admin', card);
-    const requestCount = harness.platform.state.requests.length;
-    await harness.run('UPDATE competitions SET url = ? WHERE id = ?', 'http://localhost:9289/replaced-entry', card);
-    assert.deepEqual(await events('teacher', '/mine'), []);
-    assert.equal((await launch('teacher', card, event.id)).status, 404);
-    const [managed] = await events('admin', '/manage');
-    assert.equal(managed.status, 'inactive');
-    assert.doesNotMatch(JSON.stringify(managed), /replaced-entry|card_binding/);
-    assert.equal(harness.platform.state.requests.length, requestCount);
-});
-
-test('a SOAP contest creates a dedicated group and binds its teacher and roster to the same group', async () => {
+test('a SOAP race module creates a dedicated group and binds its teacher and roster to it', async () => {
     const card = await cardFor('net', { classType: 3 });
-    const event = await openEvent('admin', card, [accounts.teacher.id, accounts.otherTeacher.id]);
+    const [module] = await draftRace([card, await cardFor()], [accounts.teacher.id, accounts.otherTeacher.id]);
+    assert.equal((await prepare(module)).status, 200);
     const requests = harness.platform.state.requests.slice();
-    const groupID = harness.platform.state.groups.get(event.platformClassName);
+    const groupID = harness.platform.state.groups.get(module.platformClassName);
     assert.ok(groupID);
     assert.equal(harness.platform.state.groups.size, 1);
     assert.equal(requests.filter(item => item.operationName === 'AddMegagameGroup').length, 1);
-    const teacherCreate = requests.find(item => item.operationName === 'AddTeacher');
-    assert.ok(teacherCreate.body.includes(`>${groupID}<`));
-    assert.ok(harness.platform.state.teachers.has(event.teacherAccountName));
+    assert.ok(requests.find(item => item.operationName === 'AddTeacher').body.includes(`>${groupID}<`));
+    assert.ok(harness.platform.state.teachers.has(module.teacherAccountName));
     const studentCreates = requests.filter(item => item.operationName === 'AddStudent');
     assert.ok(studentCreates.length);
     assert.ok(studentCreates.every(item => item.body.includes(`>${groupID}<`)));
@@ -489,160 +178,75 @@ test('a SOAP contest creates a dedicated group and binds its teacher and roster 
     const passwords = studentCreates.flatMap(item => [...item.body.matchAll(studentPassword)].map(match => match[1]));
     assert.equal(new Set(passwords).size, 2);
     assert.ok(passwords.every(password => !password.startsWith('train_123')));
-    assert.deepEqual(harness.platform.state.students, new Set([
-        expectedName(event, accounts.teacher.username), expectedName(event, accounts.otherTeacher.username)
-    ]));
-    const teacherEntry = await launch('admin', card, event.id);
-    const studentEntry = await launch('teacher', card, event.id);
-    assert.equal(teacherEntry.status, 200, teacherEntry.text);
-    assert.equal(studentEntry.status, 200, studentEntry.text);
-    assert.ok(new URL(teacherEntry.data.redirectUrl).searchParams.has('needTheoryScore'));
-    assert.ok(!new URL(studentEntry.data.redirectUrl).searchParams.has('needTheoryScore'));
-    for (const entry of [teacherEntry, studentEntry]) {
-        assert.equal(new URL(entry.data.redirectUrl).searchParams.get('returnUrl'), 'http://marchcenter.local/');
-    }
-    assert.notEqual(teacherEntry.data.redirectUrl, studentEntry.data.redirectUrl);
+    assert.deepEqual(harness.platform.state.students, new Set(
+        [accounts.teacher, accounts.otherTeacher].map(account => expectedName(module, account.username))));
     assert.deepEqual(await harness.rows('SELECT * FROM user_platform_account_status'), []);
 });
 
-test('an unconfirmed provider account blocks invitations and retry reuses the same event and class', async () => {
-    const card = await cardFor('net', { classType: 3 });
-    const input = eventInput(card);
-    // Some vendor responses report success without confirming the requested account.
-    harness.platform.queueSoap('AddTeacher', { code: 10000, succ: true, message: 'no account confirmed', data: [] });
-    const rejected = await call('admin', API, input);
-    assert.equal(rejected.status, 502, rejected.text);
-    // The platform's own (masked) words reach the manager; the operation name does not.
-    assert.match(rejected.data.error, /创建教师账号.*平台返回码 10000.*no account confirmed/);
-    assert.doesNotMatch(rejected.data.error, /AddTeacher/);
-    assert.equal(rejected.data.cause, 'platform_rejected');
-    assert.equal(rejected.data.side, 'platform');
-    assert.equal(rejected.data.platformDetail, undefined);
-
-    const [failed] = await events('admin', '/manage');
-    assert.ok(failed, 'failed provisioning must be recorded for recovery');
-    assert.equal(failed.status, 'failed');
-    assert.equal(failed.canRetry, true);
-    assert.equal(failed.canEnterTeacher, false);
-    assert.equal(harness.platform.state.groups.size, 1);
-    const groupID = harness.platform.state.groups.get(failed.platformClassName);
-    assert.ok(groupID);
-    assert.deepEqual(await events('teacher', '/mine'), []);
-    for (const actor of ['admin', 'teacher']) {
-        assert.ok([403, 404, 409].includes((await launch(actor, card, failed.id)).status));
+test('a failed preparation names the step and side, and a retry reuses the same class', async () => {
+    const [module] = await draftRace([await cardFor('net', { classType: 3 }), await cardFor()]);
+    const failures = [
+        // Some vendor responses report success without confirming the requested account.
+        ['AddTeacher', { code: 10000, succ: true, message: 'no account confirmed', data: [] }, /创建教师账号.*平台返回码 10000.*no account confirmed/, 'platform_rejected'],
+        // The mock platform answers HTTP 500 when a queued answer throws.
+        ['AddTeacher', new Error('fixture platform unavailable'), /^「创建教师账号」未完成：竞赛平台服务器出错了（HTTP 500）.*不是你的网络问题/, 'platform_error']
+    ];
+    for (const [operation, answer, message, cause] of failures) {
+        harness.platform.queueSoap(operation, answer);
+        const failed = await prepare(module);
+        assert.equal(failed.status, 502, failed.text);
+        assert.match(failed.data.error, message);
+        assert.doesNotMatch(failed.data.error, /AddTeacher|object Object/);
+        assert.deepEqual([failed.data.cause, failed.data.side, failed.data.platformDetail], [cause, 'platform', undefined]);
+        assert.deepEqual((await call('teacher', RACES)).data.races, []);
     }
-    assert.ok([403, 404].includes((await call('otherAdmin', `${API}/${failed.id}/prepare`, {})).status));
-
-    await harness.run('UPDATE users SET username = ? WHERE id = ?', 'renamed-teacher', accounts.teacher.id);
-    let retry;
-    try {
-        retry = await call('superAdmin', `${API}/${failed.id}/prepare`, {});
-        assert.equal((await launch('teacher', card, failed.id)).status, 200);
-    } finally {
-        await harness.run('UPDATE users SET username = ? WHERE id = ?', accounts.teacher.username, accounts.teacher.id);
-    }
-    assert.ok([200, 201].includes(retry.status), retry.text);
-    assert.deepEqual(harness.platform.state.students, new Set([expectedName(failed, accounts.teacher.username)]));
-    const [recovered] = await events('admin', '/manage');
-    assert.equal(recovered.id, failed.id);
-    assert.equal(recovered.status, 'open');
-    assert.equal(recovered.platformClassName, failed.platformClassName);
-    assert.equal(recovered.teacherAccountName, failed.teacherAccountName);
-    assert.equal(harness.platform.state.groups.get(recovered.platformClassName), groupID);
-    assert.equal(harness.platform.state.groups.size, 1);
-    const [notice] = await events('teacher', '/mine');
-    assert.equal(notice.id, recovered.id);
-
-    const requestCount = harness.platform.state.requests.length;
-    const repeated = await call('admin', API, input);
-    assert.ok([200, 201].includes(repeated.status), repeated.text);
-    assert.equal(repeated.data.event.id, recovered.id);
-    assert.equal((await call('admin', API, { ...input, className: '被修改的班级' })).status, 409);
-    assert.equal(harness.platform.state.requests.length, requestCount, 'replayed publish must not reprovision');
-    assert.equal((await events('admin', '/manage')).length, 1);
-});
-
-test('a shared platform reserves each named account for one active competition', async () => {
-    const card = await cardFor();
-    const sibling = await cardFor();
-    const responses = await Promise.all([
-        // The same teacher can only be invited by its own administrator and the super administrator.
-        call('admin', API, eventInput(card)), call('superAdmin', API, eventInput(sibling))
-    ]);
-    assert.deepEqual(responses.map(response => response.status).sort(), [201, 409]);
-    const conflict = responses.find(response => response.status === 409);
-    assert.match(conflict.text, /同一平台的另一场竞赛/);
-    const winner = responses.find(response => response.status === 201).data.event;
-    assert.equal((await events('teacher', '/mine')).length, 1);
-    assert.equal((await call('superAdmin', `${API}/${winner.id}/close`, {})).status, 200);
-    const next = await openEvent('admin', card);
-    assert.notEqual(next.id, winner.id);
-    assert.deepEqual(harness.platform.state.students, new Set([winner, next].map(e => expectedName(e, accounts.teacher.username))));
+    assert.equal((await prepare(module)).status, 200);
+    assert.deepEqual([...harness.platform.state.groups.keys()], [module.platformClassName]);
+    assert.deepEqual(harness.platform.state.students, new Set([expectedName(module, accounts.teacher.username)]));
 });
 
 test('the Java student account spells a Chinese username in pinyin initials with a short hash', async () => {
-    const card = await cardFor();
     const username = 'Teacher 唐';
     await harness.run('UPDATE users SET username = ? WHERE id = ?', username, accounts.teacher.id);
     try {
-        const event = await openEvent('admin', card);
-        const response = await launch('teacher', card, event.id);
+        const card = await cardFor();
+        const [module] = await openRace([card, await cardFor('net')]);
+        const response = await launch('teacher', card, 'sim:' + module.id);
         assert.equal(response.status, 200, response.text);
         // 唐 → t; the hash keeps two Chinese usernames with the same initials apart.
         const owner = 'Teacher_t' + createHash('sha256').update(username).digest('hex').slice(0, 4);
-        assert.deepEqual(harness.platform.state.students, new Set([expectedName(event, owner)]));
         const ticket = harness.platform.state.requests.find(item => item.operationName === 'trainingExamPaper');
-        assert.equal(ticket.body.u, expectedName(event, owner));
+        assert.equal(ticket.body.u, expectedName(module, owner));
+        assert.ok(harness.platform.state.students.has(expectedName(module, owner)));
     } finally {
         await harness.run('UPDATE users SET username = ? WHERE id = ?', accounts.teacher.username, accounts.teacher.id);
     }
-});
-
-test('SOAP does not treat an existing platform account as a member of a new group', async () => {
-    const card = await cardFor('net');
-    harness.platform.queueSoap('IsStuExisted', { code: 10000, succ: true, data: ['existing'] });
-    const response = await call('admin', API, eventInput(card));
-    assert.equal(response.status, 502, response.text);
-    assert.match(response.data.error, /已有同名学生账号/);
-    assert.equal(response.data.cause, 'platform_rejected');
-    assert.equal(response.data.side, 'platform');
-    assert.equal(harness.platform.state.groups.size, 0);
-    assert.deepEqual(await events('teacher', '/mine'), []);
-});
-
-// The mock platform answers HTTP 500 when a queued answer throws.
-test('a platform server error during preparation names the step and side and keeps the event retryable', async () => {
-    const card = await cardFor('net');
-    harness.platform.queueSoap('AddTeacher', new Error('fixture platform unavailable'));
-    const response = await call('admin', API, eventInput(card));
-    assert.equal(response.status, 502, response.text);
-    assert.match(response.data.error, /^「创建教师账号」未完成：竞赛平台服务器出错了（HTTP 500）.*不是你的网络问题/);
-    assert.equal(response.data.cause, 'platform_error');
-    assert.equal(response.data.side, 'platform');
-    assert.equal(response.data.platformDetail, undefined);
-    const [failed] = await events('admin', '/manage');
-    assert.equal(failed.status, 'failed');
-    assert.equal(failed.canRetry, true);
 });
 
 test('ordinary card access cannot impersonate a contest teacher or student account', async () => {
     const card = await cardFor();
-    const event = await openEvent('admin', card);
-    const contestStudent = harness.platform.state.requests.find(item => item.operationName === 'getUserName').body.u;
-    const reserved = await call('superAdmin', SSO, {
-        competitionId: card, dryRun: true, context: { loginRole: 'student', loginName: contestStudent.toUpperCase() }
-    });
-    assert.equal(reserved.status, 403, reserved.text);
+    const [module] = await openRace([card, await cardFor('net')]);
+    const contestStudent = expectedName(module, accounts.teacher.username);
+    // Accounts of the removed competition events stay reserved through their old records.
+    const past = randomUUID();
+    await harness.run(`INSERT INTO competition_events (id, competition_id, card_binding, title, class_name, duration_hours, created_by, created_at, expires_at)
+        VALUES (?, ?, printf('%064d', 0), '往届竞赛', '往届班级', 1, 11, 1, 2)`, past, card);
+    await harness.run('INSERT INTO competition_event_teachers (event_id, teacher_id, platform_student_name, platform_student_key) VALUES (?, 13, ?, ?)',
+        past, '往届选手-BS', '往届选手-bs');
+    for (const loginName of [contestStudent.toUpperCase(), '往届选手-BS']) {
+        const reserved = await call('superAdmin', SSO, { competitionId: card, dryRun: true, context: { loginRole: 'student', loginName } });
+        assert.equal(reserved.status, 403, loginName + reserved.text);
+    }
     await harness.run('INSERT INTO user_access_policies (user_id, configured) VALUES (?, 1)', accounts.otherTeacher.id);
     await harness.run('INSERT INTO user_permissions (user_id, competition_id) VALUES (?, ?)', accounts.otherTeacher.id, card);
     const requestCount = harness.platform.state.requests.length;
 
     const forged = {
-        className: event.platformClassName, teacherUserName: event.teacherAccountName,
+        className: module.platformClassName, teacherUserName: module.teacherAccountName,
         accountName: contestStudent, studentList: [contestStudent]
     };
     const teacherEntry = await call('otherTeacher', SSO, {
-        competitionId: card, context: { ...forged, loginRole: 'teacher', loginName: event.teacherAccountName }
+        competitionId: card, context: { ...forged, loginRole: 'teacher', loginName: module.teacherAccountName }
     });
     const studentEntry = await call('otherTeacher', SSO, {
         competitionId: card, context: { ...forged, loginRole: 'student', loginName: contestStudent }
@@ -656,98 +260,7 @@ test('ordinary card access cannot impersonate a contest teacher or student accou
     assert.deepEqual(requests.filter(item => item.operationName === 'getLoginTeacherName').map(item => item.body.u), [ordinaryClass]);
     assert.deepEqual(requests.filter(item => item.operationName === 'trainingExamPaper').map(item => [item.body.u, item.body.flag]), [[ordinaryStudent, '1']]);
     const serialized = JSON.stringify(requests.map(item => item.body));
-    for (const name of [event.platformClassName, event.teacherAccountName, contestStudent]) assert.ok(!serialized.includes(name));
-});
-
-test('managers track notice progress per teacher and nobody else can read it', async () => {
-    const card = await cardFor();
-    const event = await openEvent('admin', card, [accounts.teacher.id, accounts.otherTeacher.id]);
-    const progress = async () => {
-        const response = await call('admin', `${API}/${event.id}/participants`);
-        assert.equal(response.status, 200, response.text);
-        return response.data.participants.map(row => [row.username, row.status, Boolean(row.seenAt), Boolean(row.enteredAt)]);
-    };
-    assert.deepEqual(await progress(), [['event-other-teacher', 'unread', false, false], ['event-teacher', 'unread', false, false]]);
-    assert.equal((await call('otherAdmin', `${API}/${event.id}/participants`)).status, 404, 'another group cannot read the roster');
-    assert.equal((await call('teacher', `${API}/${event.id}/participants`)).status, 403);
-
-    assert.equal((await call('teacher', `${API}/${event.id}/seen`, {})).status, 200);
-    const entered = await launch('otherTeacher', card, event.id);
-    assert.equal(entered.status, 200, entered.text);
-    // Opening the entry also counts as reading the notice.
-    assert.deepEqual(await progress(), [['event-other-teacher', 'issued', true, true], ['event-teacher', 'seen', true, false]]);
-});
-
-test('a class can be built ahead of a scheduled start and only opens entry at that time', async () => {
-    const card = await cardFor();
-    const startsAt = Date.now() + 3_600_000;
-    const endsAt = startsAt + 2 * 3_600_000;
-    const input = { ...eventInput(card, [accounts.teacher.id], '预约模拟赛'), className: '预约竞赛班级', startsAt, endsAt };
-    delete input.durationHours;
-
-    const late = await call('admin', API, { ...input, requestId: randomUUID(), startsAt: Date.now() - 60_000 });
-    assert.equal(late.status, 400, 'a scheduled start must be in the future');
-    const tooLong = await call('admin', API, { ...input, requestId: randomUUID(), endsAt: startsAt + 169 * 3_600_000 });
-    assert.equal(tooLong.status, 400, 'a scheduled contest lasts at most seven days');
-
-    const created = await call('admin', API, input);
-    assert.equal(created.status, 201, created.text);
-    const event = created.data.event;
-    assert.equal(event.status, 'scheduled');
-    assert.equal(event.startedAt, new Date(startsAt).toISOString());
-    assert.equal(event.expiresAt, new Date(endsAt).toISOString());
-    const [row] = await harness.rows('SELECT opened_at FROM competition_events WHERE id = ?', event.id);
-    assert.ok(row.opened_at != null, 'the class and accounts are prepared ahead of time');
-
-    const [notice] = (await events('teacher', '/mine')).filter(item => item.id === event.id);
-    assert.equal(notice?.status, 'scheduled', 'invited teachers see the upcoming contest');
-    assert.notEqual((await launch('teacher', card, event.id)).status, 200, 'no entry before the start');
-    assert.deepEqual((await events('admin', '/manage?status=scheduled')).map(item => item.id), [event.id]);
-    assert.deepEqual(await events('admin', '/manage?status=open'), []);
-
-    const started = Date.now() - 1000;
-    await harness.run('UPDATE competition_events SET scheduled_start_at = ?, opened_at = ? WHERE id = ?', started, started, event.id);
-    const [opened] = (await events('teacher', '/mine')).filter(item => item.id === event.id);
-    assert.equal(opened?.status, 'open');
-    const entered = await launch('teacher', card, event.id);
-    assert.equal(entered.status, 200, entered.text);
-});
-
-test('competition history pages past the first twenty records and filters by class and date', async () => {
-    const card = await cardFor();
-    const event = await openEvent('admin', card);
-    const [template] = await harness.rows('SELECT * FROM competition_events WHERE id = ?', event.id);
-    const columns = Object.keys(template);
-    for (let index = 0; index < 22; index++) {
-        const copy = {
-            ...template, id: randomUUID(), request_id: randomUUID(), platform_identity_at: null,
-            class_name: `历史班级 ${index}`, created_at: template.created_at - (index + 1) * 1000,
-            closed_at: template.created_at, closed_by: accounts.admin.id
-        };
-        await harness.run(`INSERT INTO competition_events (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
-            ...columns.map(column => copy[column]));
-    }
-    const page = async query => {
-        const response = await call('admin', `${API}/manage?${query}`);
-        assert.equal(response.status, 200, response.text);
-        return response.data;
-    };
-    const first = await page(`className=${encodeURIComponent('历史班级')}`);
-    assert.equal(first.events.length, 20);
-    assert.ok(first.nextCursor);
-    const second = await page(`className=${encodeURIComponent('历史班级')}&cursor=${first.nextCursor}`);
-    assert.equal(second.events.length, 2);
-    assert.equal(second.nextCursor, null);
-    assert.equal(new Set([...first.events, ...second.events].map(item => item.id)).size, 22, 'pages never repeat or skip a record');
-
-    const all = await page('');
-    assert.equal(all.events[0].id, event.id, 'the newest record leads');
-    assert.deepEqual((await page('status=open')).events.map(item => item.id), [event.id]);
-    assert.equal((await page('status=closed')).events.length, 20);
-    assert.deepEqual((await page('from=2000-01-01&to=2000-01-02')).events, []);
-    assert.equal((await call('admin', `${API}/manage?from=2026-02-30`)).status, 400);
-    assert.equal((await call('admin', `${API}/manage?cursor=bogus`)).status, 400);
-    assert.deepEqual((await call('otherAdmin', `${API}/manage`)).data.events, [], 'another administrator sees none of it');
+    for (const name of [module.platformClassName, module.teacherAccountName, contestStudent]) assert.ok(!serialized.includes(name));
 });
 
 test('simulation: super administrator publishes independent timed modules to accepted accounts only', async () => {
@@ -1107,14 +620,10 @@ test('simulation: a MCGo agent task runs as a race module with its own race iden
     await harness.run('UPDATE competitions SET paas_v2_plug_flag = ?, paas_v2_software_unique = ? WHERE id = ?',
         'race-task', 'agent-fixture', agentCard);
     const net = await cardFor('net');
-    const catalog = async (actor, query = '') => (await call(actor, API + '/cards' + query)).data.cards;
-    assert.ok(!(await catalog('root')).some(card => card.id === agentCard), 'an ordinary event never offers an agent');
-    assert.ok(!(await catalog('admin', '?simulation=1')).some(card => card.id === agentCard));
-    const listed = (await catalog('root', '?simulation=1')).find(card => card.id === agentCard);
+    const listed = (await call('root', API + '/cards')).data.cards.find(card => card.id === agentCard);
     assert.equal(listed.kind, 'agent');
     assert.ok(Number.isFinite(listed.agentGroupSort) && listed.agentGroupTitle, 'agents carry their group for the folded picker');
     assert.deepEqual(listed.ssoSelection, { mode: 'auto', profile: { id: configId, name: '智能体平台', method: 'paasV2' } });
-    assert.equal((await call('admin', API, eventInput(agentCard))).status, 400);
 
     const id = randomUUID();
     const startsAt = Date.now() + 60000;

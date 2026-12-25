@@ -320,14 +320,13 @@
 }
 .sim-dock {
   --sim-slot:calc(var(--mc-dock-tab-height,3rem) + var(--mc-dock-tab-gap,.5rem));
-  --sim-bottom:calc(var(--mc-dock-secondary-bottom,72px) + var(--mc-dock-account-offset,0px) + var(--sim-event-offset,0px) + var(--sim-gift-offset,0px));
+  --sim-bottom:calc(var(--mc-dock-secondary-bottom,72px) + var(--mc-dock-account-offset,0px) + var(--sim-gift-offset,0px));
   position:fixed; z-index:78; right:0; bottom:var(--sim-bottom);
   width:min(360px,calc(100% - 32px)); pointer-events:none; color:#183259;
   --dock-blue:#255bd0; --dock-paper:#fff; --dock-soft:#eef4ff; --dock-line:#dbe6fb; --dock-muted:#536784;
 }
-body:has(.competition-notice-dock[data-state=edge]) .sim-dock { --sim-event-offset:var(--sim-slot); }
 body:has(.gift-notice-dock[data-state=edge]) .sim-dock { --sim-gift-offset:var(--sim-slot); }
-body:has(.support-chat-dock > #support-chat-panel:not([hidden]),.competition-notice-dock[data-state=open],.gift-notice-dock[data-state=open]) .sim-dock { visibility:hidden; }
+body:has(.support-chat-dock > #support-chat-panel:not([hidden]),.gift-notice-dock[data-state=open]) .sim-dock { visibility:hidden; }
 .dark .sim-dock { color:#edf4ff; --dock-blue:#a9c7ff; --dock-paper:#192a45; --dock-soft:#253d61; --dock-line:#394e70; --dock-muted:#b7c9e4; }
 .sim-invite button { cursor:pointer; display:flex; align-items:center; justify-content:center; gap:8px; }
 .sim-dock button:focus-visible { outline:3px solid #75adff; outline-offset:2px; }

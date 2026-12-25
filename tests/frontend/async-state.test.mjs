@@ -80,89 +80,21 @@ after(async () => {
     await new Promise(resolve => server?.close(resolve));
 });
 
-test('competition tabs resize the dialog from its current height and hold it while records load', async () => {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'no-preference' });
-    try {
-        await page.addInitScript(() => {
-            window.__testApiOverride = async (_method, path) => {
-                if (path === '/competition-events/cards') return { cards: [{ id: 1, title: '竞赛卡片测试' }] };
-                if (path.startsWith('/competition-events/teachers?')) return { teachers: [{ id: 1, username: 'teacher-a' }] };
-                if (path === '/competition-events/manage') {
-                    await new Promise(resolve => { window.__releaseRecords = resolve; });
-                    return { events: [] };
-                }
-                return {};
-            };
-        });
-        await page.goto(`${origin}/?mode=competition-events`);
-        await page.addStyleTag({ path: path.resolve('src/styles/cloudflare-components.css') });
-        await page.addStyleTag({ path: path.resolve('src/components/competition-events/competitionEvents.css') });
-        const dialog = page.getByRole('dialog');
-        const className = dialog.getByPlaceholder('例如春季技能赛 A 班');
-        await dialog.getByText('teacher-a', { exact: true }).waitFor();
-        await className.fill('竞赛动画测试班');
-        await page.waitForFunction(() => document.querySelector('[role="dialog"]').getAnimations().length === 0);
-        const initialHeight = await dialog.evaluate(element => element.offsetHeight);
-        await dialog.getByRole('button', { name: '竞赛记录', exact: true }).click();
-        await page.waitForFunction(() => typeof window.__releaseRecords === 'function');
-        assert.equal(await dialog.evaluate(element => element.offsetHeight), initialHeight);
-        assert.equal(await className.isVisible(), false);
-
-        const sizes = await dialog.evaluate(async element => {
-            window.__releaseRecords();
-            async function nextHeightAnimation(previous) {
-                const end = performance.now() + 1500;
-                while (performance.now() < end) {
-                    await new Promise(requestAnimationFrame);
-                    const animation = element.getAnimations().find(candidate => (
-                        candidate !== previous && candidate.effect.getKeyframes()[0].height
-                    ));
-                    if (animation) return animation;
-                }
-                throw new Error('Dialog did not start a height animation');
-            }
-            const shrink = await nextHeightAnimation();
-            shrink.pause();
-            shrink.currentTime = 100;
-            const mid = element.offsetHeight;
-            const target = Number.parseFloat(shrink.effect.getKeyframes()[1].height);
-            const footer = element.querySelector('footer');
-            const midFooter = footer.getBoundingClientRect().top;
-            element.querySelector('.competition-event-tabs button').click();
-            const grow = await nextHeightAnimation(shrink);
-            grow.pause();
-            grow.currentTime = 0;
-            const reversedFrom = element.offsetHeight;
-            grow.currentTime = 100;
-            const reversedMid = element.offsetHeight;
-            const reversedFooter = footer.getBoundingClientRect().top;
-            grow.finish();
-            return { target, mid, midFooter, reversedFrom, reversedMid, reversedFooter, final: element.offsetHeight };
-        });
-        assert.ok(sizes.mid < initialHeight && sizes.mid > sizes.target);
-        assert.ok(Math.abs(sizes.reversedFrom - sizes.mid) <= 2);
-        assert.ok(sizes.reversedMid > sizes.reversedFrom && sizes.reversedMid < sizes.final);
-        assert.ok(sizes.reversedFooter > sizes.midFooter);
-        assert.equal(sizes.final, initialHeight);
-        assert.equal(await className.inputValue(), '竞赛动画测试班');
-    } finally { await page.close(); }
-});
-
 test('window motion releases keyboard focus when closing and skips delayed removal with reduced motion', async () => {
     for (const reducedMotion of ['no-preference', 'reduce']) {
         const page = await browser.newPage({ reducedMotion });
         try {
             await page.addInitScript(() => {
-                window.__testApiOverride = async () => ({ cards: [], teachers: [], totalPages: 1 });
+                window.__testApiOverride = async () => ({});
             });
-            await page.goto(`${origin}/?mode=competition-events&closed=1`);
+            await page.goto(`${origin}/?mode=window-motion`);
             await page.addStyleTag({ path: path.resolve('src/styles/cloudflare-components.css') });
             await page.addStyleTag({ path: path.resolve('src/styles/window-motion.css') });
-            const trigger = page.getByRole('button', { name: '打开竞赛窗口' });
+            const trigger = page.getByRole('button', { name: '打开窗口' });
             const dialog = page.getByRole('dialog');
             await trigger.click();
             await dialog.waitFor();
-            await page.waitForFunction(() => document.activeElement?.matches('input[type="search"]'));
+            await page.waitForFunction(() => document.activeElement?.closest('[role="dialog"]'));
             await page.waitForFunction(() => getComputedStyle(document.querySelector('[role="dialog"]')).opacity === '1');
             const state = await page.evaluate(async () => {
                 const windowShell = document.querySelector('.mc-window-transition');
@@ -179,7 +111,7 @@ test('window motion releases keyboard focus when closing and skips delayed remov
                     focus: document.activeElement?.textContent
                 };
             });
-            assert.equal(state.focus, '打开竞赛窗口');
+            assert.equal(state.focus, '打开窗口');
             if (reducedMotion === 'reduce') {
                 assert.equal(state.exists, false);
                 assert.equal(state.hiding, false);
@@ -1583,28 +1515,21 @@ test('received gifts use a separate glass dock and keep text readable after ackn
         await page.goto(`${origin}/?mode=app&incomingGifts=1&remind=1`);
         for (const file of [
             'src/styles/cloudflare-components.css', 'src/styles/glass-dock.css', 'src/styles/support-chat.css',
-            'src/styles/gift-notice.css', 'src/styles/window-motion.css', 'src/components/competition-events/competitionEvents.css'
+            'src/styles/gift-notice.css', 'src/styles/window-motion.css'
         ]) await page.addStyleTag({ path: path.resolve(file) });
 
         const gift = page.getByRole('region', { name: '礼物', exact: true });
-        const competition = page.getByRole('region', { name: '竞赛通知', exact: true });
         await gift.getByRole('heading', { name: '学习笔记' }).waitFor();
-        await competition.waitFor();
-        const bounds = await gift.boundingBox();
-        assert.ok(bounds.x + bounds.width < (await competition.boundingBox()).x);
         assert.equal(await page.getByRole('dialog', { name: '礼物' }).count(), 0);
-        await competition.getByRole('button', { name: '收起竞赛通知到右侧边缘' }).click();
         await gift.getByRole('button', { name: '稍后查看' }).click();
 
         await page.setViewportSize({ width: 320, height: 700 });
         const launcher = page.getByRole('button', { name: '打开礼物，2 份未读' });
-        const competitionTab = page.getByRole('button', { name: /^竞赛通知：/ });
         const supportTab = page.getByRole('button', { name: '打开客服' });
-        const [giftBounds, competitionBounds, supportBounds] = await Promise.all([
-            launcher.boundingBox(), competitionTab.boundingBox(), supportTab.boundingBox()
+        const [giftBounds, supportBounds] = await Promise.all([
+            launcher.boundingBox(), supportTab.boundingBox()
         ]);
-        assert.ok(giftBounds.y + giftBounds.height < competitionBounds.y);
-        assert.ok(competitionBounds.y + competitionBounds.height < supportBounds.y);
+        assert.ok(giftBounds.y + giftBounds.height < supportBounds.y);
         assert.equal(await page.evaluate(() => window.__calls.filter(call => call.url.endsWith('/read')).length), 0);
 
         await launcher.click();
@@ -2968,52 +2893,6 @@ test('simulation: two 50-point products with a Beijing start earlier today can c
         await modal.getByText('发布并邀请 1 人').click();
         assert.equal(await page.evaluate(() => window.__confirmations.at(-1).title), '确认立即开放模块');
         await modal.getByText(/总分 100/).waitFor();
-    } finally { await page.close(); }
-});
-
-test('competition loading: distinguish missing fields from slow product requests and recover after failure', async () => {
-    const page = await browser.newPage({ viewport: { width: 1200, height: 850 }, reducedMotion: 'no-preference' });
-    page.setDefaultTimeout(5000);
-    try {
-        await page.clock.install();
-        await page.addInitScript(() => {
-            window.__testApiOverride = async (method, url) => {
-                if (url.endsWith('/cards')) return { cards: [{ id: 1, title: '数字营销推广', ssoSelection: {
-                    mode: 'auto', profile: { id: 1, name: '实训平台', method: 'net' }
-                } }] };
-                if (url.includes('/teachers?')) return new Promise(resolve => {
-                    window.finishTeachers = () => resolve({ teachers: [{ id: 10, username: 'teacher-a' }], totalPages: 1 });
-                });
-                if (method === 'POST') return new Promise((_, reject) => {
-                    window.failProduct = () => reject(new Error('系统连接超时'));
-                });
-                return { events: [] };
-            };
-        });
-        await page.goto(origin + '/?mode=competition-events');
-        await page.addStyleTag({ path: path.resolve('src/components/competition-events/competitionEvents.css') });
-        const panel = page.locator('.competition-event-modal');
-        const submit = panel.locator('button[form]');
-        await panel.getByRole('radio').check();
-        await submit.locator('.competition-spinner').waitFor();
-        await page.waitForFunction(() => !!window.finishTeachers);
-        await page.evaluate(() => window.finishTeachers());
-        await panel.getByRole('checkbox').check();
-        await panel.getByText('请填写班级名称', { exact: true }).waitFor();
-        assert.equal(await submit.locator('.competition-spinner').count(), 0);
-        await panel.getByPlaceholder('例如春季技能赛 A 班').fill('技能竞赛 A 班');
-        await submit.click();
-        const spinner = submit.locator('.competition-spinner');
-        await spinner.waitFor();
-        assert.equal(await spinner.evaluate(node => getComputedStyle(node).animationName), 'competition-rotate');
-        assert.equal(await submit.isDisabled(), true);
-        await panel.locator('footer').getByText('数字营销推广').waitFor();
-        await page.clock.fastForward(8100);
-        await panel.getByText(/仍在等待系统响应/).waitFor();
-        await page.evaluate(() => window.failProduct());
-        await panel.getByText(/系统连接超时/).first().waitFor();
-        await spinner.waitFor({state: 'detached'});
-        assert.equal(await submit.isEnabled(), true);
     } finally { await page.close(); }
 });
 

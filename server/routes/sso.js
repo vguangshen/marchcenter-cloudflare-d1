@@ -50,7 +50,7 @@ import {
     resolveNetExpertTicket
 } from '../utils/officialCompat/expertStudentBinding.js';
 import { attachSsoModuleInitRoutes, platformFailureReply } from './ssoModuleInit.js';
-import { hasCompetitionPlatformIdentity, launchCompetitionEvent } from '../services/competitionEvents.js';
+import { hasCompetitionPlatformIdentity } from '../services/competitionEvents.js';
 import { REMOTE_CLASS_ACCOUNTS } from '../services/competitionExpiryCleanup.js';
 import { recordServerError } from '../services/systemLogs.js';
 import { describePlatformFailure } from '../utils/officialCompat/failureCause.js';
@@ -166,10 +166,10 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
     const { configId, method, competitionId, competitionEventId, context = {}, dryRun = false } = body || {};
     if (competitionEventId !== undefined) {
         if (dryRun) throw Object.assign(new Error('竞赛入口参数无效'), { status: 400 });
-        if (typeof competitionEventId === 'string' && competitionEventId.startsWith('sim:')) {
-            return launchSimulation(req.user, competitionEventId.slice(4), competitionId, { onStage, signal, dashboard: dashboardUrl(req) });
+        if (typeof competitionEventId !== 'string' || !competitionEventId.startsWith('sim:')) {
+            throw Object.assign(new Error('竞赛入口不存在或已关闭'), { status: 404 });
         }
-        return launchCompetitionEvent(req.user, competitionEventId, competitionId, { onStage, signal, soapReturnUrl: dashboardUrl(req).href });
+        return launchSimulation(req.user, competitionEventId.slice(4), competitionId, { onStage, signal, dashboard: dashboardUrl(req) });
     }
     if (competitionId && body.recheckAccount === true) forceAccountSync = true;
     const emittedStages = new Set();

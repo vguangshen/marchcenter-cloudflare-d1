@@ -223,21 +223,13 @@ export function createBaseSoapAdapter(options) {
         return successResult();
     }
 
-    async function commonCheckTrainWithTeacher(values, strict = false, requireNewStudentAccounts = false) {
+    async function commonCheckTrainWithTeacher(values, strict = false) {
         normalizeClassType(values.classType);
         if (MAX_RUN_YEAR_PROFILES.has(profileName)
             && values.maxRunYear !== undefined && values.maxRunYear !== null) {
             normalizeInt(values.maxRunYear, 'maxRunYear');
         }
         const requestedStudents = normalizeStudents(values.studentList);
-        const readStudents = async () => parseAccountExistence('IsStuExisted', await call('IsStuExisted', { accountList: requestedStudents }));
-        // Existence is platform-wide. An old account is no proof of membership in this event's group.
-        let students;
-        if (requireNewStudentAccounts && requestedStudents.length) {
-            students = await readStudents();
-            if (students.status === 'failure') return failedContestOperation('IsStuExisted', students.result);
-            if (students.accounts.length) return failedContestOperation('VerifyCompetitionStudentGroup', students.result);
-        }
         const group = await ensureGroup(values, strict);
         if (group.status === 'failure') return group.result;
 
@@ -263,7 +255,7 @@ export function createBaseSoapAdapter(options) {
         }
 
         if (requestedStudents.length === 0) return successResult();
-        students ??= await readStudents();
+        const students = parseAccountExistence('IsStuExisted', await call('IsStuExisted', { accountList: requestedStudents }));
         if (students.status === 'failure') {
             return strict ? failedContestOperation('IsStuExisted', students.result) : students.result;
         }
@@ -348,7 +340,7 @@ export function createBaseSoapAdapter(options) {
         commonGetLoginName: values => `${values.loginName}_${values.epuId}`,
         commonCheckTrain,
         commonCheckTrainWithTeacher,
-        prepareCompetitionClass: (values, { requireNewStudentAccounts } = {}) => commonCheckTrainWithTeacher(values, true, requireNewStudentAccounts),
+        prepareCompetitionClass: values => commonCheckTrainWithTeacher(values, true),
         commonReturnStudentBaseInfo: values => ticketAfterCheck(commonCheckTrain, values),
         commonReturnTeacherBaseInfo: values => ticketAfterCheck(commonCheckTrainWithTeacher, values),
         deleteStudentAccount: values => call('MarkStuDeleted', {

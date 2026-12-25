@@ -3,7 +3,7 @@ import { useWindowActive } from '../components/feedback/WindowTransition';
 
 const HEIGHT_EASING = 'cubic-bezier(.22, 1, .36, 1)';
 
-export function useModalSizeTransition(dialogRef, contentRef, { open = true, holdHeight = false } = {}) {
+export function useModalSizeTransition(dialogRef, contentRef, { open = true } = {}) {
     const updateRef = useRef(null);
     const active = useWindowActive();
 
@@ -71,5 +71,5 @@ export function useModalSizeTransition(dialogRef, contentRef, { open = true, hol
         };
     }, [contentRef, dialogRef, open]);
 
-    useLayoutEffect(() => { updateRef.current?.(holdHeight || !active); }, [active, holdHeight, open]);
+    useLayoutEffect(() => { updateRef.current?.(!active); }, [active, open]);
 }

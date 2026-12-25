@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import Root from '../../../src/Root.jsx';
 import AgentTaskCard from '../../../src/components/cards/AgentTaskCard.jsx';
-import CompetitionEventsManager from '../../../src/components/competition-events/CompetitionEventsManager.jsx';
 import WindowTransition from '../../../src/components/feedback/WindowTransition.jsx';
 import AddUserModal from '../../../src/components/modals/AddUserModal.jsx';
 import EditGiftModal from '../../../src/components/modals/EditGiftModal.jsx';
@@ -274,10 +273,6 @@ window.__testApi = async (method, url, body, requestToken) => {
     if (url.startsWith('/paas-v2/catalog')) return { tasks: scenario.get('largeCatalog') === '1'
         ? Array.from({ length: 500 }, (_, index) => ({ title: `Fixture task ${index}`, plugFlag: `task-${index}`, answerType: '1', cover: `https://covers.example/${index}.png` }))
         : [{ title: 'Fixture task', plugFlag: 'task-1', answerType: '1' }] };
-    if (incomingGifts && url === '/competition-events/mine') return { events: [{
-        id: 'fixture-contest', title: '受邀竞赛', cardTitle: '受邀竞赛', expiresAt: new Date(Date.now() + 60_000).toISOString()
-    }] };
-    if (incomingGifts && url === '/competition-events/fixture-contest/seen') return { event: { id: 'fixture-contest', seenAt: new Date().toISOString() } };
     if (incomingGifts && method === 'PATCH' && url.startsWith('/content/gifts/')) return { revision: '2' };
     if (url.startsWith('/content/updates')) return {
         announcements: { changed: false, revision: '1' },
@@ -361,12 +356,13 @@ function UserDirectoryFixture() {
     return <UserManager users={[teacher]} currentUser={{ id: 800, role: 'admin' }} total={53}
         listRevision={revision} onToggleStatus={() => setRevision(value => value + 1)} />;
 }
-function CompetitionEventsFixture() {
-    const [open, setOpen] = useState(scenario.get('closed') !== '1');
+function WindowMotionFixture() {
+    const [open, setOpen] = useState(false);
     return (
         <>
-            <button type="button" onClick={() => setOpen(true)}>打开竞赛窗口</button>
-            <WindowTransition>{open && <CompetitionEventsManager onClose={() => setOpen(false)} />}</WindowTransition>
+            <button type="button" onClick={() => setOpen(true)}>打开窗口</button>
+            <WindowTransition>{open && <EditGiftModal isOpen gift={{ id: 1, title: '练习链接', content: 'https://gifts.example', type: 'link' }}
+                onClose={() => setOpen(false)} onSave={() => setOpen(false)} />}</WindowTransition>
         </>
     );
 }
@@ -392,7 +388,7 @@ function AiSettingsFixture() {
 const fixtures = {
     profile: ProfileFixture, platform: PlatformFixture, auth: AuthFixture,
     'agent-score': AgentScoreFixture, 'user-directory': UserDirectoryFixture,
-    'competition-events': CompetitionEventsFixture, 'gift-editor': GiftEditorFixture,
+    'window-motion': WindowMotionFixture, 'gift-editor': GiftEditorFixture,
     'add-user': AddUserFixture, 'ai-settings': AiSettingsFixture
 };
 // Root, like main.jsx: the workbench, or the race arena page at /race/<id>.
