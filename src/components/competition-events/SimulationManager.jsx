@@ -5,7 +5,7 @@ import ModuleBrief from './ModuleBrief';
 import { DEFAULT_NOTES } from './simulationText';
 import ModuleLook, { RaceHomePreview } from './ModuleLook';
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Circle, CircleCheck, Eye, EyeOff, Search, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Circle, CircleCheck, Eye, EyeOff, Pencil, Search, Trash2 } from 'lucide-react';
 import { confirmAction } from '../../utils/uiFeedback';
 import SimulationBoard from './SimulationBoard';
 import { api } from '../../utils/api';
@@ -56,7 +56,7 @@ function ModuleTime({ label, value, clockOffset, onChange }) {
 function ModuleEditor({ item, index, length, clockOffset, change, changeLook, styleAll, move, remove }) {
     const now = Date.now() + clockOffset;
     const selection = item.card.ssoSelection;
-    const method = selection.profile?.method || selection.profiles?.find(p => p.id === item.ssoConfigId)?.method;
+    const method = cardMethod(item.card, item.ssoConfigId);
     const agent = item.card.kind === 'agent';
     return <article className="sim-panel sim-module">
         <div className="sim-module-head"><h3><span className="sim-number">{index + 1}</span><span className="sim-ellipsis" title={item.card.title}>{item.card.title}</span>{agent && <span className="sim-agent-tag">智能体</span>}</h3>
@@ -70,7 +70,7 @@ function ModuleEditor({ item, index, length, clockOffset, change, changeLook, st
             <label className="sim-span-3">模块名称<input value={item.title} maxLength={80} onChange={e => change({ title: e.target.value })}/></label>
             <label>取分类型<select value={item.scoreKind} onChange={e => change({ scoreKind: e.target.value })}>
                 <option value="train">实操成绩</option>
-                {!agent && method !== 'crossBorderCommerce' && <option value="theory">理论成绩</option>}
+                {hasTheory(item.card, method) && <option value="theory">理论成绩</option>}
             </select></label>
             <label>产品满分<input type="number" min="1" max="100000" value={item.fullScore}
                 onChange={e => change({ fullScore: e.target.value })}/></label>
@@ -90,6 +90,12 @@ function ModuleEditor({ item, index, length, clockOffset, change, changeLook, st
                 ' 开始时间已到。发布时可确认在准备完成后立即开放，也可修改开始时间。'}</small>
     </article>;
 }
+
+function cardMethod(card, ssoConfigId) {
+    const { profile, profiles } = card.ssoSelection;
+    return profile?.method || profiles?.find(p => p.id === ssoConfigId)?.method;
+}
+const hasTheory = (card, method) => card.kind !== 'agent' && method !== 'crossBorderCommerce';
 
 const kindName = kind => kind === 'theory' ? '理论' : '实操';
 
@@ -130,6 +136,8 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
     const [cards, setCards] = useState(null);
     const [preparing, setPreparing] = useState(null);
     const [title, setTitle] = useState('');
+    // The saved race being changed: { id, title }. Null while arranging a new one.
+    const [editing, setEditing] = useState(null);
     const [modules, setModules] = useState([]);
     const [players, setPlayers] = useState([]);
     const [query, setQuery] = useState('');
@@ -220,22 +228,60 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
             modules: modules.map(({ card, title, instructions, notes, start, end, scoreKind, fullScore, points, ssoConfigId, look }) => ({
                 competitionId: card.id, title, instructions, notes, startNow: beijingInstant(start) <= current, scoreKind, fullScore: +fullScore, points: +points, startsAt: beijingInstant(start), endsAt: beijingInstant(end), ssoConfigId, look
             })) };
-        const key = JSON.stringify(payload);
-        if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() };
-        const { id } = await api.post(root, { ...payload, id: request.current.id }, { retry: 0 });
+        let id = editing?.id;
+        if (id) await api.put(root + '/' + id, payload, { retry: 0 });
+        else {
+            const key = JSON.stringify(payload);
+            if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() };
+            ({ id } = await api.post(root, { ...payload, id: request.current.id }, { retry: 0 }));
+        }
         const race = (await reload()).find(r => r.id === id);
         if (!race) throw new Error('请刷新比赛记录后重试');
         navigate(2);
-        setTitle(''); setModules([]); setPlayers([]); request.current = null;
+        clear();
         await prepare(race);
+    }
+    function clear() {
+        setTitle(''); setModules([]); setPlayers([]); setEditing(null); request.current = null;
+    }
+    const arranging = !!(title.trim() || modules.length || players.length);
+    async function edit(race) {
+        if (arranging && editing?.id !== race.id && !await confirmAction({ title: '放弃当前编排', confirmText: '放弃并编辑',
+            message: '编排页还有未保存的内容，编辑「' + race.title + '」会替换这些内容。' })) return;
+        if (arranging && editing?.id === race.id) return navigate(0);
+        await run(async () => {
+            const [draft, fresh] = await Promise.all([api.get(root + '/' + race.id + '/draft', { retry: 0 }),
+                api.get('/competition-events/cards?simulation=1', { retry: 0 })]);
+            const known = new Map(fresh.cards.map(card => [card.id, card]));
+            const gone = draft.modules.filter(m => !known.has(m.competitionId)).map(m => m.title);
+            navigate(0);
+            setCards(fresh.cards);
+            setEditing({ id: race.id, title: race.title });
+            setTitle(draft.title);
+            setPlayers(draft.players);
+            setModules(draft.modules.filter(m => known.has(m.competitionId)).map(({ competitionId, startsAt, endsAt, ssoConfigId, look, ...m }) => {
+                const card = known.get(competitionId);
+                const offered = card.ssoSelection.profiles?.some(p => p.id === ssoConfigId);
+                // The card may have moved to a platform without a theory score.
+                const scoreKind = hasTheory(card, cardMethod(card, ssoConfigId)) ? m.scoreKind : 'train';
+                return { ...m, scoreKind, card, start: localTime(startsAt), end: localTime(endsAt), look: look || undefined, ssoConfigId: offered ? ssoConfigId : undefined };
+            }));
+            setMessage([gone.length && '以下模块的产品已不可用，未载入：' + gone.join('、'),
+                draft.disabledPlayers.length && '以下账号已停用，未载入：' + draft.disabledPlayers.join('、')].filter(Boolean).join('。'));
+        }, '正在读取比赛编排…');
+    }
+    async function discard() {
+        if (!await confirmAction({ title: '放弃修改', message: '「' + editing.title + '」将保持修改前的内容。', confirmText: '放弃修改' })) return;
+        clear();
+        navigate(2);
     }
     const close = async () => {
         // Escape reaches both windows: over the editor it only closes the preview.
         if (previewing) return setPreviewing(false);
         if (busy) return;
-        if ((title.trim() || modules.length || players.length) && !await confirmAction({
-            title: '放弃比赛编排', message: '关闭后，尚未发布的模块和邀请名单将丢失。', confirmText: '放弃编排'
-        })) return;
+        if (arranging && !await confirmAction(editing
+            ? { title: '放弃修改', message: '关闭后，对「' + editing.title + '」的修改不会保存，比赛仍在比赛记录中。', confirmText: '放弃修改' }
+            : { title: '放弃比赛编排', message: '关闭后，尚未发布的模块和邀请名单将丢失。', confirmText: '放弃编排' })) return;
         onClose();
     };
     if (scoreId) return <Overlay title="成绩与排名" close={() => setScoreId(null)}>
@@ -251,6 +297,8 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
         <div className="sim-body" ref={body}>
             {error && <p role="alert">{error} <button onClick={() => { setError(''); setRevision(v => v + 1); }}>刷新</button></p>}
             {message && <p role="status">{message}</p>}
+            {editing && step < 2 && <p className="sim-editing"><span>正在编辑「{editing.title}」，保存后会重新准备有变动的模块。</span>
+                <button type="button" disabled={!!busy} onClick={discard}>放弃修改</button></p>}
             {step === 0 && <>
                 <div className="sim-titlebar">
                     <label className="sim-title-field">比赛名称<input placeholder="例如：电子商务综合技能模拟赛" value={title} maxLength={80} onChange={e => setTitle(e.target.value)}/></label>
@@ -288,6 +336,8 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
                 {history?.map(r => {
                     const [status, tone] = raceStatus(r, Date.now());
                     const ended = status === '已结束';
+                    // Its saved version must not go out, or be closed, while changes to it are open.
+                    const changing = editing?.id === r.id;
                     return <article key={r.id} className="sim-panel sim-record">
                         <header className="sim-record-head">
                             <div className="sim-bar-title"><h3><span className="sim-ellipsis" title={r.title}>{r.title}</span><span className={'sim-chip is-' + tone}>{status}</span>
@@ -300,8 +350,9 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
                                         await api.post(root + '/' + r.id + '/score-visibility', { hidden: !r.scoresHidden }, { retry: 0 });
                                         await reload();
                                     })}>{r.scoresHidden ? <><Eye size={15} aria-hidden="true"/>对学生显示成绩</> : <><EyeOff size={15} aria-hidden="true"/>对学生隐藏成绩</>}</button>}
-                                {!ended && !r.publishedAt && preparing?.raceId !== r.id && <button className="primary" disabled={!!busy} onClick={() => run(() => prepare(r))}>继续准备并邀请</button>}
-                                {!ended && <button disabled={!!busy} onClick={async () => {
+                                {!ended && !changing && !r.publishedAt && preparing?.raceId !== r.id && <button className="primary" disabled={!!busy} onClick={() => run(() => prepare(r))}>继续准备并邀请</button>}
+                                {!r.publishedAt && !r.closedAt && <button disabled={!!busy} onClick={() => edit(r)}><Pencil size={15} aria-hidden="true"/>{changing ? '继续编辑' : '编辑'}</button>}
+                                {!ended && !changing && <button disabled={!!busy} onClick={async () => {
                                     if (await confirmAction({ title: '关闭比赛', confirmText: '关闭比赛',
                                         message: '确定关闭「' + r.title + '」？关闭后将停止签发所有模块入口，已进入的产品不会强制退出。' })) {
                                         run(async () => { await api.post(root + '/' + r.id + '/close', {}, { retry: 0 }); await reload(); });
@@ -333,8 +384,8 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
             <small role="status">{busy ? <>{step !== 1 && <Spinner/>} {busy}</> : (step === 0 ? '已选 ' + modules.length + ' / 12 · ' + (issue || (immediate.length ? immediate.length + ' 个模块已到开始时间，发布前将请你确认' : '可以邀请选手了'))
                 : step === 1 ? (issue || '全部模块准备成功后，选手会在首页收到邀请。') : '入场进度仅代表已签发入口，不代表完成比赛。')}</small>}
             {step === 0 && <button className="primary" disabled={!ready} onClick={() => navigate(1)}>下一步 · 邀请选手</button>}
-            {step === 1 && <button className="primary" disabled={!!busy || !ready || !players.length} aria-busy={!!busy} onClick={() => run(publish)}>{busy ? <><Spinner/>正在发布…</> : '发布并邀请 ' + players.length + ' 人'}</button>}
-            {step === 2 && <button className="primary" disabled={!!busy} aria-busy={!!preparing} onClick={() => navigate(0)}>{preparing ? <><Spinner/>正在准备…</> : '编排比赛'}</button>}
+            {step === 1 && <button className="primary" disabled={!!busy || !ready || !players.length} aria-busy={!!busy} onClick={() => run(publish)}>{busy ? <><Spinner/>正在发布…</> : (editing ? '保存并邀请 ' : '发布并邀请 ') + players.length + ' 人'}</button>}
+            {step === 2 && <button className="primary" disabled={!!busy} aria-busy={!!preparing} onClick={() => navigate(0)}>{preparing ? <><Spinner/>正在准备…</> : editing ? '返回编辑' : '编排比赛'}</button>}
         </footer>
     </Overlay>
     {previewing && <Overlay title="竞赛首页预览" close={() => setPreviewing(false)}>

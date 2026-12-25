@@ -2065,6 +2065,77 @@ test('simulation: system tools assembles an agent task and two products, prepare
     } finally { await page.close(); }
 });
 
+test('simulation: an unpublished race goes back to the editor with all its content and is saved in place', async () => {
+    const page = await browser.newPage({ viewport: { width: 1250, height: 820 } });
+    page.setDefaultTimeout(5000);
+    try {
+        await page.addInitScript(() => {
+            window.__confirmAnswer = true;
+            const cards = ['视觉营销', '数据分析'].map((title, i) => ({ id: i + 1, title, category: '实训', ssoSelection: { mode: 'auto' } }));
+            cards[0].ssoSelection.profile = { id: 2, name: '跨境', method: 'crossBorderCommerce' };
+            cards.push({ id: 5, title: '手动产品', category: '实训', ssoSelection: { mode: 'manual', profiles: [{ id: 7, name: '甲平台', method: 'net' }, { id: 8, name: '乙平台', method: 'net' }] } });
+            const start = Math.ceil(Date.now() / 3600000 + 24) * 3600000;
+            const module = (competitionId, title, extra) => ({ competitionId, title, instructions: '要求' + title, notes: '注意' + title,
+                startsAt: start, endsAt: start + 7200000, ssoConfigId: 8, scoreKind: 'train', fullScore: 100, points: 30, look: null, ...extra });
+            window.draft = { id: 'r1', title: '省赛模拟', players: [{ id: 3, username: '选手甲', role: 'student' }], disabledPlayers: ['停用乙'],
+                modules: [module(1, '视觉', { look: { icon: '05' }, scoreKind: 'theory' }), module(5, '手动'), module(99, '已删产品')] };
+            const race = { id: 'r1', title: '省赛模拟', publishedAt: null, closedAt: null, players: [{ username: '选手甲' }],
+                modules: window.draft.modules.map((m, i) => ({ ...m, id: 'm' + i })) };
+            const open = { ...race, id: 'r2', title: '已发布', publishedAt: 1 };
+            window.__simulationApi = (method, url, body) => {
+                if (url.includes('/cards?simulation=1')) return { cards };
+                if (url.endsWith('/draft')) return window.draft;
+                if (method === 'PUT') { window.saved = { url, body }; Object.assign(race, { title: body.title, modules: body.modules.map((m, i) => ({ ...m, id: 'n' + i })) }); return { id: 'r1' }; }
+                if (url.endsWith('/prepare')) throw new Error('产品配置已变更');
+                if (url.includes('/players?')) return { players: [] };
+                return { serverNow: Date.now(), races: [race, open] };
+            };
+        });
+        await page.goto(origin + '/?mode=maintenance&simulationTest=1');
+        await page.addStyleTag({ path: path.resolve('src/components/competition-events/simulation.css') });
+        await page.getByRole('button', { name: '系统工具', exact: true }).press('ArrowDown');
+        await page.getByRole('button', { name: '模拟比赛', exact: true }).click();
+        const modal = page.locator('.sim');
+        const records = modal.getByRole('button', { name: /比赛记录/ });
+        await records.click();
+        const record = modal.locator('.sim-record', { hasText: '省赛模拟' });
+        await record.waitFor();
+        assert.equal(await modal.getByRole('button', { name: '编辑', exact: true }).count(), 1, 'a published race has no edit button');
+        await record.getByRole('button', { name: '编辑', exact: true }).click();
+        await modal.getByText(/未载入：已删产品。以下账号已停用，未载入：停用乙/).waitFor();
+        const name = modal.getByPlaceholder(/电子商务综合/);
+        assert.equal(await name.inputValue(), '省赛模拟');
+        const items = modal.locator('.sim-module');
+        assert.equal(await items.count(), 2);
+        assert.equal(await items.nth(0).getByLabel('竞赛要求', { exact: true }).inputValue(), '要求视觉');
+        assert.equal(await items.nth(1).getByLabel('免密配置').inputValue(), '8');
+        // Leaving the changes keeps the saved race; editing starts from it again.
+        await name.fill('不要保存');
+        await modal.getByRole('button', { name: '放弃修改' }).click();
+        await record.getByRole('button', { name: '编辑', exact: true }).click();
+        await page.waitForFunction(() => document.querySelector('.sim-title-field input')?.value === '省赛模拟');
+        await items.nth(0).getByLabel('模块名称').fill('视觉新版');
+        // Looking at the records and coming back loses nothing.
+        await records.click();
+        assert.deepEqual(await record.locator('.sim-record-head button').allInnerTexts(), ['继续编辑'], 'the saved version cannot go out meanwhile');
+        await record.getByRole('button', { name: '继续编辑' }).click();
+        assert.equal(await items.nth(0).getByLabel('模块名称').inputValue(), '视觉新版');
+        await modal.getByText('下一步 · 邀请选手').click();
+        await modal.getByText('保存并邀请 1 人').click();
+        await modal.getByText(/视觉新版 准备失败/).waitFor();
+        const saved = await page.evaluate(() => window.saved);
+        assert.match(saved.url, /\/simulations\/r1$/);
+        assert.deepEqual(saved.body.players, [3]);
+        assert.equal(saved.body.modules[0].scoreKind, 'train');
+        assert.deepEqual(saved.body.modules.map(m => [m.competitionId, m.title, m.notes, m.points, m.ssoConfigId, m.look]),
+            [[1, '视觉新版', '注意视觉', 30, undefined, { icon: '05' }], [5, '手动', '注意手动', 30, 8, undefined]]);
+        assert.deepEqual(saved.body.modules.map(m => [m.startsAt, m.endsAt]), await page.evaluate(() => window.draft.modules.slice(0, 2).map(m => [m.startsAt, m.endsAt])));
+        // The failed race can be edited again.
+        await record.getByRole('button', { name: '编辑', exact: true }).waitFor();
+        assert.equal(await modal.locator('.sim-editing').count(), 0);
+    } finally { await page.close(); }
+});
+
 test('simulation: invited student enters the arena directly, reads instructions and is told the second module has not started', async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     page.setDefaultTimeout(5000);

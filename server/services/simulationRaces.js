@@ -44,18 +44,13 @@ export async function lookupPlayers(user, input) {
     return { players, missing: wanted.filter(n => !found.has(n.toLowerCase())) };
 }
 
-export async function createRace(user, input) {
-    admin(user);
-    const { id, title, modules, players } = input ?? {};
-    check(isCompetitionEventId(id) && typeof title === 'string' && title.trim() && title.length <= 80, '请填写比赛名称');
+// Checks an arrangement from the editor and resolves its accounts, cards and platform profiles.
+async function arrange(user, id, input) {
+    const { title, modules, players } = input ?? {};
+    check(typeof title === 'string' && title.trim() && title.length <= 80, '请填写比赛名称');
     check(Array.isArray(modules) && modules.length >= 2 && modules.length <= 12, '请选择 2 至 12 个不同产品');
     check(Array.isArray(players) && players.length && players.length <= 100 && new Set(players).size === players.length
         && players.every(n => Number.isSafeInteger(n) && n > 0 && n !== user.id), '请选择 1 至 100 名其他用户');
-    const [[existing]] = await pool.query('SELECT creator_id FROM simulation_races WHERE id = ?', [id]);
-    if (existing) {
-        check(existing.creator_id === user.id, '比赛编号冲突', 409);
-        return { id };
-    }
     const roster = JSON.stringify(players);
     const [participants] = await pool.query(`SELECT id, username FROM users WHERE is_disabled = 0
         AND id IN (SELECT value FROM json_each(?))`, [roster]);
@@ -66,12 +61,8 @@ export async function createRace(user, input) {
     const select = competitionSsoSelector(user, profiles, rows);
     const now = Date.now();
     const seen = new Set();
-    const queries = [
-        ['INSERT INTO simulation_races (id, title, creator_id, created_at) VALUES (?, ?, ?, ?)', [id, title.trim(), user.id, now]],
-        [`INSERT INTO simulation_invites (race_id, user_id, platform_username)
-            SELECT ?, json_extract(value, '$.id'), json_extract(value, '$.username') FROM json_each(?)`, [id, JSON.stringify(participants)]]
-    ];
-    for (const [index, item] of modules.entries()) {
+    const resolved = [];
+    for (const item of modules) {
         const agent = agents.find(row => row.id === item?.competitionId);
         const card = agent ?? rows.find(row => row.id === item?.competitionId);
         check(card && !seen.has(card.id), '产品不存在或已重复选择');
@@ -95,16 +86,124 @@ export async function createRace(user, input) {
             && points >= 1 && points <= 10000, '请填写有效的产品满分和模块分值');
         const look = cleanLook(item.look);
         check(look !== undefined, '模块图标或样式无效，请重新选择');
-        const moduleId = crypto.randomUUID();
-        queries.push([`INSERT INTO simulation_modules (id, race_id, position, competition_id, title, instructions, notes,
-            starts_at, ends_at, platform_sso_config_id, platform_sso_method, card_binding, score_kind, full_score, points, platform_names, look)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [moduleId, id, index, card.id, name.trim(),
-            instructions.trim(), notes.trim(), Math.max(now, startsAt), endsAt, profile.id, profile.method, storedCardBinding(card), scoreKind, fullScore, points,
-            JSON.stringify(agent ? agentRaceNames(moduleId) : platformNames(user.username, title.trim(), moduleId)),
-            look && JSON.stringify(look)]]);
+        resolved.push({ agent: !!agent, competitionId: card.id, title: name.trim(), instructions: instructions.trim(), notes: notes.trim(),
+            startsAt, opensAt: Math.max(now, startsAt), endsAt, profile, binding: storedCardBinding(card), scoreKind, fullScore, points,
+            look: look && JSON.stringify(look) });
     }
-    await pool.batch(queries);
+    return { title: title.trim(), participants, modules: resolved, now };
+}
+
+function insertInvites(id, participants) {
+    return [`INSERT INTO simulation_invites (race_id, user_id, platform_username)
+        SELECT ?, json_extract(value, '$.id'), json_extract(value, '$.username') FROM json_each(?)`, [id, JSON.stringify(participants)]];
+}
+
+function insertModule(user, id, raceTitle, position, item) {
+    const moduleId = crypto.randomUUID();
+    return [`INSERT INTO simulation_modules (id, race_id, position, competition_id, title, instructions, notes,
+        starts_at, ends_at, platform_sso_config_id, platform_sso_method, card_binding, score_kind, full_score, points, platform_names, look)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [moduleId, id, position, item.competitionId, item.title,
+        item.instructions, item.notes, item.opensAt, item.endsAt, item.profile.id, item.profile.method, item.binding,
+        item.scoreKind, item.fullScore, item.points,
+        JSON.stringify(item.agent ? agentRaceNames(moduleId) : platformNames(user.username, raceTitle, moduleId)), item.look]];
+}
+
+export async function createRace(user, input) {
+    admin(user);
+    const id = input?.id;
+    check(isCompetitionEventId(id), '比赛编号不正确');
+    const [[existing]] = await pool.query('SELECT creator_id FROM simulation_races WHERE id = ?', [id]);
+    if (existing) {
+        check(existing.creator_id === user.id, '比赛编号冲突', 409);
+        return { id };
+    }
+    const race = await arrange(user, id, input);
+    await pool.batch([
+        ['INSERT INTO simulation_races (id, title, creator_id, created_at) VALUES (?, ?, ?, ?)', [id, race.title, user.id, race.now]],
+        insertInvites(id, race.participants),
+        ...race.modules.map((item, index) => insertModule(user, id, race.title, index, item))
+    ]);
     return { id };
+}
+
+// Only a race whose invitations have not gone out may change.
+async function openDraft(user, id) {
+    admin(user);
+    const [[race]] = await pool.query('SELECT id, title, published_at, closed_at FROM simulation_races WHERE id = ? AND creator_id = ?', [id, user.id]);
+    check(race, '比赛不存在', 404);
+    check(!race.published_at && !race.closed_at, '比赛已发出邀请或已关闭，不能再编辑', 409);
+    return race;
+}
+
+/** The arrangement of an unpublished race, for the editor. */
+export async function readDraft(user, id) {
+    const { title } = await openDraft(user, id);
+    const [[modules], [invited]] = await Promise.all([
+        pool.query(`SELECT competition_id AS competitionId, title, instructions, notes, starts_at AS startsAt, ends_at AS endsAt,
+            platform_sso_config_id AS ssoConfigId, score_kind AS scoreKind, full_score AS fullScore, points, look
+            FROM simulation_modules WHERE race_id = ? ORDER BY position`, [id]),
+        pool.query(`SELECT u.id, u.username, u.role, u.is_disabled AS disabled FROM simulation_invites i JOIN users u ON u.id = i.user_id
+            WHERE i.race_id = ? ORDER BY u.username COLLATE NOCASE, u.id`, [id])
+    ]);
+    const players = invited.filter(player => !player.disabled).map(({ id: userId, username, role }) => ({ id: userId, username, role }));
+    return { id, title, players, disabledPlayers: invited.filter(player => player.disabled).map(player => player.username),
+        modules: modules.map(({ look, ...module }) => ({ ...module, look: look ? JSON.parse(look) : null })) };
+}
+
+const minute = time => Math.floor(time / 60000);
+
+/**
+ * Saves the edited arrangement of an unpublished race. A prepared module stays prepared while
+ * its platform class would be the same; every other module is replaced and prepared anew.
+ */
+export async function updateRace(user, id, input) {
+    const saved = await openDraft(user, id);
+    const race = await arrange(user, id, input);
+    const [[invites], [prepared]] = await Promise.all([
+        pool.query('SELECT user_id, platform_username FROM simulation_invites WHERE race_id = ?', [id]),
+        pool.query('SELECT * FROM simulation_modules WHERE race_id = ? AND ready_at IS NOT NULL', [id])
+    ]);
+    const names = new Map(invites.map(invite => [invite.user_id, invite.platform_username]));
+    // Class and account names carry the race title and the usernames.
+    const sameAccounts = saved.title === race.title && names.size === race.participants.length
+        && race.participants.every(player => names.get(player.id) === player.username);
+    // The editor shows whole minutes, a module opened at once started between two of them.
+    const kept = race.modules.map(item => sameAccounts && prepared.find(row => row.competition_id === item.competitionId
+        && row.card_binding === item.binding && row.platform_sso_config_id === item.profile.id && row.platform_sso_method === item.profile.method
+        && minute(row.starts_at) === minute(item.startsAt) && row.ends_at === item.endsAt));
+    const keptIds = kept.filter(Boolean).map(row => row.id);
+    const keptJson = JSON.stringify(keptIds);
+    try {
+        await pool.batch([
+            // Repeats the primary key, and so cancels the whole batch, when the race was published
+            // or closed meanwhile or a kept module is gone.
+            [`INSERT INTO simulation_races (id, title, created_at) SELECT id, title, created_at FROM simulation_races
+                WHERE id = ? AND (published_at IS NOT NULL OR closed_at IS NOT NULL OR (SELECT COUNT(*) FROM simulation_modules
+                    WHERE race_id = ? AND ready_at IS NOT NULL AND id IN (SELECT value FROM json_each(?))) <> ?)`, [id, id, keptJson, keptIds.length]],
+            ['UPDATE simulation_races SET title = ? WHERE id = ?', [race.title, id]],
+            ['DELETE FROM simulation_invites WHERE race_id = ?', [id]],
+            insertInvites(id, race.participants),
+            ['DELETE FROM simulation_modules WHERE race_id = ? AND id NOT IN (SELECT value FROM json_each(?))', [id, keptJson]],
+            // Positions are unique within a race: free them before they are given anew.
+            ['UPDATE simulation_modules SET position = -1 - position WHERE race_id = ?', [id]],
+            ...race.modules.map((item, index) => kept[index]
+                ? [`UPDATE simulation_modules SET position = ?, title = ?, instructions = ?, notes = ?, score_kind = ?, full_score = ?,
+                    points = ?, look = ? WHERE id = ?`, [index, item.title, item.instructions, item.notes, item.scoreKind, item.fullScore,
+                    item.points, item.look, kept[index].id]]
+                : insertModule(user, id, race.title, index, item)),
+            // Removing the only failed module leaves nothing to prepare.
+            publishPrepared(id)
+        ]);
+    } catch (error) {
+        check(!/unique constraint failed: simulation_races\.id/i.test(error.message), '比赛状态已变化，请刷新比赛记录后重试', 409);
+        throw error;
+    }
+    return { id };
+}
+
+function publishPrepared(id) {
+    return [`UPDATE simulation_races SET published_at = ? WHERE id = ? AND closed_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM simulation_modules WHERE race_id = ? AND ready_at IS NULL)`, [Date.now(), id, id]];
 }
 
 // `arena` names the race whose homepage is open: only that one carries its card looks,
@@ -246,9 +345,7 @@ export async function prepareModule(user, id, signal) {
         await moduleRow(id);
         await pool.batch([
             ['UPDATE simulation_modules SET ready_at = ? WHERE id = ?', [Date.now(), id]],
-            [`UPDATE simulation_races SET published_at = ? WHERE id = ? AND closed_at IS NULL
-                AND NOT EXISTS (SELECT 1 FROM simulation_modules WHERE race_id = ? AND ready_at IS NULL)`,
-            [Date.now(), row.race_id, row.race_id]]
+            publishPrepared(row.race_id)
         ]);
         return { success: true };
     }, { signal, leaseMs: 120000, waitMs: 3000 });

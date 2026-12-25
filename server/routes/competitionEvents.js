@@ -1,6 +1,6 @@
 import { assignJudges, judgeInbox, judgeSheet, submitJudging } from '../services/simulationJudges.js';
 import { scoreHistory, scoreBoard, refreshScores } from '../services/simulationScores.js';
-import { acceptRace, closeRace, setScoresHidden, createRace, findPlayers, listRaces, lookupPlayers, prepareModule } from '../services/simulationRaces.js';
+import { acceptRace, closeRace, setScoresHidden, createRace, findPlayers, listRaces, lookupPlayers, prepareModule, readDraft, updateRace } from '../services/simulationRaces.js';
 import express from '../compat/express.js';
 import { authMiddleware } from '../middleware/auth.js';
 import {
@@ -161,6 +161,12 @@ router.post('/simulations/players/lookup', endpoint('读取邀请名单失败', 
 }));
 router.post('/simulations', endpoint('创建模拟比赛失败', async (req, res) => {
     res.status(201).json(await createRace(req.user, req.body));
+}));
+router.get('/simulations/:id/draft', endpoint('读取比赛编排失败', async (req, res) => {
+    res.json(await readDraft(req.user, eventId(req)));
+}));
+router.put('/simulations/:id', endpoint('保存比赛修改失败', async (req, res) => {
+    res.json(await updateRace(req.user, eventId(req), req.body));
 }));
 router.post('/simulations/:id/prepare', endpoint('准备比赛模块失败', async (req, res) => {
     res.json(await prepareModule(req.user, eventId(req), req.raw?.signal));

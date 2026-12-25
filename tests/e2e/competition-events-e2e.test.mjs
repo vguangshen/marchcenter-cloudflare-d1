@@ -39,8 +39,8 @@ before(async () => {
 beforeEach(async () => { await harness.reset(); });
 after(async () => { await harness?.dispose(); });
 
-function call(actor, path, body) {
-    return harness.api(path, { headers: headers[actor], body });
+function call(actor, path, body, options) {
+    return harness.api(path, { headers: headers[actor], body, ...options });
 }
 
 // Administrators only use cards a super administrator granted them, so every
@@ -829,6 +829,69 @@ test('simulation: super administrator publishes independent timed modules to acc
     assert.equal((await launch('admin', java, 'sim:' + second.id)).status, 409);
     assert.equal((await launch('student', net, 'sim:' + first.id)).status, 409);
     assert.deepEqual((await call('student', root)).data.races, []);
+});
+
+test('simulation: an unpublished race returns to the editor and only its changed modules are prepared anew', async () => {
+    const root = API + '/simulations';
+    const net = await cardFor('net');
+    const java = await cardFor('java');
+    const third = await cardFor('net');
+    const id = randomUUID();
+    const path = root + '/' + id;
+    const startsAt = (Math.floor(Date.now() / 60000) + 60) * 60000;
+    const module = (competitionId, title) => ({ competitionId, title, instructions: '要求' + title, notes: '注意' + title, startsAt, endsAt: startsAt + 3600000, points: 40 });
+    const body = { id, title: '可编辑联赛', players: [11, 13], modules: [{ ...module(net, '甲'), look: { icon: '05' } }, module(java, '乙')] };
+    assert.equal((await call('root', root, body)).status, 201);
+    const manage = async () => (await call('root', root + '?manage=1')).data.races.find(race => race.id === id);
+    const save = (changes, actor = 'root') => call(actor, path, { ...body, ...changes }, { method: 'PUT' });
+    const prepare = async module => { const result = await call('root', root + '/' + module.id + '/prepare', {}); assert.equal(result.status, 200, result.text); };
+    assert.equal((await call('admin', path + '/draft')).status, 403);
+    assert.equal((await save({}, 'admin')).status, 403);
+    assert.equal((await call('root', root + '/' + randomUUID() + '/draft')).status, 404);
+
+    const draft = (await call('root', path + '/draft')).data;
+    assert.equal(draft.title, '可编辑联赛');
+    assert.deepEqual(draft.players.map(player => player.id).sort(), [11, 13]);
+    assert.deepEqual(draft.modules.map(m => [m.competitionId, m.title, m.instructions, m.notes, m.startsAt, m.points, m.look]),
+        [[net, '甲', '要求甲', '注意甲', startsAt, 40, { icon: '05' }], [java, '乙', '要求乙', '注意乙', startsAt, 40, null]]);
+
+    // A card changed after the race was arranged blocks it; saving again takes the card as it is now.
+    const [first, second] = (await manage()).modules;
+    await prepare(first);
+    await harness.run('UPDATE simulation_modules SET card_binding = ? WHERE id = ?', 'outdated', second.id);
+    assert.equal((await call('root', root + '/' + second.id + '/prepare', {})).status, 409);
+    // Order and texts do not touch the platform class of the prepared module.
+    assert.equal((await save({ modules: [body.modules[1], { ...body.modules[0], title: '甲改', points: 60 }] })).status, 200);
+    let race = await manage();
+    assert.deepEqual(race.modules.map(m => [m.title, m.points, !!m.readyAt]), [['乙', 40, false], ['甲改', 60, true]]);
+    assert.equal(race.modules[1].id, first.id);
+    assert.notEqual(race.modules[0].id, second.id);
+    assert.equal(race.publishedAt, null);
+
+    // Times, players and the race title belong to the platform class.
+    for (const changes of [{ modules: [{ ...body.modules[0], endsAt: startsAt + 7200000 }, body.modules[1]] }, { players: [11, 16] }, { title: '改名联赛' }]) {
+        assert.equal((await save({})).status, 200);
+        await prepare((await manage()).modules[0]);
+        assert.equal((await save(changes)).status, 200);
+        race = await manage();
+        assert.deepEqual(race.modules.map(m => !!m.readyAt), [false, false], JSON.stringify(changes));
+    }
+    assert.equal(race.title, '改名联赛');
+    assert.equal(race.players.length, 2);
+    assert.equal((await save({ modules: [body.modules[0]] })).status, 400);
+    assert.equal((await manage()).modules.length, 2, 'a refused change keeps the race');
+
+    // Dropping the only module that is not ready publishes the rest.
+    assert.equal((await save({ modules: [...body.modules, module(third, '丙')] })).status, 200);
+    for (const m of (await manage()).modules.slice(0, 2)) await prepare(m);
+    assert.equal((await manage()).publishedAt, null);
+    assert.equal((await save({})).status, 200);
+    assert.ok((await manage()).publishedAt > 0);
+    assert.equal((await call('teacher', root)).data.races.some(item => item.id === id), true);
+    // Once the invitations are out the race is fixed.
+    assert.equal((await call('root', path + '/draft')).status, 409);
+    assert.equal((await save({ title: '太晚' })).status, 409);
+    assert.equal((await call('root', path + '/close', {})).status, 200);
 });
 
 test('simulation: a module card look is validated, stored and sent only with its own race homepage', async () => {
