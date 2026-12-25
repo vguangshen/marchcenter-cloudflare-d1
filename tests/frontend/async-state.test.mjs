@@ -2065,7 +2065,7 @@ test('simulation: system tools assembles an agent task and two products, prepare
     } finally { await page.close(); }
 });
 
-test('simulation: invited student accepts, reads instructions and is told the second module has not started', async () => {
+test('simulation: invited student enters the arena directly, reads instructions and is told the second module has not started', async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     page.setDefaultTimeout(5000);
     try {
@@ -2075,15 +2075,7 @@ test('simulation: invited student accepts, reads instructions and is told the se
                 id: i + 1, title, product: title + '实训平台', competitionId: i + 11, instructions: '完成商品推广任务',
                 startsAt: now - 60000 + i * 3600000, endsAt: now + (i + 1) * 3600000
             })) };
-            // The arena is another document: the acceptance outlives the navigation.
-            if (sessionStorage.getItem('fixture-accepted')) race.acceptedAt = now;
-            window.__simulationApi = (_method, url) => {
-                if (url.endsWith('/accept')) {
-                    race.acceptedAt = now;
-                    sessionStorage.setItem('fixture-accepted', '1');
-                }
-                return { races: [structuredClone(race)], serverNow: Date.now() };
-            };
+            window.__simulationApi = () => ({ races: [structuredClone(race)], serverNow: Date.now() });
         });
         await page.goto(origin + '/?mode=app&simulationTest=1');
         await page.addStyleTag({ path: path.resolve('src/components/competition-events/simulation.css') });
@@ -2091,8 +2083,6 @@ test('simulation: invited student accepts, reads instructions and is told the se
         const tab = dock.getByRole('button', { name: /打开模拟比赛通知/ });
         assert.equal(await page.locator('.sim-banner').count(), 0);
         await dock.getByLabel('收起比赛通知').click();
-        await tab.click();
-        await dock.getByRole('button', { name: '接受邀请', exact: true }).click();
         await tab.click();
         await dock.getByText('进入赛场').click();
         // The arena opens as its own page in the same tab, without the workbench.
@@ -2106,6 +2096,7 @@ test('simulation: invited student accepts, reads instructions and is told the se
         assert.equal(await modal.getByText(/^开始时间：\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/).count(), 2);
         assert.ok(await modal.evaluate(el => el.scrollWidth <= el.clientWidth));
         await enterModule.nth(1).click();
+        await modal.getByText('距开始：').waitFor();
         await modal.getByRole('button', { name: '开 始', exact: true }).click();
         await modal.getByRole('alert').getByText('比赛时间未到').waitFor();
         assert.equal(await page.evaluate(() => window.__calls.some(call => call.url === '/sso/execute/stream')), false);
@@ -2222,6 +2213,56 @@ test('simulation: the organiser styles module cards with a live preview, and the
     } finally { await page.close(); }
 });
 
+test('simulation: a player may enter the arena early and waits there for the start', async () => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    try {
+        await page.addInitScript(() => {
+            const start = Date.now() + 600000;
+            window.__simulationApi = () => ({ serverNow: Date.now(), races: [{ id: 'early', title: '提前入场赛', modules: [
+                { id: 'a', title: '运营', product: '运营', competitionId: 1, startsAt: start, endsAt: start + 600000 }] }] });
+        });
+        await page.goto(origin + '/?mode=app&simulationTest=1');
+        const dock = page.locator('.sim-dock');
+        await dock.getByText(/可提前进入赛场等候/).waitFor();
+        await dock.getByText('进入赛场', { exact: true }).click();
+        await page.waitForURL(origin + '/race/early');
+        await page.getByText(/^比赛尚未开始，请在此等候。距开始 00:(10:00|09:\d\d)$/).waitFor();
+    } finally { await page.close(); }
+});
+
+test('simulation: the organiser hides results from students, whose arena then has no results entry', async () => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    try {
+        await page.addInitScript(() => {
+            const now = Date.now();
+            const race = { id: 'final', title: '决赛', publishedAt: 1, acceptedAt: 1, scoresHidden: sessionStorage.getItem('fixture-hidden') === '1', players: [],
+                modules: [{ id: 'a', title: '运营', product: '运营', competitionId: 1, readyAt: 1, startsAt: now - 1000, endsAt: now + 600000 }] };
+            window.__simulationApi = (_method, url, body) => {
+                if (url.endsWith('/score-visibility')) {
+                    race.scoresHidden = body.hidden;
+                    sessionStorage.setItem('fixture-hidden', body.hidden ? '1' : '0');
+                }
+                if (url.includes('/cards?simulation=1')) return { cards: [] };
+                return { races: [structuredClone(race)], serverNow: Date.now() };
+            };
+        });
+        await page.goto(origin + '/?mode=maintenance&simulationTest=1');
+        await page.getByRole('button', { name: '系统工具', exact: true }).press('ArrowDown');
+        await page.getByRole('button', { name: '模拟比赛', exact: true }).click();
+        const manager = page.getByRole('dialog', { name: '模拟比赛管理' });
+        await manager.getByRole('button', { name: '比赛记录' }).click();
+        await manager.getByRole('button', { name: '对学生隐藏成绩' }).click();
+        await manager.getByRole('button', { name: '对学生显示成绩' }).waitFor();
+        await manager.getByText('成绩未公开').waitFor();
+        await page.goto(origin + '/race/final');
+        await page.locator('.sim-race-user-trigger').click();
+        await page.getByLabel('关闭模拟比赛').waitFor();
+        assert.equal(await page.getByRole('button', { name: '成绩与排名' }).count(), 0);
+    } finally { await page.close(); }
+});
+
 test('simulation: one notification panel restores both player and judge invitations after reload', async () => {
     const page = await browser.newPage();
     page.setDefaultTimeout(5500);
@@ -2242,7 +2283,7 @@ test('simulation: one notification panel restores both player and judge invitati
         await page.reload();
         await dock.getByRole('button', { name: /打开模拟比赛通知，共 3 项/ }).click();
         await dock.getByText('立即评分').waitFor();
-        assert.equal(await dock.getByText('接受邀请').count(), 2);
+        assert.equal(await dock.getByText('进入赛场', { exact: true }).count(), 2);
     } finally { await page.close(); }
 });
 
@@ -2262,7 +2303,7 @@ test('simulation: ignored reminder stays folded until a module opens on server t
         await page.goto(origin + '/?mode=app&simulationTest=1');
         await page.addStyleTag({ path: path.resolve('src/components/competition-events/simulation.css') });
         const dock = page.locator('.sim-dock');
-        await dock.getByText('查看赛程').waitFor();
+        await dock.getByText(/可提前进入赛场等候/).waitFor();
         await page.clock.runFor(14000);
         await dock.getByRole('button', { name: /打开模拟比赛通知/ }).waitFor();
         await page.clock.fastForward(18000);

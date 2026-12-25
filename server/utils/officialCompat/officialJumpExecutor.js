@@ -273,7 +273,7 @@ export async function executeOfficialJump(config, context = {}, dependencies, { 
         const redirectUrl = method === 'java'
             ? (commonMethod === 'commonReturnTeacherBaseInfo'
                 ? buildJavaTeacherJumpUrl(baseUrl, resultData)
-                : buildJavaJumpUrl(baseUrl, resultData))
+                : buildJavaJumpUrl(baseUrl, resultData, context.returnUrl))
             : soapUrl(resultData);
         await reportStage('prepare_entry', '账号与班级已就绪，正在准备入口…');
         return redirectUrl;

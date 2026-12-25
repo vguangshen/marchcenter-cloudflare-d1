@@ -15,7 +15,7 @@ export async function scoreHistory(user) {
     const [races] = await pool.query(`SELECT r.id, r.title, COALESCE(r.closed_at, max(m.ends_at)) AS endTime
         FROM simulation_invites i JOIN simulation_races r ON r.id = i.race_id
         JOIN simulation_modules m ON m.race_id = r.id
-        WHERE i.user_id = ? AND i.accepted_at IS NOT NULL AND r.published_at IS NOT NULL
+        WHERE i.user_id = ? AND i.accepted_at IS NOT NULL AND r.published_at IS NOT NULL AND r.scores_hidden = 0
         GROUP BY r.id HAVING COALESCE(r.closed_at, max(m.ends_at)) <= ?
         ORDER BY endTime DESC LIMIT 30`, [user.id, Date.now()]);
     return { races };
@@ -51,11 +51,12 @@ export function standings(modules, players, entries, now, closedAt) {
 }
 
 export async function scoreBoard(user, raceId) {
-    const [[race]] = await pool.query(`SELECT r.id, r.title, r.closed_at, r.creator_id, i.accepted_at
+    const [[race]] = await pool.query(`SELECT r.id, r.title, r.closed_at, r.creator_id, r.scores_hidden, i.accepted_at
         FROM simulation_races r LEFT JOIN simulation_invites i ON i.race_id = r.id AND i.user_id = ?
         WHERE r.id = ? AND r.published_at IS NOT NULL`, [user.id, raceId]);
     const manager = isSuperAdmin(user) && race?.creator_id === user.id;
     if (!manager && !race?.accepted_at) throw fail(404, '暂无可查看的成绩');
+    if (!manager && race.scores_hidden) throw fail(403, '管理员暂未公开本场成绩与排名');
     const [modules] = await pool.query(`SELECT id, title, starts_at AS startsAt, ends_at AS endsAt,
         score_kind AS kind, full_score AS fullScore, points FROM simulation_modules WHERE race_id = ? ORDER BY position`, [raceId]);
     const [players] = await pool.query(`SELECT u.id, u.username FROM simulation_invites i JOIN users u ON u.id = i.user_id

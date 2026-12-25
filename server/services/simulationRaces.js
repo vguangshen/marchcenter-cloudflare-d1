@@ -107,12 +107,14 @@ export async function createRace(user, input) {
 }
 
 // `arena` names the race whose homepage is open: only that one carries its card looks,
-// since an uploaded icon is an image inside the row.
+// since an uploaded icon is an image inside the row. Opening it is also what joins the
+// race: an invited player needs no separate acceptance and may wait there for the start.
 export async function listRaces(user, manage, arena = '') {
     if (manage) admin(user);
+    else if (arena) await joinRace(user, arena);
     const now = Date.now();
     const [rows] = await pool.query(`SELECT r.id AS raceId, r.title AS raceTitle, r.published_at AS publishedAt,
-        r.closed_at AS closedAt, invite.accepted_at AS acceptedAt, m.id, m.title, m.competition_id AS competitionId,
+        r.closed_at AS closedAt, r.scores_hidden AS scoresHidden, invite.accepted_at AS acceptedAt, m.id, m.title, m.competition_id AS competitionId,
         card.title AS product, m.platform_sso_method = 'paasV2' AS agent, m.score_kind AS scoreKind, m.full_score AS fullScore, m.points, m.starts_at AS startsAt, m.ends_at AS endsAt, m.ready_at AS readyAt,
         CASE WHEN ? OR (invite.accepted_at IS NOT NULL AND m.starts_at <= ?) THEN m.instructions ELSE '' END AS instructions,
         ${manage ? `CASE WHEN m.platform_sso_method IS NOT 'paasV2' THEN json_extract(m.platform_names, '$.className') END AS platformClassName,
@@ -126,8 +128,8 @@ export async function listRaces(user, manage, arena = '') {
             AND EXISTS (SELECT 1 FROM simulation_modules live WHERE live.race_id = r.id AND live.ends_at > ?)`}
         ORDER BY r.created_at DESC, m.position`, [manage, now, manage ? '' : arena, user.id, user.id, user.id, ...(manage ? [] : [now])]);
     const races = new Map();
-    for (const { raceId, raceTitle, publishedAt, closedAt, acceptedAt, look, ...module } of rows) {
-        if (!races.has(raceId)) races.set(raceId, { id: raceId, title: raceTitle, publishedAt, closedAt, acceptedAt, modules: [] });
+    for (const { raceId, raceTitle, publishedAt, closedAt, scoresHidden, acceptedAt, look, ...module } of rows) {
+        if (!races.has(raceId)) races.set(raceId, { id: raceId, title: raceTitle, publishedAt, closedAt, scoresHidden: !!scoresHidden, acceptedAt, modules: [] });
         races.get(raceId).modules.push(look ? { ...module, look: JSON.parse(look) } : module);
     }
     if (manage) {
@@ -141,13 +143,18 @@ export async function listRaces(user, manage, arena = '') {
     return { races: [...races.values()], serverNow: now };
 }
 
-export async function acceptRace(user, id) {
+async function joinRace(user, id) {
     const now = Date.now();
     const [result] = await pool.query(`UPDATE simulation_invites SET accepted_at = COALESCE(accepted_at, ?)
         WHERE user_id = ? AND race_id = ? AND EXISTS (SELECT 1 FROM simulation_races r JOIN simulation_modules m
         ON m.race_id = r.id WHERE r.id = ? AND r.published_at IS NOT NULL AND r.closed_at IS NULL AND m.ends_at > ?)`,
     [now, user.id, id, id, now]);
-    check(result.affectedRows, '邀请不存在或比赛已结束', 404);
+    return result.affectedRows > 0;
+}
+
+// Only homepages opened before races could be entered directly still call this.
+export async function acceptRace(user, id) {
+    check(await joinRace(user, id), '邀请不存在或比赛已结束', 404);
     return { success: true };
 }
 
@@ -156,6 +163,15 @@ export async function closeRace(user, id) {
     const [result] = await pool.query('UPDATE simulation_races SET closed_at = ? WHERE creator_id = ? AND id = ? AND closed_at IS NULL',
         [Date.now(), user.id, id]);
     check(result.affectedRows, '比赛已关闭或不存在', 404);
+    return { success: true };
+}
+
+export async function setScoresHidden(user, id, hidden) {
+    admin(user);
+    check(typeof hidden === 'boolean', '成绩可见设置不正确');
+    const [result] = await pool.query('UPDATE simulation_races SET scores_hidden = ? WHERE creator_id = ? AND id = ?',
+        [Number(hidden), user.id, id]);
+    check(result.affectedRows, '比赛不存在', 404);
     return { success: true };
 }
 
@@ -245,7 +261,7 @@ export async function launchSimulation(user, id, competitionId, { onStage, signa
             && now >= row.starts_at && now < row.ends_at, '当前不在模块开放时段', 409);
         const [[invite]] = await pool.query(`SELECT i.accepted_at, i.platform_username FROM simulation_invites i JOIN users u ON u.id = i.user_id
             WHERE i.race_id = ? AND i.user_id = ? AND u.is_disabled = 0`, [row.race_id, user.id]);
-        check(invite?.accepted_at, '请先接受本场比赛邀请', 403);
+        check(invite?.accepted_at, '请从比赛页面进入模块', 403);
         await assertCompetitionAccess(user, competitionId, { acceptedSimulation: true });
         return { ...row, platform_student_name: simulationStudent(row, user.id, invite.platform_username) };
     };
@@ -257,7 +273,7 @@ export async function launchSimulation(user, id, competitionId, { onStage, signa
         const arena = new URL('/race/' + encodeURIComponent(row.race_id), dashboard).href;
         const context = { ...eventContext(row, 'student', row.starts_at, row.ends_at, user),
             onStage, accountWasReady: row.platform_sso_method !== 'java', soapReturnUrl: arena,
-            ...(row.platform_sso_method === 'paasV2' ? { returnUrl: arena } : {}) };
+            ...(['paasV2', 'java'].includes(row.platform_sso_method) ? { returnUrl: arena } : {}) };
         const { effectiveConfig, dependencies } = await resolveEventPlatform(row, context);
         const entry = await executePlatformCompetitionEntry(effectiveConfig, context, { ...dependencies, official: { signal } });
         signal?.throwIfAborted();

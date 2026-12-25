@@ -784,8 +784,10 @@ test('simulation: super administrator publishes independent timed modules to acc
     const count = harness.platform.state.requests.length;
     assert.equal((await call('root', prepareFirst, {})).status, 200);
     assert.equal(harness.platform.state.requests.length, count);
-    const accept = actor => call(actor, root + '/' + id + '/accept', {});
-    assert.equal((await accept('peerTeacher')).status, 404);
+    // Opening the arena is what joins the race; an account without an invitation sees nothing.
+    const enter = async actor => (await call(actor, root + '?arena=' + id)).data.races;
+    assert.deepEqual(await enter('peerTeacher'), []);
+    assert.equal((await call('peerTeacher', root + '/' + id + '/accept', {})).status, 404);
     const invite = (await call('student', root)).data.races[0];
     assert.equal(invite.modules[0].instructions, '');
     assert.equal(invite.modules[0].teacherAccountName, undefined);
@@ -793,7 +795,10 @@ test('simulation: super administrator publishes independent timed modules to acc
     assert.ok(harness.platform.state.groups.has(first.platformClassName));
     assert.ok(harness.platform.state.teachers.has(first.teacherAccountName));
     assert.equal(invite.players, undefined);
-    assert.equal((await accept('student')).status, 200);
+    assert.equal(invite.acceptedAt, null);
+    const joined = (await enter('student'))[0].acceptedAt;
+    assert.ok(joined > 0);
+    assert.equal((await enter('student'))[0].acceptedAt, joined);
     assert.equal((await launch('student', net, 'sim:' + first.id)).status, 409);
     await harness.run('UPDATE simulation_modules SET starts_at = ? WHERE id = ?', Date.now() - 1000, first.id);
     assert.equal((await launch('admin', net, 'sim:' + first.id)).status, 403);
@@ -809,10 +814,11 @@ test('simulation: super administrator publishes independent timed modules to acc
     assert.equal(new URL(entry.data.redirectUrl).searchParams.get('returnUrl'), 'http://marchcenter.local/race/' + id);
     assert.equal((await manage()).players.find(p => p.username === accounts.student.username).entered, 1);
     await harness.run('UPDATE simulation_modules SET starts_at = ? WHERE id = ?', Date.now() - 1000, second.id);
-    await accept('admin');
+    await enter('admin');
     const other = await launch('admin', java, 'sim:' + second.id);
     assert.equal(other.status, 200, other.text);
     assert.equal(new URL(other.data.redirectUrl).pathname, '/DS50108/open/enterIndex');
+    assert.equal(new URL(other.data.redirectUrl).searchParams.get('returnUrl'), 'http://marchcenter.local/race/' + id);
     await harness.run('UPDATE simulation_modules SET ends_at = ? WHERE id = ?', Date.now() - 10, first.id);
     assert.equal((await launch('student', net, 'sim:' + first.id)).status, 409);
     assert.equal((await call('root', root + '/' + id + '/close', {})).status, 200);
@@ -916,6 +922,17 @@ test('simulation scores: scheduled settlement matches platform accounts and rank
     assert.equal(mine.data.rows.find(r => r.self).total, 20);
     assert.ok(!mine.text.includes(accounts.admin.username));
     assert.equal((await call('student', root)).data.history[0].id, id);
+    // The organiser may keep the results from the players, and publish them again.
+    const hide = (hidden, actor = 'root') => call(actor, root + '/' + id + '/score-visibility', { hidden });
+    assert.equal((await hide(true, 'student')).status, 403);
+    assert.equal((await hide('yes')).status, 400);
+    assert.equal((await hide(true)).status, 200);
+    assert.equal((await call('student', board)).status, 403);
+    assert.ok((await call('student', root)).data.history.every(r => r.id !== id));
+    assert.equal((await call('root', board)).status, 200);
+    assert.equal((await call('root', root + '?manage=1')).data.races.find(r => r.id === id).scoresHidden, true);
+    assert.equal((await hide(false)).status, 200);
+    assert.equal((await call('student', board)).status, 200);
     await harness.run('UPDATE simulation_entries SET checked_at=NULL WHERE module_id=?', modules[0].id);
     harness.platform.queueSoap('GetStuTrainScore', { code: 10010, succ: false, message: 'unavailable' });
     assert.equal((await call('root', refresh, {})).data.scored, 0);

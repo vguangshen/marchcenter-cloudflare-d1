@@ -7,6 +7,8 @@ function requireString(value, label) {
     return value;
 }
 
+const returnSuffix = returnUrl => returnUrl ? `&returnUrl=${encodeURIComponent(returnUrl)}` : '';
+
 /** Official `jump`: return the configured URL byte-for-byte unchanged. */
 export function buildDirectJumpUrl(url) {
     return requireString(url, '跳转地址');
@@ -14,12 +16,13 @@ export function buildDirectJumpUrl(url) {
 
 /**
  * Official SoftService JAVA rule. `resultData` is already the query fragment
- * returned by the adapter (normally `u=<UTF-8 encoded ticket>`).
+ * returned by the adapter (normally `u=<UTF-8 encoded ticket>`). As QT100103
+ * did, `returnUrl` is where the product's 退出系统 and 返回模块列表 lead.
  */
-export function buildJavaJumpUrl(url, resultData) {
+export function buildJavaJumpUrl(url, resultData, returnUrl = '') {
     const base = requireString(url, '平台地址');
     const data = requireString(resultData, 'JAVA 返回参数');
-    return `${base}/open/enterIndex${base.includes('?') ? '&' : '?'}${data}`;
+    return `${base}/open/enterIndex${base.includes('?') ? '&' : '?'}${data}${returnSuffix(returnUrl)}`;
 }
 
 /**
@@ -48,6 +51,5 @@ export function buildSoapJumpUrl(url, ticket, type = 'itmc', options = {}) {
     const teacherSuffix = options?.includeNeedTheoryScore === true
         ? '&needTheoryScore=1'
         : '';
-    const returnSuffix = options?.returnUrl ? `&returnUrl=${encodeURIComponent(options.returnUrl)}` : '';
-    return `${base}/Login.aspx?type=${ticketType}&data=${data}${teacherSuffix}${returnSuffix}`;
+    return `${base}/Login.aspx?type=${ticketType}&data=${data}${teacherSuffix}${returnSuffix(options?.returnUrl)}`;
 }

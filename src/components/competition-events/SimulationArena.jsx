@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronLeft, CircleCheck, CircleX, Loader2, Power, Trophy, UserRound } from 'lucide-react';
+import { ChevronDown, ChevronLeft, CircleX, Power, Trophy, UserRound } from 'lucide-react';
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 import { DEFAULT_SITE_CONFIG } from '../../constants/config';
 import BrandLogo, { brandLogoHasTile } from '../branding/BrandLogo';
@@ -77,24 +77,17 @@ function Message({ message, done }) {
         return () => clearTimeout(timer);
     }, [message, done]);
     if (!message) return null;
-    const error = message.type === 'error';
-    const Icon = error ? CircleX : CircleCheck;
-    return <div key={message.key} className={'sim-race-message is-' + message.type} role={error ? 'alert' : 'status'}>
-        <Icon size={16} fill="currentColor" color="#fff" aria-hidden="true"/><p>{message.text}</p>
+    return <div key={message.key} className="sim-race-message is-error" role="alert">
+        <CircleX size={16} fill="currentColor" color="#fff" aria-hidden="true"/><p>{message.text}</p>
     </div>;
 }
 
-function ModuleIndex({ race, now, busy, accept, open, menu, titleRef }) {
-    const ended = race.modules.every(m => m.endsAt <= now);
+function ModuleIndex({ race, now, open, menu, titleRef }) {
+    const opens = Math.min(...race.modules.map(m => m.startsAt));
     return <div className="sim-race-index">
         <div className="sim-race-corner">{menu}</div>
         <div className="sim-race-logo"><h2 ref={titleRef} tabIndex={-1}>{race.title}</h2></div>
-        {!race.acceptedAt && <div className="sim-race-notice">
-            <span>接受邀请后，可在规定时间内进入各模块。</span>
-            <button type="button" className="sim-el-button is-primary is-small" aria-busy={busy}
-                disabled={busy || ended} onClick={accept}>
-                {busy && <Loader2 className="sim-race-spin" size={12} aria-hidden="true"/>}接受邀请</button>
-        </div>}
+        {now < opens && <div className="sim-race-notice" role="timer">比赛尚未开始，请在此等候。距开始 {countdown(opens - now)}</div>}
         <div className="sim-race-modules">
             {race.modules.map((m, index) => <ModuleCard key={m.id} item={m} index={index} open={open}/>)}
         </div>
@@ -161,7 +154,7 @@ function ModuleGuide({ item }) {
 }
 
 function ModulePage({ race, item, index, now, busy, start, back, menu, siteConfig, nameRef }) {
-    const live = now >= item.startsAt && now < item.endsAt;
+    const waiting = now < item.startsAt;
     const action = !item.competitionId ? <button type="button" className="sim-el-button" disabled>产品已下架</button>
         : now >= item.endsAt ? <button type="button" className="sim-el-button is-success" disabled>已结束</button>
             : <button type="button" className={'sim-el-button is-primary ' + (item.enteredAt ? 'is-continue' : 'is-start')}
@@ -176,7 +169,8 @@ function ModulePage({ race, item, index, now, busy, start, back, menu, siteConfi
                 </div>
             </div>
             <div className="sim-race-header-right">
-                {live && <div className="sim-race-countdown" role="timer"><span>倒计时：</span><span>{countdown(item.endsAt - now)}</span></div>}
+                {now < item.endsAt && <div className="sim-race-countdown" role="timer"><span>{waiting ? '距开始：' : '倒计时：'}</span>
+                    <span>{countdown((waiting ? item.startsAt : item.endsAt) - now)}</span></div>}
                 {menu}
             </div>
         </header>
@@ -195,14 +189,11 @@ function ModulePage({ race, item, index, now, busy, start, back, menu, siteConfi
 // The arena page (/race/<id>): the original student/index.jsp and module.jsp.
 // `inactive` while the scores window covers it; `onModule` keeps the open
 // module in the address so a refresh returns to it.
-export default function Arena({ race, now, busy, enter, accept, error, showScores, close, username, siteConfig,
+export default function Arena({ race, now, busy, enter, error, showScores, close, username, siteConfig,
     initialModule = null, onModule, inactive = false }) {
     const [detail, setDetail] = useState(() => race.modules.find(m => String(m.id) === String(initialModule))?.id ?? null);
     const [message, setMessage] = useState(null);
-    const [launching, setLaunching] = useState(false);
-    const accepted = !!race.acceptedAt;
-    const wasAccepted = useRef(accepted);
-    const say = useCallback((type, text) => setMessage({ type, text, key: Math.random() }), []);
+    const say = useCallback(text => setMessage({ text, key: Math.random() }), []);
     const done = useCallback(() => setMessage(null), []);
     const titleRef = useRef(null);
     const nameRef = useRef(null);
@@ -210,11 +201,7 @@ export default function Arena({ race, now, busy, enter, accept, error, showScore
     const firstFocus = useMemo(() => ({ get current() { return titleRef.current || nameRef.current; } }), []);
     const ref = useModalAccessibility(!inactive, () => { if (busy) return; if (detail) setDetail(null); else close(); },
         { initialFocusRef: firstFocus });
-    useEffect(() => { if (error) say('error', error); }, [error, say]);
-    useEffect(() => {
-        if (accepted && !wasAccepted.current) say('success', '操作成功');
-        wasAccepted.current = accepted;
-    }, [accepted, say]);
+    useEffect(() => { if (error) say(error); }, [error, say]);
     const index = race.modules.findIndex(m => m.id === detail);
     const item = race.modules[index];
     useEffect(() => { if (ref.current) ref.current.scrollTop = 0; }, [ref, detail]);
@@ -233,20 +220,17 @@ export default function Arena({ race, now, busy, enter, accept, error, showScore
         if (detail) nameRef.current?.focus({ preventScroll: true });
         else (ref.current?.querySelector(`[data-module="${left}"]`) || titleRef.current)?.focus({ preventScroll: true });
     }, [detail, ref]);
-    const menu = <UserMenu username={username} onScores={accepted ? showScores : null} close={close}/>;
+    const menu = <UserMenu username={username} onScores={race.scoresHidden ? null : showScores} close={close}/>;
     function start() {
-        if (now < item.startsAt) return say('error', '比赛时间未到');
-        if (!accepted) return say('error', '请先接受本场比赛邀请');
-        setLaunching(true);
+        if (now < item.startsAt) return say('比赛时间未到');
         enter(item);
     }
     return <main className={'sim-race ' + (item ? 'is-module' : 'is-index')} aria-label={race.title} ref={ref} tabIndex={-1}
         inert={inactive}>
         {item ? <ModulePage race={race} item={item} index={index} now={now} busy={busy} start={start} menu={menu}
             siteConfig={siteConfig} nameRef={nameRef} back={() => { if (!busy) setDetail(null); }}/>
-            : <ModuleIndex race={race} now={now} busy={busy} open={setDetail} menu={menu} titleRef={titleRef}
-                accept={() => { setLaunching(false); accept(); }}/>}
+            : <ModuleIndex race={race} now={now} open={setDetail} menu={menu} titleRef={titleRef}/>}
         <Message message={message} done={done}/>
-        {busy && launching && <RaceSpinner/>}
+        {busy && <RaceSpinner/>}
     </main>;
 }

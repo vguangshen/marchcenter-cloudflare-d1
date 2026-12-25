@@ -164,13 +164,11 @@ export default function RacePage({ raceId, moduleId }) {
         if (url !== window.location.pathname + window.location.search) window.history.replaceState(window.history.state, '', url);
     }, [raceId]);
 
-    async function act(module) {
+    async function enter(module) {
         setBusy(true);
         setError('');
         try {
-            if (module) {
-                if (!await launchSimulationModule(module, token)) throw new Error('未能打开比赛模块，请检查弹窗设置或稍后重试。');
-            } else await api.post(ROOT + '/' + encodeURIComponent(raceId) + '/accept', {}, { retry: 0 });
+            if (!await launchSimulationModule(module, token)) throw new Error('未能打开比赛模块，请检查弹窗设置或稍后重试。');
             await refresh();
         } catch (e) { setError(e.message); }
         finally { setBusy(false); }
@@ -185,7 +183,7 @@ export default function RacePage({ raceId, moduleId }) {
     return <>
         <Arena race={race} now={now} error={error} busy={busy} close={close} username={user.username}
             siteConfig={siteConfig} initialModule={moduleId} onModule={keepModule} inactive={scores}
-            showScores={() => setScores(true)} accept={() => act()} enter={act}/>
+            showScores={() => setScores(true)} enter={enter}/>
         {scores && <Overlay title="成绩与排名" close={() => setScores(false)}>
             <Suspense fallback={null}>
                 <SimulationBoard root={ROOT} id={race.id} back={() => setScores(false)}/>

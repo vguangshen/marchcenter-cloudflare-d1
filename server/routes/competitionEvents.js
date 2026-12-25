@@ -1,6 +1,6 @@
 import { assignJudges, judgeInbox, judgeSheet, submitJudging } from '../services/simulationJudges.js';
 import { scoreHistory, scoreBoard, refreshScores } from '../services/simulationScores.js';
-import { acceptRace, closeRace, createRace, findPlayers, listRaces, lookupPlayers, prepareModule } from '../services/simulationRaces.js';
+import { acceptRace, closeRace, setScoresHidden, createRace, findPlayers, listRaces, lookupPlayers, prepareModule } from '../services/simulationRaces.js';
 import express from '../compat/express.js';
 import { authMiddleware } from '../middleware/auth.js';
 import {
@@ -167,6 +167,9 @@ router.post('/simulations/:id/prepare', endpoint('准备比赛模块失败', asy
 }));
 router.post('/simulations/:id/accept', endpoint('接受邀请失败', async (req, res) => {
     res.json(await acceptRace(req.user, eventId(req)));
+}));
+router.post('/simulations/:id/score-visibility', endpoint('设置成绩可见失败', async (req, res) => {
+    res.json(await setScoresHidden(req.user, eventId(req), req.body?.hidden));
 }));
 router.post('/simulations/:id/close', endpoint('关闭比赛失败', async (req, res) => {
     res.json(await closeRace(req.user, eventId(req)));

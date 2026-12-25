@@ -1,23 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRight, ClipboardCheck, Flag, X } from 'lucide-react';
-import { api } from '../../utils/api';
 import { dateLabel } from './competitionEventDisplay';
-import { Spinner } from './CompetitionWait';
 
 function raceNotice(race, now) {
     const live = race.modules.filter(m => m.startsAt <= now && now < m.endsAt);
     const next = Math.min(...race.modules.filter(m => m.startsAt > now).map(m => m.startsAt));
     if (!live.length && !Number.isFinite(next)) return null;
     const started = race.modules.filter(m => m.startsAt <= now).map(m => m.id).join(',');
-    const phase = race.id + ':' + started;
     return {
-        race, key: phase + (race.acceptedAt ? ':joined' : ':invite'), joinedKey: phase + ':joined',
-        heading: !race.acceptedAt ? '模拟比赛邀请' : live.length ? '比赛进行中' : '已接受邀请',
+        race, key: race.id + ':' + started + ':joined',
+        heading: live.length ? '比赛进行中' : '模拟比赛邀请',
         title: race.title, live: !!live.length,
         info: live.length ? '已开放 · ' + live.map(m => m.title).join('、')
-            : race.modules.length + ' 个模块 · ' + dateLabel(next) + ' 开始（北京时间）',
-        action: !race.acceptedAt ? '接受邀请' : live.length ? '进入赛场' : '查看赛程'
+            : race.modules.length + ' 个模块 · ' + dateLabel(next) + ' 开始（北京时间），可提前进入赛场等候',
+        action: '进入赛场'
     };
 }
 
@@ -29,13 +26,11 @@ function readSeen(key) {
     return [];
 }
 
-export default function SimulationDock({ races, tasks, now, userId, root, refresh, openRace, openTask, hidden }) {
+export default function SimulationDock({ races, tasks, now, userId, openRace, openTask, hidden }) {
     const storageKey = 'mcgo.simulation.seen.' + userId;
     const [seen, setSeen] = useState(() => readSeen(storageKey));
     const [manual, setManual] = useState(false);
     const panel = useRef(null);
-    const [pending, setPending] = useState(null);
-    const [failure, setFailure] = useState(null);
     const items = races.map(r => raceNotice(r, now)).filter(Boolean);
     for (const task of tasks) {
         const live = task.opensAt <= now;
@@ -51,10 +46,9 @@ export default function SimulationDock({ races, tasks, now, userId, root, refres
         setSeen(current);
         try { localStorage.setItem(storageKey, JSON.stringify(current)); } catch { /* In-memory only. */ }
         setManual(false);
-        setFailure(null);
     }, [storageKey]);
     useEffect(() => {
-        if (hidden || !expanded || manual || pending || failure || !panel.current) return;
+        if (hidden || !expanded || manual || !panel.current) return;
         let idle = 0;
         const timer = setInterval(() => {
             const node = panel.current;
@@ -63,24 +57,12 @@ export default function SimulationDock({ races, tasks, now, userId, root, refres
             } else if (++idle >= 12) fold(JSON.parse(keys));
         }, 1000);
         return () => clearInterval(timer);
-    }, [hidden, expanded, manual, pending, failure, keys, fold]);
+    }, [hidden, expanded, manual, keys, fold]);
 
-    async function handle(item) {
-        if (pending) return;
-        if (item.task || item.race.acceptedAt) {
-            fold(JSON.parse(keys));
-            if (item.task) openTask(item.task);
-            else openRace(item.race.id);
-            return;
-        }
-        setPending(item.key);
-        setFailure(null);
-        try {
-            await api.post(root + '/' + item.race.id + '/accept', {}, { retry: 0 });
-            fold([...JSON.parse(keys), item.joinedKey]);
-            await refresh();
-        } catch (e) { setFailure({ id: item.race.id, message: e.message }); }
-        finally { setPending(null); }
+    function handle(item) {
+        fold(JSON.parse(keys));
+        if (item.task) openTask(item.task);
+        else openRace(item.race.id);
     }
     if (hidden || !items.length) return null;
     return createPortal(<div className="sim-dock" data-open={expanded}>
@@ -95,15 +77,12 @@ export default function SimulationDock({ races, tasks, now, userId, root, refres
         </button>
         <aside className="sim-invite" aria-label="模拟比赛通知" inert={!expanded}
             ref={panel}
-            onKeyDown={e => { if (e.key === 'Escape' && !pending) fold(JSON.parse(keys)); }}>
-            <button className="sim-fold" aria-label="收起比赛通知" disabled={!!pending} onClick={() => fold(JSON.parse(keys))}><X size={17}/></button>
+            onKeyDown={e => { if (e.key === 'Escape') fold(JSON.parse(keys)); }}>
+            <button className="sim-fold" aria-label="收起比赛通知" onClick={() => fold(JSON.parse(keys))}><X size={17}/></button>
             {items.map(item => <section key={item.key}>
                 <strong>{item.task ? <ClipboardCheck size={18}/> : <Flag size={18}/>}{item.heading}</strong>
                 <h3>{item.title}</h3><p>{item.info}</p>
-                {failure?.id && failure.id === item.race?.id && <p role="alert">{failure.message}</p>}
-                <button className="sim-go" disabled={!!pending} onClick={() => handle(item)}>
-                    {pending === item.key ? <><Spinner/>正在接受…</> : <>{item.action}<ArrowRight size={16}/></>}
-                </button>
+                <button className="sim-go" onClick={() => handle(item)}>{item.action}<ArrowRight size={16}/></button>
             </section>)}
         </aside>
     </div>, document.body);

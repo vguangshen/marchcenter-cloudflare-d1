@@ -341,7 +341,6 @@ body:has(.support-chat-dock > #support-chat-panel:not([hidden]),.competition-not
 .sim-invite strong { display:flex; gap:8px; align-items:center; color:var(--dock-blue); font-size:14px; }
 .sim-invite h3 { margin:12px 0 4px; font-weight:800; font-size:18px; }
 .sim-invite p { color:var(--dock-muted); font-size:14px; }
-.sim-invite [role=alert] { color:#c34734; margin-top:6px; }
 .sim-fold { float:right; position:sticky; top:12px; margin:12px 12px 0 0; width:34px; height:34px; border-radius:50%; color:var(--dock-muted); background:var(--dock-soft); }
 .sim-go { background:linear-gradient(115deg,#2462de,#564bdc); color:white; }
 .sim-go { margin-top:16px; width:100%; padding:10px; border-radius:11px; font-weight:700; }
@@ -372,7 +371,6 @@ html:has(.sim-race) { scrollbar-gutter:auto !important; }
 .sim-race.is-index { font-family:'微软雅黑','Microsoft YaHei',sans-serif; }
 .sim-race.is-index { background:#fff url('/simulation/bodybg.webp') 0 0 / cover no-repeat; }
 .sim-race.is-module { overflow:hidden; background:#f0f2f4; }
-.sim-race-spin { animation:sim-race-rotate 1s linear infinite; }
 
 /* el-button */
 .sim-el-button {
@@ -420,7 +418,6 @@ html:has(.sim-race) { scrollbar-gutter:auto !important; }
 .sim-race-message svg { flex:none; }
 .sim-race-message p { margin:0; font-size:14px; line-height:1; }
 .sim-race-message.is-error { color:#f56c6c; }
-.sim-race-message.is-success { color:#2d8cf0; }
 .sim-race-loading { position:fixed; inset:0; z-index:35; display:grid; place-items:center; background:rgba(255,255,255,.9); }
 .sim-race-loading svg { width:42px; height:42px; animation:sim-race-rotate 2s linear infinite; }
 .sim-race-loading circle { stroke:#409eff; stroke-width:2; stroke-linecap:round; stroke-dasharray:90,150; animation:sim-race-dash 1.5s ease-in-out infinite; }
@@ -456,7 +453,7 @@ html:has(.sim-race) { scrollbar-gutter:auto !important; }
 .sim-race-notice {
   display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:10px 16px; width:fit-content; max-width:calc(100% - 32px);
   position:absolute; top:240px; left:50%; z-index:1; transform:translateX(-50%);
-  margin:0; padding:12px 16px 12px 20px; color:#606266; background:#fff; border-radius:4px; box-shadow:0 2px 12px 0 rgba(0,0,0,.1);
+  margin:0; padding:12px 20px; color:#606266; font-variant-numeric:tabular-nums; background:#fff; border-radius:4px; box-shadow:0 2px 12px 0 rgba(0,0,0,.1);
 }
 .sim-race-modules { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; row-gap:40px; width:100%; }
 .sim-race-card {

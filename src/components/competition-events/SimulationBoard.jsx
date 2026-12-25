@@ -86,7 +86,12 @@ export default function SimulationBoard({ root, id, back }) {
             try {
                 const data = await api.get(url, { signal: ctl.signal, retry: 0 });
                 if (!ctl.signal.aborted) { setBoard(data); setError(''); }
-            } catch (e) { if (!ctl.signal.aborted) setError(e.message); }
+            } catch (e) {
+                if (ctl.signal.aborted) return;
+                // Hidden by the organiser meanwhile: take the open results away too.
+                if (e.status === 403) setBoard(null);
+                setError(e.message);
+            }
             finally { if (!ctl.signal.aborted) setLoading(false); }
         };
         void load();
@@ -217,7 +222,7 @@ export default function SimulationBoard({ root, id, back }) {
                 {pinned && <Row row={pinned} pinned/>}
                 </thead>
                 <tbody>{visible.map((r, i) => <Row key={current * PAGE + i} row={r}/>)}</tbody></table>
-                {!board.rows.length ? <p className="sim-table-empty">暂无已接受邀请的选手</p>
+                {!board.rows.length ? <p className="sim-table-empty">暂无选手进入赛场</p>
                     : !shown.length && <p className="sim-table-empty">没有符合条件的选手</p>}
             </div>
             {shown.length > 0 && <nav className="sim-pager" aria-label="成绩分页">

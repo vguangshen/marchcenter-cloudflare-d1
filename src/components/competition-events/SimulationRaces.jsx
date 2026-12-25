@@ -83,7 +83,7 @@ export default function SimulationRaces({ userId, manage, onClose, token, dashbo
         window.location.assign(raceUrl(raceId));
     }
     return <>
-        <SimulationDock races={races} tasks={tasks} now={now} userId={userId} root={ROOT} refresh={refresh}
+        <SimulationDock races={races} tasks={tasks} now={now} userId={userId}
             hidden={!!(manage || scoreId || judging || leaving)} openTask={setJudging} openRace={openRace}/>
         {judging && !manage && !scoreId && <SimulationJudging root={ROOT} Overlay={Overlay}
             task={tasks.find(t => t.id === judging.id) || judging} refresh={refresh}

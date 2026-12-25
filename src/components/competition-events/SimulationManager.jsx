@@ -3,7 +3,7 @@ import PlayerPicker from './PlayerPicker';
 import ProductCatalog from './ProductCatalog';
 import ModuleLook, { RaceHomePreview } from './ModuleLook';
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Circle, CircleCheck, Eye, Search, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Circle, CircleCheck, Eye, EyeOff, Search, Trash2 } from 'lucide-react';
 import { confirmAction } from '../../utils/uiFeedback';
 import SimulationBoard from './SimulationBoard';
 import { api } from '../../utils/api';
@@ -101,20 +101,20 @@ function raceStatus(r, now) {
 function Progress({ race }) {
     const [query, setQuery] = useState('');
     const players = race.players || [];
-    const accepted = players.filter(p => p.acceptedAt).length;
+    const arrived = players.filter(p => p.acceptedAt).length;
     const entered = players.filter(p => p.entered > 0).length;
     const needle = query.trim().toLowerCase();
     const list = players.filter(p => p.username.toLowerCase().includes(needle));
-    return <details className="sim-progress"><summary>接受邀请 {accepted} / {players.length} 人 · 查看入场进度</summary>
+    return <details className="sim-progress"><summary>进入赛场 {arrived} / {players.length} 人 · 查看入场进度</summary>
         <div className="sim-progress-tools">
             <label className="sim-search sim-search-sm"><Search size={15} aria-hidden="true"/><input type="search" aria-label="搜索参赛账号"
                 placeholder="搜索用户名" value={query} onChange={e => setQuery(e.target.value)}/></label>
-            <small>已接受 {accepted} · 已入场 {entered} · 待接受 {players.length - accepted}</small>
+            <small>已进赛场 {arrived} · 已进模块 {entered} · 未进赛场 {players.length - arrived}</small>
         </div>
         <div className="sim-table sim-compact" tabIndex={0} role="region" aria-label={race.title + ' 入场进度'}><table>
-            <thead><tr><th scope="col">用户名</th><th scope="col">接受状态</th><th scope="col">已签发入口</th></tr></thead>
+            <thead><tr><th scope="col">用户名</th><th scope="col">赛场状态</th><th scope="col">已签发入口</th></tr></thead>
             <tbody>{list.map(p => <tr key={p.username}><th scope="row">{p.username}</th>
-                <td><span className={'sim-chip is-' + (p.acceptedAt ? 'ok' : 'idle')}>{p.acceptedAt ? '已接受' : race.publishedAt ? '待接受' : '待邀请'}</span></td>
+                <td><span className={'sim-chip is-' + (p.acceptedAt ? 'ok' : 'idle')}>{p.acceptedAt ? '已进赛场' : race.publishedAt ? '未进赛场' : '待邀请'}</span></td>
                 <td>{p.acceptedAt ? p.entered + ' / ' + race.modules.length : '—'}</td></tr>)}</tbody>
         </table>{!list.length && <p className="sim-table-empty">没有匹配的账号</p>}</div>
     </details>;
@@ -289,10 +289,16 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
                     const ended = status === '已结束';
                     return <article key={r.id} className="sim-panel sim-record">
                         <header className="sim-record-head">
-                            <div className="sim-bar-title"><h3><span className="sim-ellipsis" title={r.title}>{r.title}</span><span className={'sim-chip is-' + tone}>{status}</span></h3>
+                            <div className="sim-bar-title"><h3><span className="sim-ellipsis" title={r.title}>{r.title}</span><span className={'sim-chip is-' + tone}>{status}</span>
+                                {r.publishedAt && r.scoresHidden && <span className="sim-chip is-idle">成绩未公开</span>}</h3>
                                 <small>{r.modules.length} 个模块 · {(r.players || []).length} 名受邀账号 · {dateLabel(Math.min(...r.modules.map(m => m.startsAt)))} 起</small></div>
                             <div className="sim-actions">
                                 {r.publishedAt && <button className="primary" disabled={!!busy} onClick={() => setScoreId(r.id)}>成绩与排名</button>}
+                                {r.publishedAt && <button disabled={!!busy} title={r.scoresHidden ? '学生现在看不到本场成绩与排名' : '学生现在可以查看本场成绩与排名'}
+                                    onClick={() => run(async () => {
+                                        await api.post(root + '/' + r.id + '/score-visibility', { hidden: !r.scoresHidden }, { retry: 0 });
+                                        await reload();
+                                    })}>{r.scoresHidden ? <><Eye size={15} aria-hidden="true"/>对学生显示成绩</> : <><EyeOff size={15} aria-hidden="true"/>对学生隐藏成绩</>}</button>}
                                 {!ended && !r.publishedAt && preparing?.raceId !== r.id && <button className="primary" disabled={!!busy} onClick={() => run(() => prepare(r))}>继续准备并邀请</button>}
                                 {!ended && <button disabled={!!busy} onClick={async () => {
                                     if (await confirmAction({ title: '关闭比赛', confirmText: '关闭比赛',
