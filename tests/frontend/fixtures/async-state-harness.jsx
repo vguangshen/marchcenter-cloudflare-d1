@@ -219,6 +219,13 @@ window.__testApi = async (method, url, body, requestToken) => {
     }
     if (url === '/competitions') return [];
     if (url === '/sso/student-accounts') return [];
+    if (url === '/paas-v2/dayu-account') {
+        if (method === 'PUT') {
+            if (body.password === 'wrong') throw new Error('大渔平台登录失败：用户名或密码错误');
+            window.__dayuAccount = body.username;
+        }
+        return { username: window.__dayuAccount || '' };
+    }
     if (scenario.has('directory') && url.startsWith('/paas-v2/groups')) {
         if (scenario.has('dragCards')) {
             if (method === 'GET') return { groups: [{ id: 1, title: 'Other智能体' }, { id: 2, title: '安徽分组' }], entries: [] };
@@ -244,7 +251,7 @@ window.__testApi = async (method, url, body, requestToken) => {
         };
         if (method === 'GET') return structuredClone(data);
         if (url.endsWith('/refresh')) {
-            if (window.__officialError) throw new Error(window.__officialError);
+            if (window.__officialError) throw Object.assign(new Error(window.__officialError), { code: 'dayu_account' });
             const fresh = window.__official || [];
             if (body.apply) {
                 // The server turns them into cards, which only /competitions returns.

@@ -108,7 +108,7 @@ npx wrangler secret put SOAP_STUDENT_INITIAL_PASSWORD
 
 也可以在后台“免密登录配置”页按接入方式保存凭据；这些字段会使用 `SSO_CONFIG_ENCRYPTION_KEY` 加密后写入 D1，浏览器读取配置时不会返回密钥原文（管理员可点击“显示”按需解密查看）。
 
-Other智能体来自大渔平台的官方智能体列表，超级管理员可在该分组点「刷新官方智能体」读取最新列表并加入新增的智能体，已有卡片不改动、不删除。该刷新和可选的 Dayu 封面增强使用 `DAYU_COVER_USERNAME` 和 `DAYU_COVER_PASSWORD` Secrets。若该组不完整，则整组回退到 `PAAS_V2_COVER_ADMIN_USERNAME` 和 `PAAS_V2_COVER_ADMIN_PASSWORD`。生产配置 `PAAS_V2_COVER_ADMIN_ENABLED=false` 暂停旧配置回退，确认凭据有效后可改为 `true`。两组均不完整时跳过增强、刷新会提示尚未配置账号，任务目录仍正常同步。封面增强的超时 `DAYU_COVER_TIMEOUT_MS` 默认 5000 毫秒，刷新固定为 60 秒；本地变量模板见 `.dev.vars.example`。
+Other智能体来自大渔平台的官方智能体列表，超级管理员可在该分组点「刷新官方智能体」读取最新列表并加入新增的智能体，已有卡片不改动、不删除。读取列表需要一个大渔普通用户账号，可在同一位置点「大渔账号」填写或更换，验证登录成功后加密保存到 D1，优先于下列 Secrets。该刷新和可选的 Dayu 封面增强在未保存账号时使用 `DAYU_COVER_USERNAME` 和 `DAYU_COVER_PASSWORD` Secrets。若该组不完整，则整组回退到 `PAAS_V2_COVER_ADMIN_USERNAME` 和 `PAAS_V2_COVER_ADMIN_PASSWORD`。生产配置 `PAAS_V2_COVER_ADMIN_ENABLED=false` 暂停旧配置回退，确认凭据有效后可改为 `true`。两组均不完整时跳过增强、刷新会提示尚未配置账号，任务目录仍正常同步。封面增强的超时 `DAYU_COVER_TIMEOUT_MS` 默认 5000 毫秒，刷新固定为 60 秒；本地变量模板见 `.dev.vars.example`。
 
 ## 6. 修改域名设置
 

@@ -227,3 +227,51 @@ test('refreshing Other agents without a configured account never contacts the pl
         assert.match(result.data.error, /尚未配置大渔平台账号/);
     } finally { await h.dispose(); }
 });
+
+test('a Dayu account saved online is verified, encrypted, preferred and never returned', async () => {
+    const h = await createProductionHarness({ bindings: { DAYU_COVER_USERNAME: 'deployed', DAYU_COVER_PASSWORD: 'deployed-secret' } });
+    const path = '/api/paas-v2/dayu-account';
+    const call = (method, body, headers) => h.api(path, { method, body, headers });
+    const logins = [];
+    h.platform.fetch = async request => {
+        const body = await request.json();
+        if (!request.url.endsWith('/auth/login')) return Response.json({ data: { content: [{ id: '1', name: '任务' }] } });
+        logins.push(body.username);
+        return Response.json(body.password.endsWith('-secret') ? { data: { access_token: 'fixture' } } : { code: 500, msg: '用户名或密码错误' });
+    };
+    const refresh = () => h.api('/api/paas-v2/groups/refresh', { body: {} });
+    try {
+        const admin = { id: 2, role: 'admin', username: 'account-admin' };
+        await h.seedUser(admin);
+        const headers = { Authorization: 'Bearer ' + await h.issueToken(admin) };
+        const saved = { username: ' online ', password: 'online-secret' };
+        assert.equal((await call('GET', undefined, headers)).status, 403);
+        assert.equal((await call('PUT', saved, headers)).status, 403);
+        assert.equal((await call('DELETE', undefined, headers)).status, 403);
+        assert.equal((await call('PUT', { username: 'online' })).status, 400);
+        assert.deepEqual((await call('GET')).data, { username: '' });
+
+        assert.deepEqual((await call('PUT', saved)).data, { username: 'online' });
+        const refused = await call('PUT', { username: 'typo', password: 'wrong' });
+        assert.equal(refused.status, 502);
+        assert.equal(refused.data.code, 'dayu_account');
+        const read = await call('GET');
+        assert.deepEqual(read.data, { username: 'online' }, 'a refused account does not replace the saved one');
+        const stored = () => h.rows("SELECT config_value FROM system_configs WHERE config_key = 'dayu_account'");
+        assert.equal((await stored())[0].config_value.includes('online-secret'), false);
+        assert.equal(JSON.stringify(h.logs).includes('online-secret'), false);
+
+        logins.length = 0;
+        assert.equal((await refresh()).status, 200);
+        assert.deepEqual((await call('DELETE')).data, { username: '' });
+        assert.equal((await refresh()).status, 200);
+        assert.deepEqual(logins, ['online', 'deployed']);
+        await h.run("INSERT INTO system_configs(config_key, config_value) VALUES ('dayu_account', ?)", JSON.stringify({ username: 'x', __encryptedSecrets: 'v1.a.b.c' }));
+        const broken = await refresh();
+        assert.equal(broken.status, 409);
+        assert.match(broken.data.error, /重新填写/);
+        assert.deepEqual((await call('GET')).data, { username: '', unreadable: true });
+        assert.equal((await call('DELETE')).status, 200);
+        assert.equal((await refresh()).status, 200, 'clearing an unreadable account returns to the deployed one');
+    } finally { await h.dispose(); }
+});

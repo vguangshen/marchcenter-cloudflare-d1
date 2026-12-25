@@ -2,7 +2,7 @@ import pool from '../config/db.js';
 import { authMiddleware, adminOnly } from '../middleware/auth.js';
 import { PLATFORM_THEME_VALUES, parseSavedCatalog } from '../utils/paasV2Platforms.js';
 import { createRequestDeadline } from '../utils/requestDeadline.js';
-import { fetchDayuAgents, loginDayu } from '../services/dayuAgents.js';
+import { clearDayuAccount, fetchDayuAgents, loginDayu, saveDayuAccount, savedDayuAccount } from '../services/dayuAgents.js';
 
 // Agents of the official square carry no softwareUnique: they open through this address.
 const DAYU_ENTRY = 'https://dayu.itmc.org.cn/prod-api/agent/open/enterIndex';
@@ -36,38 +36,69 @@ const route = handler => async (req, res) => {
 
 const text = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
 
-async function officialAgents(signal) {
-    const deadline = createRequestDeadline(60000, signal);
-    try {
-        const rows = await fetchDayuAgents(await loginDayu(deadline.signal), deadline.signal);
-        const agents = new Map();
-        for (const row of rows) {
-            const flag = typeof row?.id === 'string' ? row.id.trim() : Number.isSafeInteger(row?.id) ? String(row.id) : '';
-            const title = text(row?.name, 500);
-            if (!flag || flag.length > 160 || !title || agents.has(flag.toLowerCase())) continue;
-            const cover = text(row.cover, 4097);
-            agents.set(flag.toLowerCase(), { flag, title, description: text(row.introduce, 5000),
-                cover: /^https?:\/\//i.test(cover) && cover.length <= 4096 ? cover : null });
-        }
-        if (!agents.size) throw Object.assign(new Error('官方返回了空列表，已保留现有智能体'), { status: 502, dayu: true });
-        return agents;
-    } catch (error) {
-        if (deadline.signal.aborted) throw Object.assign(new Error('读取官方智能体超时，请稍后重试'), { status: 504, dayu: true });
-        throw error;
+// Runs one exchange with Dayu; every failure leaves with a message for the administrator.
+async function withDayu(req, res, timeoutMs, work) {
+    const deadline = createRequestDeadline(timeoutMs, req.raw?.signal);
+    try { return await work(deadline.signal); }
+    catch (error) {
+        const timedOut = deadline.signal.aborted;
+        if (!timedOut && !error.dayu) throw error;
+        console.error('dayu', timedOut ? 'timeout' : error.message);
+        res.status(timedOut ? 504 : error.status).json({
+            error: timedOut ? '大渔平台响应超时，请稍后重试' : error.message,
+            ...(error.code === 'dayu_account' ? { code: error.code } : {})
+        });
+        return null;
     } finally { deadline.dispose(); }
 }
 
+async function officialAgents(signal) {
+    const rows = await fetchDayuAgents(await loginDayu(signal), signal);
+    const agents = new Map();
+    for (const row of rows) {
+        const flag = typeof row?.id === 'string' ? row.id.trim() : Number.isSafeInteger(row?.id) ? String(row.id) : '';
+        const title = text(row?.name, 500);
+        if (!flag || flag.length > 160 || !title || agents.has(flag.toLowerCase())) continue;
+        const cover = text(row.cover, 4097);
+        agents.set(flag.toLowerCase(), { flag, title, description: text(row.introduce, 5000),
+            cover: /^https?:\/\//i.test(cover) && cover.length <= 4096 ? cover : null });
+    }
+    if (!agents.size) throw Object.assign(new Error('官方返回了空列表，已保留现有智能体'), { status: 502, dayu: true });
+    return agents;
+}
+
 export function registerAgentGroups(router) {
+    // The Dayu account that reads the official list. The password never leaves the server.
+    router.get('/dayu-account', authMiddleware, adminOnly, route(async (_req, res) => {
+        res.setHeader('Cache-Control', 'no-store');
+        const account = await savedDayuAccount().catch(error => { if (error.dayu) return { unreadable: true }; throw error; });
+        res.json({ username: account?.username || '', ...(account?.unreadable ? { unreadable: true } : {}) });
+    }));
+
+    router.put('/dayu-account', authMiddleware, adminOnly, route(async (req, res) => {
+        const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+        const password = typeof req.body?.password === 'string' ? req.body.password : '';
+        if (!username || username.length > 100 || !password || password.length > 200) {
+            return res.status(400).json({ error: '请填写大渔账号和密码' });
+        }
+        const account = { username, password };
+        // Only an account that signs in replaces the saved one.
+        if (!await withDayu(req, res, 20000, signal => loginDayu(signal, account))) return undefined;
+        await saveDayuAccount(account);
+        return res.json({ username });
+    }));
+
+    router.delete('/dayu-account', authMiddleware, adminOnly, route(async (_req, res) => {
+        await clearDayuAccount();
+        res.json({ username: '' });
+    }));
+
     // Compares Other智能体 with the official square. Without `apply` it only
     // reports; with it the new agents become cards. Existing cards keep their
     // text, group and grants, and none is removed.
     router.post('/groups/refresh', authMiddleware, adminOnly, route(async (req, res) => {
-        let agents;
-        try { agents = await officialAgents(req.raw?.signal); }
-        catch (error) {
-            console.error('agent refresh', error.dayu ? error.message : error.name);
-            return res.status(error.status || 502).json({ error: error.dayu ? error.message : '无法连接大渔平台，请稍后重试' });
-        }
+        const agents = await withDayu(req, res, 60000, officialAgents);
+        if (!agents) return undefined;
         const [[cards], [catalogs], [[provider]]] = await Promise.all([
             pool.query(`SELECT lower(paas_v2_plug_flag) AS flag, url = ? AND NULLIF(paas_v2_software_unique, '') IS NULL AS official
                 FROM competitions WHERE sso_method = 'paasV2'`, [DAYU_ENTRY]),

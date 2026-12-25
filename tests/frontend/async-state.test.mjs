@@ -2264,7 +2264,6 @@ test('simulation: each module takes an original brief, which stays editable and 
         await page.waitForFunction(() => document.querySelector('.sim article select optgroup option:checked')?.textContent === '视觉营销');
         const race = await asks.inputValue();
         const rule = await notes.inputValue();
-        if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '/editor.png' });
 
         const player = await browser.newPage({ viewport: { width: 1280, height: 860 } });
         player.setDefaultTimeout(5000);
@@ -2282,7 +2281,6 @@ test('simulation: each module takes an original brief, which stays editable and 
             assert.equal(await list.getByRole('listitem').count(), 6);
             await list.getByText(/^1\.每个任务操作完成且确认无误后/).waitFor();
             assert.equal(await player.locator('.sim-race-ql').getByText('**').count(), 0);
-            if (process.env.SHOT) await player.screenshot({ path: process.env.SHOT + '/arena.png' });
         } finally { await player.close(); }
     } finally { await page.close(); }
 });
@@ -2972,8 +2970,29 @@ test('Other agents refresh from the official list only after a confirmation', as
         await page.evaluate(() => { window.__officialError = '尚未配置大渔平台账号'; });
         await button.click();
         await told('尚未配置大渔平台账号');
-        await button.waitFor();
-        assert.equal(await button.isEnabled(), true);
+        // A missing account opens its form; a wrong password stays there to be corrected.
+        const form = other.getByRole('form', { name: '大渔账号' });
+        const save = form.getByRole('button', { name: '验证并保存' });
+        await form.getByLabel('账号', { exact: true }).fill('dayu-user');
+        assert.equal(await save.isDisabled(), true);
+        const password = form.getByLabel('密码', { exact: true });
+        assert.equal(await password.getAttribute('type'), 'password');
+        await password.fill('wrong');
+        await save.click();
+        await form.getByRole('alert').getByText('大渔平台登录失败：用户名或密码错误').waitFor();
+        assert.ok(await form.evaluate(el => el.scrollWidth <= el.clientWidth));
+        await password.fill('right');
+        await save.click();
+        await told('大渔账号已验证并保存');
+        await form.waitFor({ state: 'detached' });
+        await other.getByRole('button', { name: '大渔账号' }).click();
+        await form.getByText(/当前已保存：dayu-user/).waitFor();
+        assert.equal(await password.inputValue(), '');
+        await form.getByRole('button', { name: '清除' }).click();
+        await page.waitForFunction(() => !!window.__releaseDelete);
+        await page.evaluate(() => window.__releaseDelete({}));
+        await told('大渔账号已清除');
+        assert.ok(await page.evaluate(() => window.__calls.some(c => c.method === 'DELETE' && c.url === '/paas-v2/dayu-account')));
     } finally { await page.close(); }
 });
 

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Bot, ChevronLeft, ChevronRight, FolderPlus, FolderInput, Pencil, RefreshCw, X } from 'lucide-react';
+import { Bot, ChevronLeft, ChevronRight, FolderPlus, FolderInput, KeyRound, Pencil, RefreshCw, X } from 'lucide-react';
 import { api } from '../../../utils/api';
 import { confirmAction, notify } from '../../../utils/uiFeedback';
 import AgentTaskGroups from './AgentTaskGroups';
@@ -41,7 +41,7 @@ export function useAgentDirectory(token, admin, links, searchTerm) {
 }
 
 /** Compares Other智能体 with the official square and adds the new agents on confirmation. */
-function OfficialRefresh({ busy, setBusy, refresh }) {
+function OfficialRefresh({ busy, setBusy, disabled, refresh, askAccount }) {
     // Leaving the page or hiding the group drops a pending result.
     const shown = useRef(false);
     useEffect(() => { shown.current = true; return () => { shown.current = false; }; }, []);
@@ -65,11 +65,66 @@ function OfficialRefresh({ busy, setBusy, refresh }) {
             const { added } = await call({ apply: true });
             await refresh();
             notify(`已加入 ${added} 个官方智能体`, 'success');
-        } catch (err) { notify(err.message, 'error'); }
+        } catch (err) {
+            notify(err.message, 'error');
+            if (err.code === 'dayu_account' && shown.current) askAccount();
+        }
         finally { setBusy(''); }
     };
-    return <button className={action} disabled={!!busy} aria-busy={!!busy} title="从大渔平台读取最新的官方智能体" onClick={run}>
+    return <button className={action} disabled={!!busy || disabled} aria-busy={!!busy} title="从大渔平台读取最新的官方智能体" onClick={run}>
         <RefreshCw size={14} className={busy ? 'animate-spin' : ''} aria-hidden="true" />{busy || '刷新官方智能体'}</button>;
+}
+
+/** The Dayu account that reads the official list. A saved password is never shown again. */
+function DayuAccountForm({ busy, setBusy, onClose }) {
+    const [saved, setSaved] = useState({ username: '' });
+    const [username, setUsername] = useState('');
+    const [password, setPassword] = useState('');
+    const [error, setError] = useState('');
+    useEffect(() => {
+        const controller = new AbortController();
+        api.get('/paas-v2/dayu-account', { signal: controller.signal, fallback: '大渔账号读取失败' }).then(data => {
+            if (controller.signal.aborted) return;
+            setSaved(data);
+            setUsername(current => current || data.username);
+        }).catch(err => { if (!controller.signal.aborted) setError(err.message); });
+        return () => controller.abort();
+    }, []);
+    const run = async (label, work) => {
+        if (busy) return;
+        setBusy(label);
+        setError('');
+        try { await work(); onClose(); }
+        catch (err) { setError(err.message); }
+        finally { setBusy(''); }
+    };
+    const submit = event => {
+        event.preventDefault();
+        run('正在验证…', async () => {
+            await api.put('/paas-v2/dayu-account', { username: username.trim(), password }, { fallback: '大渔账号保存失败', timeoutMs: 30_000, retry: 0 });
+            notify('大渔账号已验证并保存', 'success');
+        });
+    };
+    const clear = async () => {
+        if (!await confirmAction({ title: '清除大渔账号', message: '清除后改用服务器预设的大渔账号；没有预设时无法刷新官方智能体。已有智能体不受影响。', confirmText: '清除' })) return;
+        run('正在清除…', async () => {
+            await api.delete('/paas-v2/dayu-account', { fallback: '大渔账号清除失败', retry: 0 });
+            notify('大渔账号已清除', 'success');
+        });
+    };
+    const label = 'flex min-w-0 flex-auto flex-col gap-1 text-xs font-bold text-slate-500 dark:text-slate-400 sm:max-w-60';
+    return <form onSubmit={submit} aria-label="大渔账号" className="w-full rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
+        <h4 className="text-sm font-bold text-slate-900 dark:text-white">大渔账号</h4>
+        <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">用于读取官方智能体，大渔平台的普通用户账号即可。{saved.username && '当前已保存：' + saved.username + '。更换账号或密码时重新填写。'}{saved.unreadable && '已保存的账号无法读取，请重新填写或清除。'}</p>
+        <div className="mt-3 flex flex-wrap items-end gap-2">
+            <label className={label}>账号<input className={field} autoComplete="off" autoFocus maxLength={100} disabled={!!busy} value={username} onChange={e => setUsername(e.target.value)} /></label>
+            <label className={label}>密码<input className={field} type="password" autoComplete="new-password" maxLength={200} disabled={!!busy} value={password} onChange={e => setPassword(e.target.value)} /></label>
+            <button className="mc-button mc-button--primary mc-button--compact" disabled={!!busy || !username.trim() || !password}>{busy || '验证并保存'}</button>
+            {(saved.username || saved.unreadable) && <button type="button" className={action} disabled={!!busy} onClick={clear}>清除</button>}
+            <button type="button" className={action} disabled={!!busy} onClick={onClose}>取消</button>
+        </div>
+        {error && <p role="alert" className="mt-2 text-xs font-bold text-red-600 dark:text-red-400">{error}</p>}
+    </form>;
 }
 
 export function GroupNameForm({ onSaved, group, onClose }) {
@@ -118,6 +173,8 @@ export function AgentGroupBody({ drop, editing, returnedTask, group, directory, 
     const [creating, setCreating] = useState(false);
     const [busy, setBusy] = useState(false);
     const [refreshing, setRefreshing] = useState('');
+    const [savingAccount, setSavingAccount] = useState('');
+    const locked = !!refreshing || !!savingAccount;
     const [index, setIndex] = useState(0);
     const [filter, setFilter] = useState('');
     const moving = manage && operation === 'move';
@@ -162,8 +219,12 @@ export function AgentGroupBody({ drop, editing, returnedTask, group, directory, 
     };
     return <>
         {manage && <div className="mb-3 flex flex-wrap items-center gap-2">
-            {!moving && group.items.length > 0 && <button className={action} disabled={!!refreshing} onClick={() => { setOperation('move'); setIndex(0); }}><FolderInput size={14} />移动智能体</button>}
-            {!operation && group.id === 1 && <OfficialRefresh busy={refreshing} setBusy={setRefreshing} refresh={refresh} />}
+            {!moving && group.items.length > 0 && <button className={action} disabled={locked} onClick={() => { setOperation('move'); setIndex(0); }}><FolderInput size={14} />移动智能体</button>}
+            {!moving && group.id === 1 && <>
+                <OfficialRefresh busy={refreshing} setBusy={setRefreshing} disabled={!!savingAccount} refresh={refresh} askAccount={() => setOperation('account')} />
+                <button className={action} disabled={locked} aria-expanded={operation === 'account'} onClick={() => setOperation(operation === 'account' ? '' : 'account')}><KeyRound size={14} aria-hidden="true" />大渔账号</button>
+                {operation === 'account' && <DayuAccountForm busy={savingAccount} setBusy={setSavingAccount} onClose={() => setOperation('')} />}
+            </>}
             {!operation && group.id > 1 && <button className={action} onClick={() => setOperation('rename')}><Pencil size={13} />重命名</button>}
             {operation === 'rename' && <GroupNameForm group={group} onSaved={refresh} onClose={close} />}
             {moving && <>
