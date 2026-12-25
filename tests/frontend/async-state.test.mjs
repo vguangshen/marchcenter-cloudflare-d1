@@ -2213,6 +2213,80 @@ test('simulation: the organiser styles module cards with a live preview, and the
     } finally { await page.close(); }
 });
 
+test('simulation: each module takes an original brief, which stays editable and shows in the arena', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+    page.setDefaultTimeout(5000);
+    try {
+        await page.addInitScript(() => {
+            window.__confirmAnswer = true;
+            const cards = ['网店运营', '数字营销推广'].map((title, i) => ({ id: i+1, title, category: '电商', ssoSelection: { mode: 'auto' } }));
+            window.__simulationApi = (_method, url) => url.includes('/cards?simulation=1') ? { cards } : { serverNow: Date.now(), races: [] };
+        });
+        await page.goto(origin + '/?mode=maintenance&simulationTest=1');
+        await page.addStyleTag({ path: path.resolve('src/components/competition-events/simulation.css') });
+        await page.getByRole('button', { name: '系统工具', exact: true }).press('ArrowDown');
+        await page.getByRole('button', { name: '模拟比赛', exact: true }).click();
+        const modal = page.locator('.sim');
+        for (const title of ['网店运营', '数字营销推广']) await modal.locator('.sim-products').getByText(title).click();
+        const [first, second] = await modal.locator('article').all();
+        const template = first.getByLabel('竞赛要求与注意事项模板');
+        const asks = first.getByLabel('竞赛要求', { exact: true });
+        const notes = first.getByLabel('注意事项', { exact: true });
+        assert.equal(await template.locator('optgroup').count(), 4);
+        assert.equal(await template.locator('optgroup option').count(), 12);
+        assert.match(await notes.inputValue(), /裁判宣布开始/);
+        const seen = new Set();
+        for (const name of await template.locator('optgroup option').allTextContents()) {
+            await template.selectOption({ label: name });
+            for (const field of [asks, notes]) {
+                const text = await field.inputValue();
+                assert.ok(text.length > 100 && text.length <= 3000, name);
+                assert.doesNotMatch(text, /[<>]|&\w+;/, name);
+                assert.equal(text.split('**').length % 2, 1, name);
+            }
+            seen.add(await asks.inputValue() + await notes.inputValue());
+        }
+        assert.equal(seen.size, 12);
+        assert.equal(await page.evaluate(() => (window.__confirmations || []).length), 0);
+        await template.selectOption({ label: '网店开设装修' });
+        await first.getByText('竞赛要求中写的是 120 分钟，本模块设定为 60 分钟，请核对。').waitFor();
+        assert.equal(await second.getByLabel('竞赛要求', { exact: true }).inputValue(), '');
+        // Typed text is replaced only after a confirmation.
+        await notes.fill('请先检查设备');
+        assert.equal(await template.inputValue(), 'own');
+        await page.evaluate(() => { window.__confirmAnswer = false; });
+        await template.selectOption({ label: '视觉营销' });
+        await page.waitForFunction(() => window.__confirmations?.at(-1)?.title === '替换已填写的内容');
+        assert.equal(await notes.inputValue(), '请先检查设备');
+        assert.equal(await template.inputValue(), 'own');
+        await page.evaluate(() => { window.__confirmAnswer = true; });
+        await template.selectOption({ label: '视觉营销' });
+        await page.waitForFunction(() => document.querySelector('.sim article select optgroup option:checked')?.textContent === '视觉营销');
+        const race = await asks.inputValue();
+        const rule = await notes.inputValue();
+        if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '/editor.png' });
+
+        const player = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+        player.setDefaultTimeout(5000);
+        try {
+            await player.addInitScript(([instructions, notes]) => {
+                const now = Date.now();
+                window.__simulationApi = () => ({ serverNow: now, races: [{ id: 'spring', title: '模拟赛', acceptedAt: now, modules: [
+                    { id: 1, title: '视觉营销', competitionId: 1, instructions, notes, startsAt: now - 1000, endsAt: now + 3600000 }] }] });
+            }, [race, rule]);
+            await player.goto(origin + '/race/spring?mode=app&simulationTest=1');
+            await player.addStyleTag({ path: path.resolve('src/components/competition-events/simulation.css') });
+            await player.getByRole('button', { name: '进入模块' }).click();
+            await player.locator('.sim-race-ql strong').getByText('任务1：网店首页视觉营销设计').waitFor();
+            const list = player.getByRole('list', { name: '比赛守则' });
+            assert.equal(await list.getByRole('listitem').count(), 6);
+            await list.getByText(/^1\.每个任务操作完成且确认无误后/).waitFor();
+            assert.equal(await player.locator('.sim-race-ql').getByText('**').count(), 0);
+            if (process.env.SHOT) await player.screenshot({ path: process.env.SHOT + '/arena.png' });
+        } finally { await player.close(); }
+    } finally { await page.close(); }
+});
+
 test('simulation: a player may enter the arena early and waits there for the start', async () => {
     const page = await browser.newPage();
     page.setDefaultTimeout(5000);
@@ -2328,7 +2402,7 @@ test('simulation: product return restores the accepted race and opens the module
                 start ??= serverNow + 2200;
                 return { serverNow, races: [{ id: 'final', title: '跨产品联赛', acceptedAt: 1, modules: [
                     { id: 'first', title: '实操模块', product: '财务数据分析', competitionId: 2, enteredAt: 1,
-                        startsAt: start, endsAt: start + 60000, instructions: serverNow >= start ? '本场赛题说明' : '' },
+                        startsAt: start, endsAt: start + 60000, instructions: serverNow >= start ? '本场赛题说明' : '', notes: '文档上传时如有问题，请及时举牌' },
                     { id: 'second', title: '理论模块', product: '理论平台', competitionId: 3,
                         startsAt: start + 60000, endsAt: start + 120000 }
                 ] }] };
@@ -2753,7 +2827,7 @@ test('simulation: two 50-point products with a Beijing start earlier today can c
         for (const module of await modal.locator('article').all()) {
             await module.getByLabel('产品满分').fill('50');
             await module.getByLabel('计入总分').fill('50');
-            await module.getByLabel('任务说明').fill('无');
+            await module.getByLabel('竞赛要求', { exact: true }).fill('无');
         }
         assert.equal(await next.isEnabled(), true);
         const second = modal.locator('article').nth(1);

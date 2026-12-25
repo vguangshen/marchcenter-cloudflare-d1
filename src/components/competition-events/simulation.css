@@ -532,6 +532,10 @@ html:has(.sim-race) { scrollbar-gutter:auto !important; }
 .sim-race-card.is-mcgo.contest-card-style--aurora .sim-mcgo-foot, .sim-race-card.is-mcgo.contest-card-style--gradient .sim-mcgo-foot { border-color:rgb(255 255 255 / .24); }
 
 /* 首页卡片 in the module editor, and the full preview of the race homepage. */
+.sim-brief-hint { margin-top:6px; color:var(--muted); font-size:12px; }
+.sim-brief-hint b { color:#95600a; }
+.dark .sim-brief-hint b { color:#f0c274; }
+.sim-brief p { min-height:1em; margin:4px 0; overflow-wrap:anywhere; }
 .sim .sim-look { margin-top:10px; padding:0; border-top:1px solid var(--edge); }
 .sim-look summary { display:flex; align-items:center; gap:8px; padding:9px 0 0; color:var(--ink); font-size:13px; font-weight:700; cursor:pointer; }
 .sim-look summary::after { content:'展开'; margin-left:auto; color:var(--blue); font-size:12px; }
@@ -614,7 +618,7 @@ html:has(.sim-race) { scrollbar-gutter:auto !important; }
 .sim-race-title:focus { outline:none; }
 .sim-race-title::before { content:""; display:inline-block; width:5px; height:18px; margin-right:10px; vertical-align:middle; background:#2d8cf0; border-radius:3px; }
 .sim-race-ql { padding:12px 15px; white-space:pre-wrap; overflow-wrap:anywhere; }
-.sim-race-ql p { margin:0; font-size:14px; line-height:30px; color:#666; }
+.sim-race-ql p { min-height:30px; margin:0; font-size:14px; line-height:30px; color:#666; }
 .sim-race-points { display:flex; flex-direction:column; align-items:flex-start; justify-content:center; flex:none; width:200px; height:100%; padding-left:3px; }
 .sim-race-points button {
   display:flex; align-items:center; width:180px; height:30px; margin:3px 0; padding:0 0 0 20px; font-size:14px; line-height:30px; color:#666;

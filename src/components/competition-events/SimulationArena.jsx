@@ -6,8 +6,8 @@ import BrandLogo, { brandLogoHasTile } from '../branding/BrandLogo';
 import BrandName from '../branding/BrandName';
 import RaceSpinner from './RaceSpinner';
 import ModuleCard from './SimulationModuleCard';
-import { fullTime, numerals } from './simulationText';
-import rules from './simulationRules.json';
+import BriefText from './BriefText';
+import { DEFAULT_NOTES, fullTime, numerals } from './simulationText';
 
 function countdown(ms) {
     const seconds = Math.max(0, Math.ceil(ms / 1000));
@@ -110,13 +110,10 @@ function scrollTo(view, top) {
     view.scrollAnimation = requestAnimationFrame(step);
 }
 
-// QT100103 module_task_detail has three variants of 注意事项.
 function ModuleGuide({ item }) {
     const view = useRef(null);
     const headings = [useRef(null), useRef(null)];
     const [active, setActive] = useState(0);
-    const variant = Object.keys(rules).find(name => item.title.includes(name) || item.product?.includes(name));
-    const lines = rules[variant] ?? rules['财务共享业务处理'];
     const sections = ['竞赛要求', '注意事项'];
     function jump(index) {
         const heading = headings[index].current;
@@ -137,13 +134,10 @@ function ModuleGuide({ item }) {
             <h4 className="sim-race-title" ref={headings[0]} tabIndex={-1}>竞赛要求</h4>
             <div className="sim-race-ql">
                 <p>竞赛时间（北京时间）：{fullTime(item.startsAt)} 至 {fullTime(item.endsAt)}</p>
-                <p>任务说明：</p>
-                <p>{item.instructions || '请按产品内的任务要求完成比赛。'}</p>
+                <BriefText text={item.instructions || '请按产品内的任务要求完成比赛。'}/>
             </div>
             <h4 className="sim-race-title" ref={headings[1]} tabIndex={-1}>注意事项</h4>
-            <div className="sim-race-ql" role="list" aria-label="比赛守则">
-                {lines.map(line => <p role="listitem" key={line}>{line}</p>)}
-            </div>
+            <BriefText className="sim-race-ql" role="list" aria-label="比赛守则" text={item.notes || DEFAULT_NOTES}/>
         </div>
         <nav className="sim-race-points" aria-label="入场说明目录">
             {sections.map((name, index) => <button type="button" key={name} aria-current={active === index}

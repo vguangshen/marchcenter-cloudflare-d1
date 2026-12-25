@@ -1,6 +1,8 @@
 import { Spinner, ProductWait } from './CompetitionWait';
 import PlayerPicker from './PlayerPicker';
 import ProductCatalog from './ProductCatalog';
+import ModuleBrief from './ModuleBrief';
+import { DEFAULT_NOTES } from './simulationText';
 import ModuleLook, { RaceHomePreview } from './ModuleLook';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Circle, CircleCheck, Eye, EyeOff, Search, Trash2 } from 'lucide-react';
@@ -79,8 +81,7 @@ function ModuleEditor({ item, index, length, clockOffset, change, changeLook, st
             </select></label>}
             <div className="sim-span-3"><ModuleTime label="开始时间" value={item.start} clockOffset={clockOffset} onChange={start => change({ start })}/></div>
             <div className="sim-span-3"><ModuleTime label="结束时间" value={item.end} clockOffset={clockOffset} onChange={end => change({ end })}/></div>
-            <label className="sim-span-6">任务说明<textarea rows={2} placeholder="开赛后选手可见，可填写任务目标、操作要求和提交方式" maxLength={3000}
-                value={item.instructions} onChange={e => change({ instructions: e.target.value })}/></label>
+            <ModuleBrief item={item} change={change}/>
         </div>
         <ModuleLook item={item} index={index} length={length} change={changeLook} styleAll={styleAll}/>
         <small className="sim-module-hint">{agent ? '智能体按百分制评分，按产品满分等比换算后折算，无需创建班级和账号。'
@@ -162,7 +163,7 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
     }
     function add(card) {
         const start = beijingInstant(modules.at(-1)?.end) || Math.ceil((now + 900000) / 900000) * 900000;
-        setModules([...modules, { card, title: card.title.slice(0, 80), instructions: '', scoreKind: 'train', fullScore: 100, points: 100, start: localTime(start), end: localTime(start + 3600000) }]);
+        setModules([...modules, { card, title: card.title.slice(0, 80), instructions: '', notes: DEFAULT_NOTES, scoreKind: 'train', fullScore: 100, points: 100, start: localTime(start), end: localTime(start + 3600000) }]);
     }
     // An uploaded icon arrives after a pause: change the module as it is by then.
     const changeLook = (id, update) => setModules(list => list.map(m => m.card.id === id ? { ...m, look: update(m.look) } : m));
@@ -216,8 +217,8 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
             confirmText: '确认并发布'
         })) return;
         const payload = { title, players: players.map(p => p.id),
-            modules: modules.map(({ card, title, instructions, start, end, scoreKind, fullScore, points, ssoConfigId, look }) => ({
-                competitionId: card.id, title, instructions, startNow: beijingInstant(start) <= current, scoreKind, fullScore: +fullScore, points: +points, startsAt: beijingInstant(start), endsAt: beijingInstant(end), ssoConfigId, look
+            modules: modules.map(({ card, title, instructions, notes, start, end, scoreKind, fullScore, points, ssoConfigId, look }) => ({
+                competitionId: card.id, title, instructions, notes, startNow: beijingInstant(start) <= current, scoreKind, fullScore: +fullScore, points: +points, startsAt: beijingInstant(start), endsAt: beijingInstant(end), ssoConfigId, look
             })) };
         const key = JSON.stringify(payload);
         if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() };
@@ -263,7 +264,7 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
                     </aside>
                     <div className="sim-modules">{!modules.length && <div className="sim-empty"><h3>添加第一个模块</h3><p>选择 2 至 12 个产品，按比赛顺序编排。新增模块默认接续上一场，可单独调整时间。</p></div>}
                         {modules.map((item, i) => <ModuleEditor key={item.card.id} item={item} clockOffset={clockOffset} index={i} length={modules.length}
-                            change={patch => setModules(modules.map(m => m === item ? { ...m, ...patch } : m))}
+                            change={patch => setModules(list => list.map(m => m.card.id === item.card.id ? { ...m, ...patch } : m))}
                             changeLook={update => changeLook(item.card.id, update)} styleAll={styleAll}
                             remove={() => setModules(modules.filter(m => m !== item))}
                             move={delta => { const next = [...modules]; next.splice(i, 1); next.splice(i + delta, 0, item); setModules(next); }} />)}

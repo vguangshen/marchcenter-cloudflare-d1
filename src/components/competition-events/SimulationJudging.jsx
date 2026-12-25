@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import BriefText from './BriefText';
 import { ClipboardCheck } from 'lucide-react';
 import { api } from '../../utils/api';
 import { dateLabel } from './competitionEventDisplay';
@@ -50,7 +51,7 @@ export default function SimulationJudging({ task, root, Overlay, close, refresh,
             {error && <p role="alert">{error}</p>}
             {done ? <div className="sim-empty"><h2>评分已提交</h2><p>全部评委提交后，平均分将自动计入总榜。</p>
                 <button className="primary" onClick={close}>返回产品列表</button></div> : sheet ? <>
-                {sheet.instructions && <div className="sim-panel"><h3>模块任务</h3><p style={{ whiteSpace: 'pre-wrap' }}>{sheet.instructions}</p></div>}
+                {sheet.instructions && <div className="sim-panel"><h3>模块任务</h3><BriefText className="sim-brief" text={sheet.instructions}/></div>}
                 <p className="sim-note">仅列出已入场选手。请根据比赛表现填写原始分，可保留三位小数。提交后无法修改。</p>
                 <div className="sim-panel">{sheet.players.map((p,i) => <label className="sim-grade" key={p.id}>
                     <span className="sim-number">{i+1}</span><strong>{p.username}</strong>

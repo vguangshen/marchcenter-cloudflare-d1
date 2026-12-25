@@ -755,7 +755,7 @@ test('simulation: super administrator publishes independent timed modules to acc
     const id = randomUUID();
     const startsAt = Date.now() + 3600000;
     const body = { id, title: '双模块联赛', players: [11, 13, 16], modules: [net, java].map((competitionId, index) => ({
-        competitionId, title: '模块' + index, instructions: '开赛后发布', startsAt, endsAt: startsAt + 3600000
+        competitionId, title: '模块' + index, instructions: '开赛后发布', ...(index ? {} : { notes: '请先检查设备' }), startsAt, endsAt: startsAt + 3600000
     })) };
     for (const actor of ['teacher', 'admin', 'student']) {
         assert.equal((await call(actor, root, body)).status, 403);
@@ -764,6 +764,7 @@ test('simulation: super administrator publishes independent timed modules to acc
     }
     assert.equal((await call('root', root, { ...body, modules: [body.modules[0], body.modules[0]] })).status, 400);
     assert.equal((await call('root', root, { ...body, players: [15] })).status, 400);
+    assert.equal((await call('root', root, { ...body, modules: [body.modules[0], { ...body.modules[1], notes: '长'.repeat(3001) }] })).status, 400);
     const created = await call('root', root, body);
     assert.equal(created.status, 201, created.text);
     const manage = async () => (await call('root', root + '?manage=1')).data.races.find(x => x.id === id);
@@ -796,8 +797,11 @@ test('simulation: super administrator publishes independent timed modules to acc
     assert.ok(harness.platform.state.teachers.has(first.teacherAccountName));
     assert.equal(invite.players, undefined);
     assert.equal(invite.acceptedAt, null);
-    const joined = (await enter('student'))[0].acceptedAt;
+    const [arena] = await enter('student');
+    const joined = arena.acceptedAt;
     assert.ok(joined > 0);
+    // The notes may be read while waiting; what the module asks for may not.
+    assert.deepEqual(arena.modules.map(m => [m.instructions, m.notes]), [['', '请先检查设备'], ['', '']]);
     assert.equal((await enter('student'))[0].acceptedAt, joined);
     assert.equal((await launch('student', net, 'sim:' + first.id)).status, 409);
     await harness.run('UPDATE simulation_modules SET starts_at = ? WHERE id = ?', Date.now() - 1000, first.id);

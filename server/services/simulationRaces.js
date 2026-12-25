@@ -80,12 +80,13 @@ export async function createRace(user, input) {
         const selection = agent ? { mode: 'auto', profile: { id: agent.sso_config_id, method: 'paasV2' } } : select(card);
         const profile = selection?.mode === 'auto' ? selection.profile : selection?.profiles.find(x => x.id === item.ssoConfigId);
         check(profile, '请确认每个产品的免密配置');
-        const { startsAt, endsAt, title: name, instructions = '' } = item;
+        const { startsAt, endsAt, title: name, instructions = '', notes = '' } = item;
         check(Number.isSafeInteger(startsAt) && Number.isSafeInteger(endsAt) && (startsAt > now || item.startNow === true)
             && endsAt > Math.max(now, startsAt)
             && endsAt - startsAt <= 7 * 86400000 && endsAt < 8640000000000000, '请确认立即开放或选择未来时段，结束时间须晚于当前时间，单个模块最长 7 天');
         check(typeof name === 'string' && name.trim() && name.length <= 80 && typeof instructions === 'string'
-            && instructions.length <= 3000, '请填写模块名称，任务说明限 3000 字');
+            && instructions.length <= 3000 && typeof notes === 'string' && notes.length <= 3000,
+            '请填写模块名称，竞赛要求和注意事项各限 3000 字');
         const { scoreKind = 'train', fullScore = 100, points = 100 } = item;
         check(['train', 'theory'].includes(scoreKind)
             && !(['crossBorderCommerce', 'paasV2'].includes(profile.method) && scoreKind === 'theory'),
@@ -95,10 +96,10 @@ export async function createRace(user, input) {
         const look = cleanLook(item.look);
         check(look !== undefined, '模块图标或样式无效，请重新选择');
         const moduleId = crypto.randomUUID();
-        queries.push([`INSERT INTO simulation_modules (id, race_id, position, competition_id, title, instructions,
+        queries.push([`INSERT INTO simulation_modules (id, race_id, position, competition_id, title, instructions, notes,
             starts_at, ends_at, platform_sso_config_id, platform_sso_method, card_binding, score_kind, full_score, points, platform_names, look)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [moduleId, id, index, card.id, name.trim(),
-            instructions.trim(), Math.max(now, startsAt), endsAt, profile.id, profile.method, storedCardBinding(card), scoreKind, fullScore, points,
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [moduleId, id, index, card.id, name.trim(),
+            instructions.trim(), notes.trim(), Math.max(now, startsAt), endsAt, profile.id, profile.method, storedCardBinding(card), scoreKind, fullScore, points,
             JSON.stringify(agent ? agentRaceNames(moduleId) : platformNames(user.username, title.trim(), moduleId)),
             look && JSON.stringify(look)]]);
     }
@@ -119,14 +120,14 @@ export async function listRaces(user, manage, arena = '') {
         CASE WHEN ? OR (invite.accepted_at IS NOT NULL AND m.starts_at <= ?) THEN m.instructions ELSE '' END AS instructions,
         ${manage ? `CASE WHEN m.platform_sso_method IS NOT 'paasV2' THEN json_extract(m.platform_names, '$.className') END AS platformClassName,
             CASE WHEN m.platform_sso_method IS NOT 'paasV2' THEN json_extract(m.platform_names, '$.teacherUserName') END AS teacherAccountName,` : ''}
-        entry.entered_at AS enteredAt, CASE WHEN r.id = ? THEN m.look END AS look
+        entry.entered_at AS enteredAt, CASE WHEN r.id = ? THEN m.look END AS look, CASE WHEN r.id = ? THEN m.notes ELSE '' END AS notes
         FROM simulation_races r JOIN simulation_modules m ON m.race_id = r.id
         LEFT JOIN competitions card ON card.id = m.competition_id
         LEFT JOIN simulation_invites invite ON invite.race_id = r.id AND invite.user_id = ?
         LEFT JOIN simulation_entries entry ON entry.module_id = m.id AND entry.user_id = ?
         WHERE ${manage ? 'r.creator_id = ?' : `invite.user_id = ? AND r.published_at IS NOT NULL AND r.closed_at IS NULL
             AND EXISTS (SELECT 1 FROM simulation_modules live WHERE live.race_id = r.id AND live.ends_at > ?)`}
-        ORDER BY r.created_at DESC, m.position`, [manage, now, manage ? '' : arena, user.id, user.id, user.id, ...(manage ? [] : [now])]);
+        ORDER BY r.created_at DESC, m.position`, [manage, now, manage ? '' : arena, manage ? '' : arena, user.id, user.id, user.id, ...(manage ? [] : [now])]);
     const races = new Map();
     for (const { raceId, raceTitle, publishedAt, closedAt, scoresHidden, acceptedAt, look, ...module } of rows) {
         if (!races.has(raceId)) races.set(raceId, { id: raceId, title: raceTitle, publishedAt, closedAt, scoresHidden: !!scoresHidden, acceptedAt, modules: [] });
