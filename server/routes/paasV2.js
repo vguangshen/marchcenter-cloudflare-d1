@@ -16,6 +16,7 @@ import { parseCatalogPayload, toTaskRows } from '../utils/paasV2Catalog.js';
 import { MAX_COVER_BYTES, readLimitedCover, waitForCoverOperation } from '../utils/coverDownload.js';
 import { createRequestDeadline as deadlineSignal } from '../utils/requestDeadline.js';
 
+import { DAYU_HOT_INDEX_ENDPOINT, fetchDayuAgents, loginDayu } from '../services/dayuAgents.js';
 import { registerAgentGroups } from './agentGroups.js';
 import { describeWait, loadEstimate, nextCheckDelay, sampleStatements, waitSample, waitScopes } from '../services/scoreWait.js';
 
@@ -23,8 +24,6 @@ const router = express.Router();
 registerAgentGroups(router);
 
 const SYNC_ENDPOINT = 'http://paas.itmc.org.cn/paascode/synchronize/getSoftwareInfoToJson';
-const DAYU_LOGIN_ENDPOINT = 'https://dayu.itmc.org.cn/prod-api/auth/login';
-const DAYU_HOT_INDEX_ENDPOINT = 'https://dayu.itmc.org.cn/prod-api/agent/explore/getHotIndex';
 const COVER_R2_PREFIX = 'paas-v2-covers/';
 const CACHE_COVER_TIMEOUT_MS = 20000;
 const MAX_COVER_BATCH_SIZE = 100;
@@ -206,58 +205,9 @@ async function searchDayuCover(keyword, token, signal) {
 }
 
 async function fetchDayuCoverMap(signal) {
-    // Keep credentials paired, even during a partial configuration change.
-    const primaryUser = String(getEnv('DAYU_COVER_USERNAME', '')).trim();
-    const primaryPassword = String(getEnv('DAYU_COVER_PASSWORD', ''));
-    const usePrimary = primaryUser && primaryPassword;
-    if (!usePrimary && getEnv('PAAS_V2_COVER_ADMIN_ENABLED', 'true') === 'false') return emptyCoverIndex();
-    const username = usePrimary ? primaryUser : String(getEnv('PAAS_V2_COVER_ADMIN_USERNAME', '')).trim();
-    const password = usePrimary ? primaryPassword : String(getEnv('PAAS_V2_COVER_ADMIN_PASSWORD', ''));
-    if (!username || !password || signal.aborted) return emptyCoverIndex();
     try {
-        const loginResponse = await fetch(DAYU_LOGIN_ENDPOINT, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                username,
-                password
-            }),
-            redirect: 'manual',
-            signal
-        });
-        if (!loginResponse.ok) {
-            void loginResponse.body?.cancel().catch(() => {});
-            return emptyCoverIndex();
-        }
-        const loginJson = await loginResponse.json();
-        const token = loginJson?.data?.access_token;
-        if (!token) return emptyCoverIndex();
-
-        const hotResponse = await fetch(DAYU_HOT_INDEX_ENDPOINT, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}`
-            },
-            body: JSON.stringify({
-                page: 0,
-                size: 9999,
-                keyword: '',
-                type: 2,
-                hotListCondition: 'releaseTime',
-                sortBy: 'score:desc',
-                score: 0,
-                positions: ''
-            }),
-            redirect: 'manual',
-            signal
-        });
-        if (!hotResponse.ok) {
-            void hotResponse.body?.cancel().catch(() => {});
-            return emptyCoverIndex();
-        }
-        const hotJson = await hotResponse.json();
-        const items = hotJson?.data?.content || [];
+        const token = await loginDayu(signal);
+        const items = await fetchDayuAgents(token, signal, { maxPages: 1 });
         const byId = new Map();
         const byName = new Map();
         for (const item of items) {

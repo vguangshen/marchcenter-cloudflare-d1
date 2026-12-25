@@ -155,3 +155,75 @@ test('custom agent boxes carry a code and theme, and deleting one returns its ag
         assert.equal(cards.find(row => row.id === withoutPlatform).agentGroupId, 1, 'a card without one returns to Other');
     } finally { await h.dispose(); }
 });
+
+test('Other agents refresh from the official square: report first, then add only the new ones', async () => {
+    const username = 'square-user', password = 'square-secret';
+    const h = await createProductionHarness({ bindings: { DAYU_COVER_USERNAME: username, DAYU_COVER_PASSWORD: password } });
+    const url = 'https://dayu.itmc.org.cn/prod-api/agent/open/enterIndex';
+    // Real ids arrive as JSON numbers beyond the safe integer range.
+    const row = (id, name) => `{"id":${id},"name":${JSON.stringify(name)},"introduce":"简介","cover":"https://images.example.invalid/${name}.png"}`;
+    let pages = [[row('2133842682087940098', '最新'), row('2122494213731377153', '次新')], [row('1912345678901234567', '已有'), row('1912345678901234569', '平台任务')]];
+    let login = () => Response.json({ code: 200, data: { access_token: 'fixture-token' } });
+    h.platform.fetch = async request => {
+        const target = new URL(request.url);
+        assert.equal(target.hostname, 'dayu.itmc.org.cn');
+        const body = await request.json();
+        if (target.pathname.endsWith('/auth/login')) {
+            assert.deepEqual(body, { username, password });
+            return login();
+        }
+        assert.equal(request.headers.get('authorization'), 'Bearer fixture-token');
+        return new Response(`{"code":200,"data":{"totalElements":${pages.flat().length},"content":[${pages[body.page] || ''}]}}`);
+    };
+    const refresh = (body = {}, headers) => h.api('/api/paas-v2/groups/refresh', { body, headers });
+    try {
+        const configId = await h.seedConfig({ method: 'paasV2', jumpBaseUrl: url });
+        const seed = (title, flag) => h.run(`INSERT INTO competitions(title,url,sso_method,sso_config_id,paas_v2_plug_flag,agent_group_id)
+            VALUES (?,?,'paasV2',?,?,1)`, title, url, configId, flag);
+        await seed('改过名的旧卡片', '1912345678901234567');
+        await seed('官方已下架', '1900000000000000001');
+        const [platform] = await h.rows('SELECT id FROM paas_v2_platforms ORDER BY id LIMIT 1');
+        await h.run('INSERT INTO paas_v2_catalogs(platform_id, tasks_json) VALUES (?, ?)', platform.id,
+            JSON.stringify([{ plugFlag: '1912345678901234569', title: '平台任务' },
+                { plugFlag: '2122494213731377153', title: '次新', missingFromSource: true }]));
+        const admin = { id: 2, role: 'admin', username: 'refresh-admin' };
+        await h.seedUser(admin);
+        const headers = { Authorization: 'Bearer ' + await h.issueToken(admin) };
+        assert.equal((await refresh({}, headers)).status, 403);
+
+        const report = { total: 4, fresh: 2, titles: ['最新', '次新'], listed: 1, missing: 1 };
+        assert.deepEqual((await refresh()).data, { ...report, added: 0 });
+        const cards = () => h.rows("SELECT * FROM competitions WHERE sso_method = 'paasV2' ORDER BY id");
+        assert.equal((await cards()).length, 2);
+        const applied = await Promise.all([refresh({ apply: true }), refresh({ apply: true })]);
+        assert.equal(applied.reduce((sum, r) => sum + r.data.added, 0), 2, 'two clicks never duplicate a card');
+        const all = await cards();
+        assert.deepEqual(all.map(c => c.title), ['改过名的旧卡片', '官方已下架', '次新', '最新']);
+        const added = all.at(-1);
+        assert.deepEqual([added.paas_v2_plug_flag, added.url, added.sso_config_id, added.agent_group_id, added.paas_v2_software_unique, added.description, added.paas_v2_cover],
+            ['2133842682087940098', url, configId, 1, null, '简介', 'https://images.example.invalid/最新.png']);
+        assert.equal((await h.api('/api/competitions', { headers })).data.length, 0, 'nobody is granted the new cards');
+        assert.equal((await refresh()).data.fresh, 0);
+
+        pages = [[]];
+        const empty = await refresh({ apply: true });
+        assert.equal(empty.status, 502);
+        assert.match(empty.data.error, /空列表/);
+        login = () => Response.json({ code: 500, msg: '用户名或密码错误' });
+        const refused = await refresh();
+        assert.equal(refused.status, 502);
+        assert.equal(refused.data.error, '大渔平台登录失败：用户名或密码错误');
+        assert.equal(refused.text.includes(password), false);
+        assert.equal((await cards()).length, 4);
+    } finally { await h.dispose(); }
+});
+
+test('refreshing Other agents without a configured account never contacts the platform', async () => {
+    const h = await createProductionHarness({ bindings: { DAYU_COVER_USERNAME: '', DAYU_COVER_PASSWORD: '' } });
+    try {
+        h.platform.fetch = () => assert.fail('no request expected');
+        const result = await h.api('/api/paas-v2/groups/refresh', { body: {} });
+        assert.equal(result.status, 409);
+        assert.match(result.data.error, /尚未配置大渔平台账号/);
+    } finally { await h.dispose(); }
+});

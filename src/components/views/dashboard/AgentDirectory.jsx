@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Bot, ChevronLeft, ChevronRight, FolderPlus, FolderInput, Pencil, X } from 'lucide-react';
+import { Bot, ChevronLeft, ChevronRight, FolderPlus, FolderInput, Pencil, RefreshCw, X } from 'lucide-react';
 import { api } from '../../../utils/api';
-import { notify } from '../../../utils/uiFeedback';
+import { confirmAction, notify } from '../../../utils/uiFeedback';
 import AgentTaskGroups from './AgentTaskGroups';
 
 const empty = { groups: [], entries: [] };
@@ -38,6 +38,38 @@ export function useAgentDirectory(token, admin, links, searchTerm) {
             .map(row => ({ ...row, directory: true, agentGroupId: row.groupId, agentGroupTitle: names.get(row.groupId) }));
     }, [data, links, searchTerm]);
     return { groups: data.groups, entries, load, error: admin ? error : '' };
+}
+
+/** Compares Other智能体 with the official square and adds the new agents on confirmation. */
+function OfficialRefresh({ busy, setBusy, refresh }) {
+    // Leaving the page or hiding the group drops a pending result.
+    const shown = useRef(false);
+    useEffect(() => { shown.current = true; return () => { shown.current = false; }; }, []);
+    const call = body => api.post('/paas-v2/groups/refresh', body, { fallback: '刷新官方智能体失败', timeoutMs: 90_000, retry: 0 });
+    const run = async () => {
+        if (busy) return;
+        setBusy('正在读取官方…');
+        try {
+            const found = await call({});
+            if (!shown.current) return;
+            const notes = (found.listed ? `另有 ${found.listed} 个属于软件平台目录，请到对应平台导入。` : '')
+                + (found.missing ? `有 ${found.missing} 个已不在官方列表，卡片会保留。` : '');
+            if (!found.fresh) return notify(`已是最新，官方共 ${found.total} 个智能体。` + notes, 'success');
+            if (!await confirmAction({
+                title: `发现 ${found.fresh} 个新智能体`,
+                message: found.titles.map(title => '「' + title + '」').join('、') + (found.fresh > found.titles.length ? ' 等' : '')
+                    + '将加入 Other智能体。普通用户需授权后可见。' + notes,
+                confirmText: '全部加入'
+            })) return;
+            setBusy('正在加入…');
+            const { added } = await call({ apply: true });
+            await refresh();
+            notify(`已加入 ${added} 个官方智能体`, 'success');
+        } catch (err) { notify(err.message, 'error'); }
+        finally { setBusy(''); }
+    };
+    return <button className={action} disabled={!!busy} aria-busy={!!busy} title="从大渔平台读取最新的官方智能体" onClick={run}>
+        <RefreshCw size={14} className={busy ? 'animate-spin' : ''} aria-hidden="true" />{busy || '刷新官方智能体'}</button>;
 }
 
 export function GroupNameForm({ onSaved, group, onClose }) {
@@ -85,6 +117,7 @@ export function AgentGroupBody({ drop, editing, returnedTask, group, directory, 
     const [target, setTarget] = useState('');
     const [creating, setCreating] = useState(false);
     const [busy, setBusy] = useState(false);
+    const [refreshing, setRefreshing] = useState('');
     const [index, setIndex] = useState(0);
     const [filter, setFilter] = useState('');
     const moving = manage && operation === 'move';
@@ -129,7 +162,8 @@ export function AgentGroupBody({ drop, editing, returnedTask, group, directory, 
     };
     return <>
         {manage && <div className="mb-3 flex flex-wrap items-center gap-2">
-            {!moving && group.items.length > 0 && <button className={action} onClick={() => { setOperation('move'); setIndex(0); }}><FolderInput size={14} />移动智能体</button>}
+            {!moving && group.items.length > 0 && <button className={action} disabled={!!refreshing} onClick={() => { setOperation('move'); setIndex(0); }}><FolderInput size={14} />移动智能体</button>}
+            {!operation && group.id === 1 && <OfficialRefresh busy={refreshing} setBusy={setRefreshing} refresh={refresh} />}
             {!operation && group.id > 1 && <button className={action} onClick={() => setOperation('rename')}><Pencil size={13} />重命名</button>}
             {operation === 'rename' && <GroupNameForm group={group} onSaved={refresh} onClose={close} />}
             {moving && <>

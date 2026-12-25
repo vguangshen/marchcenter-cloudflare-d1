@@ -2943,6 +2943,40 @@ test('agent directory paginates and moves selected entries into a named group', 
     } finally { await page.close(); }
 });
 
+test('Other agents refresh from the official list only after a confirmation', async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    try {
+        page.setDefaultTimeout(8000);
+        await page.goto(origin + '/?mode=agent-modules&directory=1');
+        const other = page.locator('section.agent-task-module').filter({ has: page.getByRole('heading', { name: 'Other智能体', exact: true }) });
+        const button = other.getByRole('button', { name: '刷新官方智能体' });
+        await button.waitFor();
+        assert.equal(await page.getByRole('button', { name: '刷新官方智能体' }).count(), 1);
+        const calls = () => page.evaluate(() => window.__calls.filter(c => c.url === '/paas-v2/groups/refresh').map(c => c.body));
+        await button.click();
+        const told = text => page.waitForFunction(t => window.__notifications.some(n => JSON.stringify(n).includes(t)), text);
+        await told('已是最新，官方共 25 个智能体。有 1 个已不在官方列表，卡片会保留。');
+        await button.waitFor();
+        assert.deepEqual(await calls(), [{}]);
+        await page.evaluate(() => { window.__official = ['财税新智能体', '直播新智能体']; window.__confirmAnswer = false; });
+        await button.click();
+        await page.waitForFunction(() => window.__confirmations?.at(-1)?.title === '发现 2 个新智能体');
+        await button.waitFor();
+        assert.deepEqual(await calls(), [{}, {}]);
+        await page.evaluate(() => { window.__confirmAnswer = true; });
+        await button.click();
+        await other.getByText('财税新智能体', { exact: true }).waitFor();
+        await other.getByText('共 27 个任务').waitFor();
+        await told('已加入 2 个官方智能体');
+        assert.deepEqual((await calls()).at(-1), { apply: true });
+        await page.evaluate(() => { window.__officialError = '尚未配置大渔平台账号'; });
+        await button.click();
+        await told('尚未配置大渔平台账号');
+        await button.waitFor();
+        assert.equal(await button.isEnabled(), true);
+    } finally { await page.close(); }
+});
+
 test('edit mode drags a filtered agent into an empty group and Escape cancels the next move', async () => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     try {

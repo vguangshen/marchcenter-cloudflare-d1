@@ -211,7 +211,7 @@ window.__testApi = async (method, url, body, requestToken) => {
                 agentGroupTitle: window.__placements?.[700 + index] === 2 ? '安徽分组' : 'Other智能体'
             }));
         }
-        const links = [...moduleFixtureLinks, { id: 90, title: '普通竞赛', ssoMethod: 'java' }];
+        const links = [...(window.__officialCards || []), ...moduleFixtureLinks, { id: 90, title: '普通竞赛', ssoMethod: 'java' }];
         if (scenario.get('deferCatalog') === '1') {
             await new Promise(resolve => { window.__releaseCatalog = resolve; });
         }
@@ -243,6 +243,17 @@ window.__testApi = async (method, url, body, requestToken) => {
             entries: Array.from({ length: 25 }, (_, i) => ({ groupId: 1, title: '广场任务' + i, flag: 'flag-' + i }))
         };
         if (method === 'GET') return structuredClone(data);
+        if (url.endsWith('/refresh')) {
+            if (window.__officialError) throw new Error(window.__officialError);
+            const fresh = window.__official || [];
+            if (body.apply) {
+                // The server turns them into cards, which only /competitions returns.
+                window.__officialCards = fresh.map((title, i) => ({ id: 900 + i, title, ssoMethod: 'paasV2',
+                    paasV2PlugFlag: 'new-' + i, agentGroupId: 1, agentGroupTitle: 'Other智能体' }));
+                window.__official = [];
+            }
+            return { total: 25 + fresh.length, fresh: fresh.length, titles: fresh.slice(0, 5), listed: 0, missing: 1, added: body.apply ? fresh.length : 0 };
+        }
         if (url.endsWith('/move')) {
             for (const row of data.entries) if (body.flags.includes(row.flag)) row.groupId = body.groupId;
             return { moved: body.flags.length };
