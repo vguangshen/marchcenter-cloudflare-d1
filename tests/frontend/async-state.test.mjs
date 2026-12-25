@@ -2229,40 +2229,72 @@ test('simulation: each module takes an original brief, which stays editable and 
         const modal = page.locator('.sim');
         for (const title of ['网店运营', '数字营销推广']) await modal.locator('.sim-products').getByText(title).click();
         const [first, second] = await modal.locator('article').all();
-        const template = first.getByLabel('竞赛要求与注意事项模板');
+        const race = first.getByLabel('原版赛项');
+        const template = first.getByLabel('原版模块');
+        const scope = first.getByLabel('要求范围');
         const asks = first.getByLabel('竞赛要求', { exact: true });
         const notes = first.getByLabel('注意事项', { exact: true });
-        assert.equal(await template.locator('optgroup').count(), 4);
-        assert.equal(await template.locator('optgroup option').count(), 12);
+        assert.equal(await template.isDisabled(), true);
+        assert.equal(await scope.isDisabled(), true);
         assert.match(await notes.inputValue(), /裁判宣布开始/);
         const seen = new Set();
-        for (const name of await template.locator('optgroup option').allTextContents()) {
-            await template.selectOption({ label: name });
-            for (const field of [asks, notes]) {
-                const text = await field.inputValue();
-                assert.ok(text.length > 100 && text.length <= 3000, name);
-                assert.doesNotMatch(text, /[<>]|&\w+;/, name);
-                assert.equal(text.split('**').length % 2, 1, name);
+        const counts = [];
+        let parts = 0;
+        for (let r = 0; r < 4; r++) {
+            const before = await asks.inputValue();
+            await race.selectOption(String(r));
+            assert.equal(await asks.inputValue(), before, 'the race alone changes no text');
+            assert.equal(await template.inputValue(), '');
+            const names = (await template.locator('option').allTextContents()).slice(1);
+            counts.push(names.length);
+            for (const [m, name] of names.entries()) {
+                assert.match(name, / · [\d+]+ 分钟$/);
+                await template.selectOption(String(m));
+                const whole = await asks.inputValue();
+                assert.ok(whole.length > 100, name);
+                const tasks = await scope.locator('option').allTextContents();
+                assert.ok(tasks.length > 2, name);
+                for (const [i, task] of tasks.entries()) {
+                    await scope.selectOption(String(i));
+                    const text = await asks.inputValue();
+                    if (i) {
+                        assert.ok(whole.includes(text) && text.startsWith('**' + task + '**\n'), task);
+                        assert.equal(tasks.filter(other => text.includes('**' + other + '**')).length, 1, task);
+                        assert.doesNotMatch(text, /竞赛时间|竞赛平台提供了/, task);
+                    }
+                    for (const value of [text, await notes.inputValue()]) {
+                        assert.ok(value.length > 20 && value.length <= 3000, name);
+                        assert.doesNotMatch(value, /[<>]|&\w+;/, name);
+                        assert.equal(value.split('**').length % 2, 1, name);
+                    }
+                    seen.add(text + await notes.inputValue());
+                    parts += 1;
+                }
             }
-            seen.add(await asks.inputValue() + await notes.inputValue());
         }
-        assert.equal(seen.size, 12);
+        assert.deepEqual(counts, [3, 3, 4, 3]);
+        assert.equal(seen.size, parts);
         assert.equal(await page.evaluate(() => (window.__confirmations || []).length), 0);
-        await template.selectOption({ label: '网店开设装修' });
+        await race.selectOption({ label: 'GZ046 市场营销' });
+        await template.selectOption({ label: '方案策划 · 90+10 分钟' });
+        await first.getByText('竞赛要求中写的是 100 分钟，本模块设定为 60 分钟，请核对。').waitFor();
+        await race.selectOption({ label: 'ZZ020 电子商务运营' });
+        await template.selectOption({ label: '网店开设装修 · 120 分钟' });
         await first.getByText('竞赛要求中写的是 120 分钟，本模块设定为 60 分钟，请核对。').waitFor();
         assert.equal(await second.getByLabel('竞赛要求', { exact: true }).inputValue(), '');
         // Typed text is replaced only after a confirmation.
         await notes.fill('请先检查设备');
-        assert.equal(await template.inputValue(), 'own');
+        assert.equal(await race.inputValue(), 'own');
+        await race.selectOption({ label: 'GZ047 电子商务' });
         await page.evaluate(() => { window.__confirmAnswer = false; });
-        await template.selectOption({ label: '视觉营销' });
+        await template.selectOption({ label: '视觉营销 · 150 分钟' });
         await page.waitForFunction(() => window.__confirmations?.at(-1)?.title === '替换已填写的内容');
         assert.equal(await notes.inputValue(), '请先检查设备');
-        assert.equal(await template.inputValue(), 'own');
+        assert.equal(await template.inputValue(), '');
         await page.evaluate(() => { window.__confirmAnswer = true; });
-        await template.selectOption({ label: '视觉营销' });
-        await page.waitForFunction(() => document.querySelector('.sim article select optgroup option:checked')?.textContent === '视觉营销');
-        const race = await asks.inputValue();
+        await template.selectOption({ label: '视觉营销 · 150 分钟' });
+        await scope.locator('option', { hasText: '任务3' }).waitFor({ state: 'attached' });
+        const requirement = await asks.inputValue();
         const rule = await notes.inputValue();
 
         const player = await browser.newPage({ viewport: { width: 1280, height: 860 } });
@@ -2272,7 +2304,7 @@ test('simulation: each module takes an original brief, which stays editable and 
                 const now = Date.now();
                 window.__simulationApi = () => ({ serverNow: now, races: [{ id: 'spring', title: '模拟赛', acceptedAt: now, modules: [
                     { id: 1, title: '视觉营销', competitionId: 1, instructions, notes, startsAt: now - 1000, endsAt: now + 3600000 }] }] });
-            }, [race, rule]);
+            }, [requirement, rule]);
             await player.goto(origin + '/race/spring?mode=app&simulationTest=1');
             await player.addStyleTag({ path: path.resolve('src/components/competition-events/simulation.css') });
             await player.getByRole('button', { name: '进入模块' }).click();

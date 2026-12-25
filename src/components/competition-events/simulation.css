@@ -124,6 +124,7 @@
 .sim-module-head .sim-actions button { min-height: 28px; padding: 4px 6px; border-color: transparent; }
 .sim-fields { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 0 10px; }
 .sim-fields > * { min-width: 0; }
+.sim-span-2 { grid-column: span 2; }
 .sim-span-3 { grid-column: span 3; }
 .sim-span-6 { grid-column: 1 / -1; }
 .sim-module-hint { display: block; margin-top: 6px; }
@@ -293,7 +294,7 @@
   .sim-layout aside { position: static; }
   .sim-products { max-height: 26dvh; }
   .sim-fields { grid-template-columns: repeat(2, minmax(0,1fr)); }
-  .sim-fields > label:first-child, .sim-span-3 { grid-column: 1 / -1; }
+  .sim-fields > label:first-child, .sim-span-2, .sim-span-3 { grid-column: 1 / -1; }
   .sim-title-field { flex-wrap: wrap; white-space: normal; }
   .sim-plan li { grid-template-columns: auto minmax(0,1fr) auto; }
   .sim-plan li small { grid-column: 2 / -1; }
