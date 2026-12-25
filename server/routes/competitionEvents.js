@@ -135,7 +135,7 @@ router.use(authMiddleware);
 
 router.get('/simulations', endpoint('读取模拟比赛失败', async (req, res) => {
     const manage = req.query.manage === '1';
-    const [current, history, judging] = await Promise.all([listRaces(req.user, manage), manage ? null : scoreHistory(req.user), manage ? null : judgeInbox(req.user)]);
+    const [current, history, judging] = await Promise.all([listRaces(req.user, manage, String(req.query.arena || '')), manage ? null : scoreHistory(req.user), manage ? null : judgeInbox(req.user)]);
     res.json({ ...current, judging: judging || [], history: history?.races || [] });
 }));
 router.post('/simulations/:id/judges', endpoint('邀请评委失败', async (req, res) => {

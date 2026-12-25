@@ -1,11 +1,13 @@
 import { Spinner, ProductWait } from './CompetitionWait';
 import PlayerPicker from './PlayerPicker';
 import ProductCatalog from './ProductCatalog';
+import ModuleLook, { RaceHomePreview } from './ModuleLook';
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Circle, CircleCheck, Search, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Circle, CircleCheck, Eye, Search, Trash2 } from 'lucide-react';
 import { confirmAction } from '../../utils/uiFeedback';
 import SimulationBoard from './SimulationBoard';
 import { api } from '../../utils/api';
+import { withStyle } from '../../constants/simulationLook';
 import { beijingInstant, dateLabel } from './competitionEventDisplay';
 
 function localTime(timestamp) {
@@ -49,7 +51,7 @@ function ModuleTime({ label, value, clockOffset, onChange }) {
     </div>;
 }
 
-function ModuleEditor({ item, index, length, clockOffset, change, move, remove }) {
+function ModuleEditor({ item, index, length, clockOffset, change, changeLook, styleAll, move, remove }) {
     const now = Date.now() + clockOffset;
     const selection = item.card.ssoSelection;
     const method = selection.profile?.method || selection.profiles?.find(p => p.id === item.ssoConfigId)?.method;
@@ -80,6 +82,7 @@ function ModuleEditor({ item, index, length, clockOffset, change, move, remove }
             <label className="sim-span-6">任务说明<textarea rows={2} placeholder="开赛后选手可见，可填写任务目标、操作要求和提交方式" maxLength={3000}
                 value={item.instructions} onChange={e => change({ instructions: e.target.value })}/></label>
         </div>
+        <ModuleLook item={item} index={index} length={length} change={changeLook} styleAll={styleAll}/>
         <small className="sim-module-hint">{agent ? '智能体按百分制评分，按产品满分等比换算后折算，无需创建班级和账号。'
             : '按比例折算，例如产品满分 100，计入 40 分，原始成绩 80 计 32 分。'}
             {beijingInstant(item.start) <= now && beijingInstant(item.end) > now &&
@@ -121,6 +124,7 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
     const [clockOffset, setClockOffset] = useState(0);
     const now = Date.now() + clockOffset;
     const [scoreId, setScoreId] = useState(null);
+    const [previewing, setPreviewing] = useState(false);
     const [history, setHistory] = useState(null);
     const [cards, setCards] = useState(null);
     const [preparing, setPreparing] = useState(null);
@@ -160,6 +164,9 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
         const start = beijingInstant(modules.at(-1)?.end) || Math.ceil((now + 900000) / 900000) * 900000;
         setModules([...modules, { card, title: card.title.slice(0, 80), instructions: '', scoreKind: 'train', fullScore: 100, points: 100, start: localTime(start), end: localTime(start + 3600000) }]);
     }
+    // An uploaded icon arrives after a pause: change the module as it is by then.
+    const changeLook = (id, update) => setModules(list => list.map(m => m.card.id === id ? { ...m, look: update(m.look) } : m));
+    const styleAll = style => setModules(list => list.map(m => ({ ...m, look: withStyle(m.look, style) })));
     const issue = validationIssue(title, modules, now);
     const ready = !issue;
     const immediate = modules.filter(m => beijingInstant(m.start) <= now);
@@ -209,8 +216,8 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
             confirmText: '确认并发布'
         })) return;
         const payload = { title, players: players.map(p => p.id),
-            modules: modules.map(({ card, title, instructions, start, end, scoreKind, fullScore, points, ssoConfigId }) => ({
-                competitionId: card.id, title, instructions, startNow: beijingInstant(start) <= current, scoreKind, fullScore: +fullScore, points: +points, startsAt: beijingInstant(start), endsAt: beijingInstant(end), ssoConfigId
+            modules: modules.map(({ card, title, instructions, start, end, scoreKind, fullScore, points, ssoConfigId, look }) => ({
+                competitionId: card.id, title, instructions, startNow: beijingInstant(start) <= current, scoreKind, fullScore: +fullScore, points: +points, startsAt: beijingInstant(start), endsAt: beijingInstant(end), ssoConfigId, look
             })) };
         const key = JSON.stringify(payload);
         if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() };
@@ -222,6 +229,8 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
         await prepare(race);
     }
     const close = async () => {
+        // Escape reaches both windows: over the editor it only closes the preview.
+        if (previewing) return setPreviewing(false);
         if (busy) return;
         if ((title.trim() || modules.length || players.length) && !await confirmAction({
             title: '放弃比赛编排', message: '关闭后，尚未发布的模块和邀请名单将丢失。', confirmText: '放弃编排'
@@ -236,7 +245,8 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
             aria-pressed={step === i} onClick={() => { navigate(i); if (i === 2) setRevision(v => v + 1); }}><i aria-hidden="true">{i + 1}</i>{label}</button>)}
     </nav>;
     const total = modules.reduce((sum, m) => sum + Number(m.points), 0);
-    return <Overlay title="模拟比赛管理" close={close} nav={nav}>
+    // The preview lies over the editor, which keeps its place and open panels.
+    return <><Overlay title="模拟比赛管理" close={close} nav={nav}>
         <div className="sim-body" ref={body}>
             {error && <p role="alert">{error} <button onClick={() => { setError(''); setRevision(v => v + 1); }}>刷新</button></p>}
             {message && <p role="status">{message}</p>}
@@ -244,6 +254,7 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
                 <div className="sim-titlebar">
                     <label className="sim-title-field">比赛名称<input placeholder="例如：电子商务综合技能模拟赛" value={title} maxLength={80} onChange={e => setTitle(e.target.value)}/></label>
                     <small>北京时间 · 2 至 12 个模块 · 每个模块独立计时，最长 7 天 · 合计 {total || 0} 分</small>
+                    <button type="button" disabled={!modules.length} onClick={() => setPreviewing(true)}><Eye size={15} aria-hidden="true"/>预览竞赛首页</button>
                 </div>
                 <div className="sim-layout">
                     <aside className="sim-panel sim-catalog"><div className="sim-pick-head"><h3>选择产品</h3><small>已选 {modules.length} / 12</small></div>
@@ -253,6 +264,7 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
                     <div className="sim-modules">{!modules.length && <div className="sim-empty"><h3>添加第一个模块</h3><p>选择 2 至 12 个产品，按比赛顺序编排。新增模块默认接续上一场，可单独调整时间。</p></div>}
                         {modules.map((item, i) => <ModuleEditor key={item.card.id} item={item} clockOffset={clockOffset} index={i} length={modules.length}
                             change={patch => setModules(modules.map(m => m === item ? { ...m, ...patch } : m))}
+                            changeLook={update => changeLook(item.card.id, update)} styleAll={styleAll}
                             remove={() => setModules(modules.filter(m => m !== item))}
                             move={delta => { const next = [...modules]; next.splice(i, 1); next.splice(i + delta, 0, item); setModules(next); }} />)}
                     </div>
@@ -317,5 +329,8 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
             {step === 1 && <button className="primary" disabled={!!busy || !ready || !players.length} aria-busy={!!busy} onClick={() => run(publish)}>{busy ? <><Spinner/>正在发布…</> : '发布并邀请 ' + players.length + ' 人'}</button>}
             {step === 2 && <button className="primary" disabled={!!busy} aria-busy={!!preparing} onClick={() => navigate(0)}>{preparing ? <><Spinner/>正在准备…</> : '编排比赛'}</button>}
         </footer>
-    </Overlay>;
+    </Overlay>
+    {previewing && <Overlay title="竞赛首页预览" close={() => setPreviewing(false)}>
+        <RaceHomePreview title={title} modules={modules} back={() => setPreviewing(false)}/>
+    </Overlay>}</>;
 }

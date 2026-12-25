@@ -5,24 +5,9 @@ import { DEFAULT_SITE_CONFIG } from '../../constants/config';
 import BrandLogo, { brandLogoHasTile } from '../branding/BrandLogo';
 import BrandName from '../branding/BrandName';
 import RaceSpinner from './RaceSpinner';
+import ModuleCard from './SimulationModuleCard';
+import { fullTime, numerals } from './simulationText';
 import rules from './simulationRules.json';
-
-const numerals = '一二三四五六七八九十'.split('').concat('十一', '十二');
-// Icons and colours of the original student/index.jsp (static/images/soft-img, colors[index % 3]).
-const icons = ['03', '05', '18', '06', '16', '17', '09', '10'].map(n => '/simulation/icons/icon-' + n + '.png');
-const tones = [['#93cafb', '#50aaf9'], ['#cab8e7', '#a98cd9'], ['#79dce8', '#26c6da']]
-    .map(([end, start]) => `linear-gradient(to right bottom, ${end}, ${start})`);
-const beijing = new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
-});
-
-function fullTime(value) {
-    const date = new Date(value);
-    if (!value || !Number.isFinite(date.getTime())) return '—';
-    const part = Object.fromEntries(beijing.formatToParts(date).map(p => [p.type, p.value]));
-    return `${part.year}-${part.month}-${part.day} ${part.hour}:${part.minute}:${part.second}`;
-}
 
 function countdown(ms) {
     const seconds = Math.max(0, Math.ceil(ms / 1000));
@@ -111,26 +96,7 @@ function ModuleIndex({ race, now, busy, accept, open, menu, titleRef }) {
                 {busy && <Loader2 className="sim-race-spin" size={12} aria-hidden="true"/>}接受邀请</button>
         </div>}
         <div className="sim-race-modules">
-            {race.modules.map((m, index) => {
-                const desc = m.product || '产品不可用';
-                return <article key={m.id} className="sim-race-card" aria-label={'模块' + numerals[index] + ' ' + m.title}>
-                    <div className="sim-race-card-top" style={{ backgroundImage: tones[index % 3] }}>
-                        <div className="sim-race-card-index">模块{numerals[index]}</div>
-                        <h3 title={m.title}>{m.title}</h3>
-                    </div>
-                    <div className="sim-race-card-body">
-                        <div className="sim-race-card-img"><img src={icons[index % icons.length]} alt=""/></div>
-                        <div className="sim-race-card-desc" title={desc}>{desc.length > 30 ? desc.slice(0, 30) + '...' : desc}</div>
-                        <div className="sim-race-card-times">
-                            <div>开始时间：{fullTime(m.startsAt)}</div>
-                            <div>结束时间：{fullTime(m.endsAt)}</div>
-                        </div>
-                        <div className="sim-race-card-action">
-                            <button type="button" data-module={m.id} onClick={() => open(m.id)}>进入模块</button>
-                        </div>
-                    </div>
-                </article>;
-            })}
+            {race.modules.map((m, index) => <ModuleCard key={m.id} item={m} index={index} open={open}/>)}
         </div>
     </div>;
 }

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { competitionName, legacyCompetitionName, PINYIN_NAMING, platformNames } from '../utils/competitionStudentAccounts.js';
 import pool from '../config/db.js';
+import { cleanLook } from '../../src/constants/simulationLook.js';
 import { assertCompetitionAccess } from '../utils/accessControl.js';
 import { createRequestDeadline } from '../utils/requestDeadline.js';
 import { withD1Lock } from '../utils/d1Lock.js';
@@ -91,18 +92,23 @@ export async function createRace(user, input) {
             '该产品不支持所选成绩类型');
         check(Number.isInteger(fullScore) && fullScore >= 1 && fullScore <= 100000 && Number.isInteger(points)
             && points >= 1 && points <= 10000, '请填写有效的产品满分和模块分值');
+        const look = cleanLook(item.look);
+        check(look !== undefined, '模块图标或样式无效，请重新选择');
         const moduleId = crypto.randomUUID();
         queries.push([`INSERT INTO simulation_modules (id, race_id, position, competition_id, title, instructions,
-            starts_at, ends_at, platform_sso_config_id, platform_sso_method, card_binding, score_kind, full_score, points, platform_names)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [moduleId, id, index, card.id, name.trim(),
+            starts_at, ends_at, platform_sso_config_id, platform_sso_method, card_binding, score_kind, full_score, points, platform_names, look)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [moduleId, id, index, card.id, name.trim(),
             instructions.trim(), Math.max(now, startsAt), endsAt, profile.id, profile.method, storedCardBinding(card), scoreKind, fullScore, points,
-            JSON.stringify(agent ? agentRaceNames(moduleId) : platformNames(user.username, title.trim(), moduleId))]]);
+            JSON.stringify(agent ? agentRaceNames(moduleId) : platformNames(user.username, title.trim(), moduleId)),
+            look && JSON.stringify(look)]]);
     }
     await pool.batch(queries);
     return { id };
 }
 
-export async function listRaces(user, manage) {
+// `arena` names the race whose homepage is open: only that one carries its card looks,
+// since an uploaded icon is an image inside the row.
+export async function listRaces(user, manage, arena = '') {
     if (manage) admin(user);
     const now = Date.now();
     const [rows] = await pool.query(`SELECT r.id AS raceId, r.title AS raceTitle, r.published_at AS publishedAt,
@@ -111,18 +117,18 @@ export async function listRaces(user, manage) {
         CASE WHEN ? OR (invite.accepted_at IS NOT NULL AND m.starts_at <= ?) THEN m.instructions ELSE '' END AS instructions,
         ${manage ? `CASE WHEN m.platform_sso_method IS NOT 'paasV2' THEN json_extract(m.platform_names, '$.className') END AS platformClassName,
             CASE WHEN m.platform_sso_method IS NOT 'paasV2' THEN json_extract(m.platform_names, '$.teacherUserName') END AS teacherAccountName,` : ''}
-        entry.entered_at AS enteredAt
+        entry.entered_at AS enteredAt, CASE WHEN r.id = ? THEN m.look END AS look
         FROM simulation_races r JOIN simulation_modules m ON m.race_id = r.id
         LEFT JOIN competitions card ON card.id = m.competition_id
         LEFT JOIN simulation_invites invite ON invite.race_id = r.id AND invite.user_id = ?
         LEFT JOIN simulation_entries entry ON entry.module_id = m.id AND entry.user_id = ?
         WHERE ${manage ? 'r.creator_id = ?' : `invite.user_id = ? AND r.published_at IS NOT NULL AND r.closed_at IS NULL
             AND EXISTS (SELECT 1 FROM simulation_modules live WHERE live.race_id = r.id AND live.ends_at > ?)`}
-        ORDER BY r.created_at DESC, m.position`, [manage, now, user.id, user.id, user.id, ...(manage ? [] : [now])]);
+        ORDER BY r.created_at DESC, m.position`, [manage, now, manage ? '' : arena, user.id, user.id, user.id, ...(manage ? [] : [now])]);
     const races = new Map();
-    for (const { raceId, raceTitle, publishedAt, closedAt, acceptedAt, ...module } of rows) {
+    for (const { raceId, raceTitle, publishedAt, closedAt, acceptedAt, look, ...module } of rows) {
         if (!races.has(raceId)) races.set(raceId, { id: raceId, title: raceTitle, publishedAt, closedAt, acceptedAt, modules: [] });
-        races.get(raceId).modules.push(module);
+        races.get(raceId).modules.push(look ? { ...module, look: JSON.parse(look) } : module);
     }
     if (manage) {
         const [players] = await pool.query(`SELECT i.race_id, u.username, i.accepted_at AS acceptedAt, count(e.module_id) AS entered

@@ -97,7 +97,7 @@ export default function RacePage({ raceId, moduleId }) {
     const refresh = useCallback(async () => {
         const key = ++generation.current;
         try {
-            const result = await api.get(ROOT, { retry: 0, fallback: '读取模拟比赛失败' });
+            const result = await api.get(ROOT + '?arena=' + encodeURIComponent(raceId), { retry: 0, fallback: '读取模拟比赛失败' });
             if (key !== generation.current || localStorage.getItem('authToken') !== token) return;
             if (!Array.isArray(result?.races)) throw new Error('读取模拟比赛失败');
             offset.current = result.serverNow - Date.now();
@@ -112,7 +112,7 @@ export default function RacePage({ raceId, moduleId }) {
             if (shown.current) setError(e.message || '读取模拟比赛失败');
             else setFailure(e.message || '读取模拟比赛失败，请检查网络后重试');
         }
-    }, [token]);
+    }, [raceId, token]);
 
     const load = useCallback(async () => {
         if (!token) return signIn();

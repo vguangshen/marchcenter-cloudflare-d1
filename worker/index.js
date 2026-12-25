@@ -78,7 +78,7 @@ app.get('/api/ready', async (_req, res) => {
             EXISTS (SELECT 1 FROM support_chat_knowledge), EXISTS (SELECT revision FROM support_chat_knowledge_revision WHERE id = 1),
             EXISTS (SELECT opened_at, scheduled_start_at, class_name, platform_sso_method, platform_sso_config_id, platform_identity_at, student_account_scope FROM competition_events),
             EXISTS (SELECT platform_student_name, platform_student_key FROM competition_event_teachers),
-            EXISTS (SELECT marks FROM simulation_judges), EXISTS (SELECT published_at FROM simulation_races), EXISTS (SELECT ready_at FROM simulation_modules),
+            EXISTS (SELECT marks FROM simulation_judges), EXISTS (SELECT published_at FROM simulation_races), EXISTS (SELECT ready_at, look FROM simulation_modules),
             EXISTS (SELECT accepted_at FROM simulation_invites), EXISTS (SELECT entered_at, score_milli, score_status, checked_at FROM simulation_entries)`);
         return res.json({ ready: true });
     } catch {

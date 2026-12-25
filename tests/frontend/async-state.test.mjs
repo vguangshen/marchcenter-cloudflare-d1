@@ -2139,6 +2139,89 @@ test('simulation: invited student accepts, reads instructions and is told the se
     } finally { await page.close(); }
 });
 
+test('simulation: the organiser styles module cards with a live preview, and the race homepage shows them', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+    page.setDefaultTimeout(5000);
+    try {
+        await page.addInitScript(() => {
+            const cards = ['网络营销', '数据分析'].map((title, i) => ({ id: i + 1, title, category: '实训', ssoSelection: { mode: 'auto' } }));
+            window.__simulationApi = (method, url, body) => {
+                if (url.includes('/cards?simulation=1')) return { cards };
+                if (url.includes('/players?')) return { players: [{ id: 3, username: '选手甲', role: 'student' }] };
+                if (method === 'POST') { sessionStorage.setItem('race', JSON.stringify(body)); throw new Error('stop'); }
+                const saved = JSON.parse(sessionStorage.getItem('race') || 'null');
+                if (!saved || !url.includes('arena=')) return { races: [], serverNow: Date.now() };
+                return { serverNow: Date.now(), races: [{ ...saved, id: 'look', acceptedAt: 1,
+                    modules: saved.modules.map((m, i) => ({ ...m, id: 'm' + i, product: cards[i].title })) }] };
+            };
+        });
+        await page.goto(origin + '/?mode=maintenance&simulationTest=1');
+        await page.addStyleTag({ path: path.resolve('src/components/competition-events/simulation.css') });
+        await page.getByRole('button', { name: '系统工具', exact: true }).press('ArrowDown');
+        await page.getByRole('button', { name: '模拟比赛', exact: true }).click();
+        const modal = page.getByRole('dialog', { name: '模拟比赛管理' });
+        await modal.getByPlaceholder(/电子商务综合/).fill('外观赛');
+        for (const name of ['网络营销', '数据分析']) await modal.getByRole('button', { name: new RegExp('添加 ' + name) }).click();
+        const looks = modal.locator('.sim-look');
+        const [first, second] = [looks.nth(0), looks.nth(1)];
+        await first.locator('summary').click();
+        const source = card => card.locator('.sim-race-card-img img').getAttribute('src');
+        // Untouched, the preview is the original look for its position.
+        assert.equal(await source(first), '/simulation/icons/icon-03.png');
+        assert.equal(await first.getByRole('button', { name: '天蓝' }).getAttribute('aria-pressed'), 'true');
+        await first.getByRole('button', { name: '图标 12' }).click();
+        await first.getByRole('button', { name: '珊瑚红' }).click();
+        await first.getByRole('button', { name: '圆标' }).click();
+        assert.equal(await source(first), '/simulation/icons-white/icon-12.png');
+        assert.equal(await first.locator('.sim-race-card.is-badge').count(), 1);
+        await first.getByRole('button', { name: '样式用于全部模块' }).click();
+        await second.locator('summary').click();
+        assert.equal(await second.locator('.sim-race-card.is-badge').count(), 1);
+        // The other suite brings its own icons and styles; the first suite's icon does not follow.
+        assert.equal(await second.getByLabel('卡片图标').getByRole('button', { name: /^图标/ }).count(), 18);
+        await second.getByRole('button', { name: '图标 12' }).click();
+        await second.getByRole('button', { name: 'MCGo', exact: true }).click();
+        assert.equal(await second.getByLabel('卡片图标').getByRole('button', { name: /^图标/ }).count(), 0);
+        assert.equal(await second.getByLabel('卡片样式').getByRole('button').count(), 9);
+        await second.getByRole('button', { name: '国潮' }).click();
+        await second.getByRole('button', { name: '加速' }).click();
+        await second.locator('.sim-race-card.is-mcgo.contest-card-style--guochao .gc-seal').waitFor({ state: 'attached' });
+        await second.locator('.contest-card-logo svg').waitFor();
+        await second.getByLabel('选择图标文件').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+        await second.getByRole('alert').getByText(/仅支持/).waitFor();
+        await second.getByLabel('选择图标文件').setInputFiles({ name: 'a.svg', mimeType: 'image/svg+xml',
+            buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9" fill="red"/></svg>') });
+        await second.locator('.contest-card-logo img[src^="data:image/"]').waitFor();
+        assert.equal(await second.getByRole('alert').count(), 0);
+        await second.getByLabel('自定义颜色').fill('#123456');
+        await modal.getByRole('button', { name: '预览竞赛首页' }).click();
+        await page.locator('.sim-race-stage').getByText('外观赛').waitFor();
+        assert.deepEqual(await page.locator('.sim-race-stage .sim-race-card').evaluateAll(all => all.map(c => c.className.split(' ')[1])), ['is-badge', 'is-mcgo']);
+        assert.equal(await page.locator('.sim-race-stage button').count(), 0);
+        // Escape closes only the preview; the editor keeps its open panels and focus.
+        await page.keyboard.press('Escape');
+        await page.locator('.sim-race-stage').waitFor({ state: 'detached' });
+        assert.equal(await page.evaluate(() => document.activeElement.textContent), '预览竞赛首页');
+        assert.equal(await modal.locator('.sim-look[open]').count(), 2);
+        await modal.getByText('下一步 · 邀请选手').click();
+        await modal.getByRole('button', { name: /选手甲/ }).click();
+        await modal.getByText('发布并邀请 1 人').click();
+        await modal.getByRole('alert').getByText('stop').waitFor();
+        const sent = await page.evaluate(() => JSON.parse(sessionStorage.getItem('race')).modules.map(m => m.look));
+        assert.deepEqual(sent[0], { icon: '12', tone: '#ef716a', style: 'badge' });
+        assert.match(sent[1].icon, /^data:image\/(webp|png);base64,/);
+        assert.deepEqual([sent[1].tone, sent[1].style], ['#123456', 'guochao']);
+        await page.goto(origin + '/race/look');
+        const cards = page.locator('main .sim-race-card');
+        await cards.nth(1).waitFor();
+        assert.equal(await source(cards.nth(0)), '/simulation/icons-white/icon-12.png');
+        assert.equal(await cards.nth(1).locator('.contest-card-logo img').getAttribute('src'), sent[1].icon);
+        await cards.nth(1).getByRole('button', { name: '进入模块' }).click();
+        await page.getByRole('button', { name: '返回模块列表' }).click();
+        assert.equal(await cards.nth(1).evaluate(el => el.style.getPropertyValue('--look-start')), '#123456');
+    } finally { await page.close(); }
+});
+
 test('simulation: one notification panel restores both player and judge invitations after reload', async () => {
     const page = await browser.newPage();
     page.setDefaultTimeout(5500);

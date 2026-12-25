@@ -51,17 +51,20 @@ async function loadSvgImage(file) {
     return loadImage(new Blob([source], { type: SVG_TYPE }));
 }
 
-export async function prepareLogoDataUrl(file) {
+export async function prepareLogoDataUrl(file, { maxBytes = LOGO_MAX_BYTES, maxEdge } = {}) {
+    const limit = `${Math.round(maxBytes / 1024)}KB`;
     const isSvg = file?.type === SVG_TYPE || /\.svg$/i.test(file?.name || '');
     if (!file || (!isSvg && !SUPPORTED_TYPES.has(file.type))) {
         throw new Error('仅支持 SVG、PNG、JPEG、WebP、GIF 或 AVIF 图片');
     }
-    if (!isSvg && file.size <= LOGO_MAX_BYTES) return readAsDataUrl(file);
-    if (!isSvg && file.type === 'image/gif') throw new Error('GIF 动图不能超过 100KB，请先压缩后再上传');
+    // Safari 14 cannot show AVIF: a caller that asks for its own size gets it re-encoded.
+    const keep = file.size <= maxBytes && !(maxEdge && file.type === 'image/avif');
+    if (!isSvg && keep) return readAsDataUrl(file);
+    if (!isSvg && file.type === 'image/gif') throw new Error(`GIF 动图不能超过 ${limit}，请先压缩后再上传`);
 
     const image = isSvg ? await loadSvgImage(file) : await loadImage(file);
     const sourceEdge = Math.max(image.naturalWidth, image.naturalHeight);
-    let edge = isSvg ? SVG_EDGE : Math.min(MAX_EDGE, sourceEdge);
+    let edge = isSvg ? maxEdge ?? SVG_EDGE : Math.min(maxEdge ?? MAX_EDGE, sourceEdge);
     for (let attempt = 0; attempt < 5; attempt += 1) {
         const scale = edge / sourceEdge;
         const canvas = document.createElement('canvas');
@@ -71,10 +74,10 @@ export async function prepareLogoDataUrl(file) {
         // WebP keeps transparency; fall back to PNG where WebP encoding is unavailable.
         let blob = await encode(canvas, 'image/webp', 0.9);
         if (!blob || blob.type !== 'image/webp') blob = await encode(canvas, 'image/png');
-        if (blob && blob.size <= LOGO_MAX_BYTES) return readAsDataUrl(blob);
+        if (blob && blob.size <= maxBytes) return readAsDataUrl(blob);
         edge = Math.round(edge * 0.7);
     }
-    throw new Error('图片压缩后仍超过 100KB，请换一张更简单的图片');
+    throw new Error(`图片压缩后仍超过 ${limit}，请换一张更简单的图片`);
 }
 
 export const libraryLogoUrl = id => `/api/logo-library/${id}/image`;

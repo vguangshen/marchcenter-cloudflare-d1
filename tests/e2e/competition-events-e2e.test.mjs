@@ -821,6 +821,31 @@ test('simulation: super administrator publishes independent timed modules to acc
     assert.deepEqual((await call('student', root)).data.races, []);
 });
 
+test('simulation: a module card look is validated, stored and sent only with its own race homepage', async () => {
+    const root = API + '/simulations';
+    const products = [await cardFor('net'), await cardFor('java')];
+    const id = randomUUID();
+    const startsAt = Date.now() + 3600000;
+    const race = looks => ({ id, title: '外观赛', players: [16], modules: products.map((competitionId, index) => ({
+        competitionId, title: '模块' + index, startsAt, endsAt: startsAt + 3600000, look: looks[index]
+    })) });
+    const uploaded = 'data:image/png;base64,iVBORw0KGgo=';
+    for (const bad of [{ icon: '19' }, { icon: 'https://example.invalid/a.png' }, { icon: 'data:image/svg+xml;base64,PHN2Zz4=' },
+        { icon: 'data:image/png;base64,' + 'A'.repeat(50000) }, { tone: 'red' }, { tone: '#fff;x' }, { style: 'neon' }, { icon: 'sys:../x' }, { icon: 'data:image/avif;base64,AAAA' }, 'solid', []]) {
+        assert.equal((await call('root', root, race([bad]))).status, 400, JSON.stringify(bad).slice(0, 80));
+    }
+    const created = await call('root', root, race([{ icon: uploaded, tone: '#AABBCC', style: 'badge', extra: 1 }, { icon: 'sys:rocket', style: 'guochao' }]));
+    assert.equal(created.status, 201, created.text);
+    await harness.run('UPDATE simulation_modules SET ready_at = 1 WHERE race_id = ?', id);
+    await harness.run('UPDATE simulation_races SET published_at = 1 WHERE id = ?', id);
+    const looks = async (actor, query) => (await call(actor, root + query)).data.races.find(r => r.id === id).modules.map(m => m.look);
+    assert.deepEqual(await looks('student', '?arena=' + id), [{ icon: uploaded, tone: '#aabbcc', style: 'badge' }, { icon: 'sys:rocket', style: 'guochao' }]);
+    assert.deepEqual(await looks('student', '?arena=other'), [undefined, undefined]);
+    assert.deepEqual(await looks('student', ''), [undefined, undefined]);
+    assert.deepEqual(await looks('root', '?manage=1'), [undefined, undefined]);
+    assert.equal((await call('root', root + '/' + id + '/close', {})).status, 200);
+});
+
 test('simulation: super administrator bulk looks up pasted usernames with the search filters', async () => {
     const lookup = API + '/simulations/players/lookup';
     const usernames = ['EVENT-STUDENT', 'event-teacher', 'event-disabled-teacher', 'e2e-admin', 'nobody-here', 'event-teacher '];
