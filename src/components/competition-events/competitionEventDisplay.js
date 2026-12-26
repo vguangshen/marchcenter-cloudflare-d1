@@ -12,6 +12,10 @@ export function beijingInstant(value) {
     return value ? Date.parse(value + ':00+08:00') : NaN;
 }
 
+export function localTime(timestamp) {
+    return new Date(timestamp + 8 * 3600000).toISOString().slice(0, 16);
+}
+
 export function tableCsv(table) {
     const cell = value => {
         const raw = String(value ?? '');

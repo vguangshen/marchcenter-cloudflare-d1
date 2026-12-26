@@ -2,19 +2,17 @@ import { Spinner, ProductWait } from './CompetitionWait';
 import PlayerPicker from './PlayerPicker';
 import ProductCatalog from './ProductCatalog';
 import ModuleBrief from './ModuleBrief';
+import ModuleExtend from './ModuleExtend';
+import ModuleTime from './ModuleTime';
 import { DEFAULT_NOTES } from './simulationText';
 import ModuleLook, { RaceHomePreview } from './ModuleLook';
-import React, { useEffect, useId, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Circle, CircleCheck, Eye, EyeOff, Pencil, Search, Trash2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, Circle, CircleCheck, Clock, Eye, EyeOff, Pencil, Search, Trash2 } from 'lucide-react';
 import { confirmAction } from '../../utils/uiFeedback';
 import SimulationBoard from './SimulationBoard';
 import { api } from '../../utils/api';
 import { withStyle } from '../../constants/simulationLook';
-import { beijingInstant, dateLabel } from './competitionEventDisplay';
-
-function localTime(timestamp) {
-    return new Date(timestamp + 8 * 3600000).toISOString().slice(0, 16);
-}
+import { beijingInstant, dateLabel, localTime } from './competitionEventDisplay';
 
 function validationIssue(title, modules, now) {
     if (modules.length < 2) return '请再选择 ' + (2 - modules.length) + ' 个产品';
@@ -33,24 +31,6 @@ function validationIssue(title, modules, now) {
         if (!Number.isInteger(+item.points) || +item.points < 1 || +item.points > 10000) return prefix + '计入总分须为 1 至 10000 的整数';
     }
     return '';
-}
-
-function ModuleTime({ label, value, clockOffset, onChange }) {
-    const id = useId();
-    function shortcut(addHour) {
-        const current = Date.now() + clockOffset;
-        const selected = beijingInstant(value);
-        const base = Number.isFinite(selected) ? selected : current;
-        onChange(localTime(addHour ? base + 3600000 : current));
-    }
-    return <div className="sim-time-field">
-        <div className="sim-time-heading">
-            <label htmlFor={id}>{label}</label>
-            <button type="button" aria-label={label + '设为现在'} onClick={() => shortcut(false)}>现在</button>
-            <button type="button" aria-label={label + '增加1小时'} onClick={() => shortcut(true)}>+1小时</button>
-        </div>
-        <input id={id} type="datetime-local" value={value} onChange={e => onChange(e.target.value)}/>
-    </div>;
 }
 
 function ModuleEditor({ item, index, length, clockOffset, change, changeLook, styleAll, move, remove }) {
@@ -138,6 +118,7 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
     const [title, setTitle] = useState('');
     // The saved race being changed: { id, title }. Null while arranging a new one.
     const [editing, setEditing] = useState(null);
+    const [extending, setExtending] = useState(null);
     const [modules, setModules] = useState([]);
     const [players, setPlayers] = useState([]);
     const [query, setQuery] = useState('');
@@ -363,7 +344,11 @@ export default function SimulationManager({ Overlay, root, onClose, token }) {
                         <ol className="sim-record-mods">{r.modules.map((m, i) => <li className="sim-line" key={m.id} aria-busy={preparing?.id === m.id}>
                             <span className="sim-record-mark" aria-label={m.readyAt ? '已就绪' : '待准备'}>{preparing?.id === m.id ? <Spinner/> : m.readyAt ? <CircleCheck size={15}/> : <Circle size={15}/>}</span>
                             <span className="sim-record-name"><i>{i + 1}</i><span className="sim-ellipsis" title={m.title}>{m.title}</span>{!!m.agent && <span className="sim-agent-tag">智能体</span>}</span>
-                            <small>{dateLabel(m.startsAt)} — {dateLabel(m.endsAt)}</small></li>)}</ol>
+                            <small>{dateLabel(m.startsAt)} — {dateLabel(m.endsAt)}
+                                {r.publishedAt && !r.closedAt && <button type="button" disabled={!!busy} aria-expanded={extending === m.id} aria-label={'延长时间：' + m.title}
+                                    onClick={() => { setMessage(''); setExtending(extending === m.id ? null : m.id); }}><Clock size={13} aria-hidden="true"/>延长时间</button>}</small>
+                            {extending === m.id && <ModuleExtend root={root} module={m} players={r.players || []} clockOffset={clockOffset} busy={!!busy}
+                                run={run} reload={reload} close={() => setExtending(null)} done={text => { setExtending(null); setMessage(text); }}/>}</li>)}</ol>
                         <div className="sim-record-more">
                             {r.modules.some(m => m.platformClassName) && <details><summary>查看产品班级和教师账号</summary>
                                 {r.modules.filter(m => m.platformClassName).map(m => <div className="sim-note" key={m.id}>

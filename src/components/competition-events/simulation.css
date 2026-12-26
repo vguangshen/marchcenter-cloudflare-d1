@@ -175,6 +175,14 @@
 .sim-record-mark svg.lucide-circle-check { color: #0b8a55; }
 .sim-record-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .sim-record-name i { font-style: normal; font-size: 12px; color: var(--muted); }
+.sim .sim-record-mods li small button { min-height: 24px; margin-left: 8px; padding: 2px 8px; font-size: 12px; }
+.sim-extend { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; margin: 4px 0 8px; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 10px; }
+.sim-extend .sim-time-field { max-width: 320px; margin-top: 0; }
+.sim .sim-record-mods .sim-extend > small { grid-column: auto; color: var(--muted); }
+.sim-extend .sim-actions { flex-wrap: wrap; align-items: center; }
+.sim-extend-players { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 12px; max-height: 200px; margin-top: 8px; overflow: auto; }
+.sim .sim-extend-players label { display: flex; align-items: center; gap: 6px; margin: 0; overflow-wrap: anywhere; }
+.sim .sim-extend-players input { width: auto; min-height: 0; margin: 0; }
 .sim-record-more { display: grid; gap: 0; }
 .sim-record-more details { padding: 7px 0; border-top: 0; font-size: 13px; }
 .sim-record-more summary { color: var(--muted); }

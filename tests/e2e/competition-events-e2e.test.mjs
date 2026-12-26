@@ -272,6 +272,75 @@ test('ordinary card access cannot impersonate a contest teacher or student accou
     for (const name of [module.platformClassName, module.teacherAccountName, contestStudent]) assert.ok(!serialized.includes(name));
 });
 
+test('simulation: the organiser extends a running or finished module in MCGo and on its platform', async () => {
+    const net = await cardFor('net');
+    const java = await cardFor('java');
+    const [soap, web] = await openRace([net, java], [accounts.teacher.id, accounts.student.id]);
+    assert.equal((await launch('student', java, 'sim:' + web.id)).status, 200);
+    const extend = (module, body, actor = 'root') => call(actor, RACES + '/' + module.id + '/extend', body);
+    const players = [accounts.teacher.id, accounts.student.id];
+    const endsAt = Date.now() + 2 * 3600000;
+    const sent = name => harness.platform.state.requests.filter(r => r.operationName === name);
+
+    for (const actor of ['teacher', 'student', 'otherAdmin']) assert.equal((await extend(soap, { endsAt, players }, actor)).status, 403);
+    for (const body of [{}, { endsAt, players: [] }, { endsAt, players: [accounts.otherTeacher.id] }, { endsAt: Date.now() + 60000, players },
+        { endsAt: Date.now() - 1000, players }, { endsAt: Date.now() + 8 * 86400000, players }, { endsAt, players: Array.from({ length: 21 }, (_, i) => i + 1) }]) {
+        assert.equal((await extend(soap, body)).status, 400);
+    }
+    assert.equal((await raceModules(soap.raceId))[0].endsAt, soap.endsAt);
+
+    // A module that is over opens again; every chosen player is extended, entered or not.
+    await harness.run('UPDATE simulation_modules SET starts_at = ?, ends_at = ? WHERE id = ?', Date.now() - 7200000, Date.now() - 3600000, soap.id);
+    assert.equal((await launch('student', net, 'sim:' + soap.id)).status, 409);
+    // Before anybody enters, the product has no running clock to extend.
+    assert.deepEqual((await extend(soap, { endsAt, players })).data, { endsAt, failed: [], unstarted: true });
+    assert.equal(sent('ResetStuEndTime').length, 0);
+    assert.equal((await launch('student', net, 'sim:' + soap.id)).status, 200);
+    const done = await extend(soap, { endsAt, players });
+    assert.deepEqual([done.status, done.data], [200, { endsAt, failed: [] }], done.text);
+    const calls = sent('ResetStuEndTime');
+    assert.equal(calls.length, 2);
+    for (const name of ['event-teacher', 'event-student']) {
+        assert.ok(calls.some(r => r.body.includes(expectedName(soap, name)) && r.body.includes('>' + endsAt + '<')), name);
+    }
+    assert.equal((await launch('student', net, 'sim:' + soap.id)).status, 200);
+
+    // Java extends who has entered; entering gives anybody else the new end.
+    const marks = values => harness.platform.state.javaResponses.set('getTrainingScore',
+        values.map(score => ({ code: 10000, succ: true, message: '', data: JSON.stringify({ score: String(score), finish: '1' }) })));
+    const stored = async () => (await harness.rows('SELECT score_milli FROM simulation_entries WHERE module_id = ? AND user_id = 16', web.id))[0].score_milli;
+    marks(['unreadable']);
+    assert.match((await extend(web, { endsAt, players })).data.failed[0].message, /避免丢分/);
+    assert.equal(sent('resetEndExamTime').length, 0, 'a player whose score cannot be kept is left alone');
+    marks([82]);
+    assert.deepEqual((await extend(web, { endsAt, players })).data.failed, []);
+    assert.equal(await stored(), 82000);
+    // The product now reports 0 until the player hands in again; the kept score stands, a better one replaces it.
+    for (const [mark, best] of [[0, 82000], [90, 90000]]) {
+        marks([mark]);
+        await harness.run('UPDATE simulation_entries SET checked_at = NULL WHERE module_id = ?', web.id);
+        assert.equal((await call('root', RACES + '/' + web.id + '/scores', {})).status, 200);
+        assert.equal(await stored(), best);
+    }
+    marks([]);
+    assert.deepEqual(sent('resetEndExamTime').map(r => r.body), [{ u: expectedName(web, 'event-student'), endTime: String(endsAt) }]);
+    assert.equal((await launch('teacher', java, 'sim:' + web.id)).status, 200);
+    assert.equal(sent('trainingExamPaper').at(-1).body.ed, String(endsAt));
+
+    // A refusal names the player; the module stays open and the same time can be sent again.
+    marks([90, 90]);
+    harness.platform.state.javaResponses.set('resetEndExamTime', [{ code: 10010, succ: false, message: '延时被拒绝', data: null }]);
+    const refused = await extend(web, { endsAt, players: [accounts.student.id] });
+    assert.deepEqual(refused.data.failed, [{ id: accounts.student.id, message: '延时被拒绝' }]);
+    assert.deepEqual((await extend(web, { endsAt, players: [accounts.student.id] })).data.failed, []);
+
+    // Marks a judge has handed in stay final, and a closed race stays closed.
+    await harness.run("INSERT INTO simulation_judges (id, module_id, user_id, invited_at, submitted_at, marks) VALUES ('j', ?, 14, 1, 1, '{}')", soap.id);
+    assert.equal((await extend(soap, { endsAt: endsAt + 60000, players })).status, 409);
+    assert.equal((await call('root', RACES + '/' + soap.raceId + '/close', {})).status, 200);
+    assert.equal((await extend(web, { endsAt: endsAt + 60000, players })).status, 409);
+});
+
 test('simulation: an administrator races only with their own cards and group, and only while they hold the card', async () => {
     await seedGroups();
     const grant = (id, userId = 11) => harness.run('INSERT INTO user_permissions (user_id, competition_id) VALUES (?, ?)', userId, id);

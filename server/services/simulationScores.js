@@ -120,6 +120,9 @@ async function sync(id, { owner, sweep, grading: eachMinute, signal: externalSig
         const grading = closed ? players.filter(p => p.score_status === 'scoring').slice(0, AGENT_BATCH) : [];
         if (closed) players = players.filter(p => p.score_status !== 'scoring' || grading.includes(p));
         if (!players.length) return { checked: 0, scored: 0 };
+        // Java counts only handed-in tasks and extending a player takes them all back, so there the
+        // best score seen stands until a better one is handed in.
+        const java = row.platform_sso_method === 'java';
         const finish = async scores => {
             const results = players.map((p, i) => ({ user: p.user_id, ...scores[i] }));
             // A check that began before the stored one is out of date and is dropped.
@@ -128,10 +131,11 @@ async function sync(id, { owner, sweep, grading: eachMinute, signal: externalSig
             await pool.query(`UPDATE simulation_entries AS entry SET
                 checked_at = ?, score_status = json_extract(s.value, '$.status'),
                 scored_at = CASE WHEN json_extract(s.value, '$.milli') IS NOT NULL THEN ? ELSE scored_at END,
-                score_milli = COALESCE(json_extract(s.value, '$.milli'), score_milli)
+                score_milli = CASE WHEN ? THEN max(COALESCE(json_extract(s.value, '$.milli'), score_milli), COALESCE(score_milli, json_extract(s.value, '$.milli')))
+                    ELSE COALESCE(json_extract(s.value, '$.milli'), score_milli) END
                 FROM json_each(?) AS s WHERE entry.module_id = ? AND entry.user_id = json_extract(s.value, '$.user')
                 AND (entry.checked_at IS NULL OR entry.checked_at <= ?)`,
-            [now, now, JSON.stringify(results), id, now]);
+            [now, now, java, JSON.stringify(results), id, now]);
             return { batchLimit, checked: scores.length, scored: scores.filter(s => s.status === 'scored').length };
         };
         // An agent task has no platform-side deadline and reports no completion time, so after the

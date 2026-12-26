@@ -5,7 +5,9 @@ import { cleanLook } from '../../src/constants/simulationLook.js';
 import { assertCompetitionAccess, readAccessibleCompetitionIds } from '../utils/accessControl.js';
 import { createRequestDeadline } from '../utils/requestDeadline.js';
 import { withD1Lock } from '../utils/d1Lock.js';
-import { executePlatformCompetitionEntry, preflightPlatformJump, preparePlatformCompetition } from '../utils/platformJumpDispatcher.js';
+import { extendOfficialStudents } from '../utils/officialCompat/officialExamTime.js';
+import { readProductScores } from '../utils/officialCompat/simulationScoreAdapter.js';
+import { executePlatformCompetitionEntry, officialDependencies, preflightPlatformJump, preparePlatformCompetition } from '../utils/platformJumpDispatcher.js';
 import { raceInviteScope } from '../utils/classAccess.js';
 import { canOrganiseRaces, isSuperAdmin } from '../utils/roleAccess.js';
 import { competitionSsoSelector } from './competitionSsoSelection.js';
@@ -244,7 +246,7 @@ export async function listRaces(user, manage, arena = '') {
         races.get(raceId).modules.push(look ? { ...module, look: JSON.parse(look) } : module);
     }
     if (manage) {
-        const [players] = await pool.query(`SELECT i.race_id, u.username, i.accepted_at AS acceptedAt, count(e.module_id) AS entered
+        const [players] = await pool.query(`SELECT i.race_id, u.id, u.username, i.accepted_at AS acceptedAt, count(e.module_id) AS entered
             FROM simulation_invites i JOIN simulation_races r ON r.id = i.race_id JOIN users u ON u.id = i.user_id
             LEFT JOIN simulation_modules m ON m.race_id = r.id LEFT JOIN simulation_entries e ON e.module_id = m.id AND e.user_id = i.user_id
             WHERE r.creator_id = ? GROUP BY i.race_id, i.user_id ORDER BY u.username`, [user.id]);
@@ -367,6 +369,73 @@ export async function prepareModule(user, id, signal) {
     }, { signal, leaseMs: 120000, waitMs: 3000 });
 }
 
+const EXTEND_PART = 20;
+
+// Extending a Java player takes back every task they handed in, and the product then reports 0.
+// Their score is stored first; whoever cannot be read is left alone. One reason or null per player.
+async function keepScores(row, players, names, config, context, dependencies) {
+    const scores = await readProductScores(config, context, dependencies, { names, kind: row.score_kind, fullScore: row.full_score });
+    const found = players.flatMap((player, i) => scores[i].milli > 0 ? [{ id: player.id, milli: scores[i].milli }] : []);
+    if (found.length) await pool.query(`UPDATE simulation_entries AS entry
+        SET score_milli = max(COALESCE(score_milli, 0), json_extract(s.value, '$.milli'))
+        FROM json_each(?) AS s WHERE entry.module_id = ? AND entry.user_id = json_extract(s.value, '$.id')`, [JSON.stringify(found), row.id]);
+    return scores.map(({ status }) => status === 'error' ? '暂时读不到现有成绩，为避免丢分没有延长'
+        : status === 'invalid' ? '现有成绩超过产品满分，为避免丢分没有延长' : null);
+}
+
+/**
+ * Moves the end of a published module later, also one that is already over. The chosen players
+ * then get the same end on the product; repeating the call with the same time retries them.
+ */
+export async function extendModule(user, id, input, signal) {
+    organiser(user);
+    const { endsAt, players: chosen } = input ?? {};
+    check(Array.isArray(chosen) && chosen.length <= EXTEND_PART && new Set(chosen).size === chosen.length
+        && chosen.every(n => Number.isSafeInteger(n) && n > 0), '请选择每次最多 20 名选手');
+    return withD1Lock('simulation:' + id, async () => {
+        const row = await moduleRow(id);
+        check(row.creator_id === user.id, '仅发起人可延长时间', 403);
+        check(row.published_at, '比赛尚未发出邀请，请直接编辑比赛', 409);
+        await assertCompetitionAccess(user, row.competition_id);
+        check(Number.isSafeInteger(endsAt) && endsAt > Date.now() && endsAt >= row.ends_at && endsAt - row.starts_at <= 7 * 86400000,
+            '新的结束时间须晚于现在、不早于原结束时间，且模块总时长不超过 7 天');
+        const agent = row.platform_sso_method === 'paasV2';
+        check(agent || chosen.length, '请至少选择一名选手');
+        const [players] = await pool.query(`SELECT i.user_id AS id, i.platform_username, e.entered_at FROM simulation_invites i
+            LEFT JOIN simulation_entries e ON e.module_id = ? AND e.user_id = i.user_id
+            WHERE i.race_id = ? AND i.user_id IN (SELECT value FROM json_each(?)) ORDER BY i.user_id`, [id, row.race_id, JSON.stringify(chosen)]);
+        check(players.length === chosen.length, '部分账号不是本场选手，请刷新比赛记录');
+        const [saved] = await pool.query(`UPDATE simulation_modules SET ends_at = ? WHERE id = ? AND ends_at <= ?
+            AND NOT EXISTS (SELECT 1 FROM simulation_judges WHERE module_id = ? AND submitted_at IS NOT NULL)
+            AND EXISTS (SELECT 1 FROM simulation_races r WHERE r.id = race_id AND r.closed_at IS NULL)`, [endsAt, id, endsAt, id]);
+        check(saved.affectedRows, '已有评委提交评分或比赛已关闭，不能再延长', 409);
+        // A Java player who has not entered has nothing to extend: entering sets the class to the new end.
+        const java = row.platform_sso_method === 'java';
+        const affected = agent ? [] : players.filter(player => !java || player.entered_at);
+        // The other products start their clock, and drop earlier extensions, when the first player enters.
+        const [[entered]] = await pool.query('SELECT 1 FROM simulation_entries WHERE module_id = ? LIMIT 1', [id]);
+        if (!agent && !java && !entered) return { endsAt, failed: [], unstarted: true };
+        if (!affected.length) return { endsAt, failed: [] };
+        const context = { ...eventContext(row, 'teacher', row.starts_at, endsAt), userId: user.id };
+        const deadline = createRequestDeadline(80000, signal);
+        let results;
+        try {
+            const { effectiveConfig, dependencies } = await resolveEventPlatform(row, context);
+            const deps = officialDependencies(effectiveConfig, context, {
+                ...dependencies, official: { signal: deadline.signal, timeoutMs: 12000 }
+            });
+            const names = affected.map(player => simulationStudent(row, player.id, player.platform_username));
+            const kept = java ? await keepScores(row, affected, names, effectiveConfig, context, deps) : names.map(() => null);
+            const safe = names.filter((_, i) => !kept[i]);
+            const extended = await extendOfficialStudents(effectiveConfig, context, deps, { names: safe, endsAt });
+            results = kept.map(reason => reason ?? extended.shift());
+        } catch {
+            results = affected.map(() => '无法连接产品平台');
+        } finally { deadline.dispose(); }
+        return { endsAt, failed: affected.flatMap((player, i) => results[i] ? [{ id: player.id, message: results[i] }] : []) };
+    }, { signal, leaseMs: 120000, waitMs: 3000 });
+}
+
 // Players use a card through its organiser, so a race stops with the organiser's own right to that card.
 async function assertOrganiserAccess(creatorId, competitionId) {
     const [[creator]] = await pool.query('SELECT id, role, is_disabled FROM users WHERE id = ?', [creatorId]);
@@ -401,7 +470,8 @@ export async function launchSimulation(user, id, competitionId, { onStage, signa
         const { effectiveConfig, dependencies } = await resolveEventPlatform(row, context);
         const entry = await executePlatformCompetitionEntry(effectiveConfig, context, { ...dependencies, official: { signal } });
         signal?.throwIfAborted();
-        await read();
+        // An extension saved meanwhile did not see this entry, and the product was given the old end.
+        check((await read()).ends_at === row.ends_at, '比赛时间刚刚延长，请重新点击进入', 409);
         await pool.query('INSERT OR IGNORE INTO simulation_entries (module_id, user_id, entered_at) VALUES (?, ?, ?)',
             [id, user.id, Date.now()]);
         return { success: true, redirectUrl: typeof entry === 'string' ? entry : null,

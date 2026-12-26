@@ -94,7 +94,7 @@ export default function RacePage({ raceId, moduleId }) {
             .catch(() => { /* The cached or default brand is fine here. */ });
     }, [token]);
 
-    const refresh = useCallback(async () => {
+    const refresh = useCallback(async quiet => {
         const key = ++generation.current;
         try {
             const result = await api.get(ROOT + '?arena=' + encodeURIComponent(raceId), { retry: 0, fallback: '读取模拟比赛失败' });
@@ -109,6 +109,7 @@ export default function RacePage({ raceId, moduleId }) {
             if (key !== generation.current) return;
             if (e.status === 401) return signIn();
             // Once the arena is showing, a failed refresh keeps it and says so.
+            if (shown.current && quiet === true) return;
             if (shown.current) setError(e.message || '读取模拟比赛失败');
             else setFailure(e.message || '读取模拟比赛失败，请检查网络后重试');
         }
@@ -136,6 +137,13 @@ export default function RacePage({ raceId, moduleId }) {
         void load();
         return invalidate;
     }, [load]);
+
+    // The organiser may extend a module while its players wait on this page.
+    useEffect(() => {
+        if (!user) return undefined;
+        const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh(true); }, 60000);
+        return () => clearInterval(timer);
+    }, [user, refresh]);
 
     // A tab coming back to the front re-reads the race, as the workbench does.
     useEffect(() => {

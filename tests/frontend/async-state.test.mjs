@@ -120,6 +120,55 @@ test('a dialog resizes from its current height, also when its pane changes back 
     } finally { await page.close(); }
 });
 
+test('simulation: a published module is extended for chosen players and failures can be retried', async () => {
+    const page = await browser.newPage({ viewport: { width: 1250, height: 820 } });
+    page.setDefaultTimeout(5000);
+    try {
+        await page.addInitScript(() => {
+            window.sent = [];
+            const module = (id, title, extra) => ({ id, title, competitionId: 1, startsAt: Date.now() - 7200000, endsAt: Date.now() - 3600000, readyAt: 1, ...extra });
+            const race = { id: 'r', title: '省赛', publishedAt: 1, closedAt: null, modules: [module('m1', '视觉营销'), module('m2', '智能体', { agent: 1 })],
+                players: Array.from({ length: 25 }, (_, i) => ({ id: i + 1, username: '选手' + (i + 1) })) };
+            window.__simulationApi = (method, url, body) => {
+                if (url.includes('/cards')) return { cards: [] };
+                if (url.endsWith('/extend')) {
+                    window.sent.push({ url, ...body });
+                    race.modules[url.includes('m1') ? 0 : 1].endsAt = body.endsAt;
+                    return { endsAt: body.endsAt, failed: window.sent.length === 2 ? [{ id: 25, message: '平台忙' }] : [] };
+                }
+                return { serverNow: Date.now(), races: [race] };
+            };
+        });
+        await page.goto(origin + '/?mode=maintenance&simulationTest=1');
+        await page.addStyleTag({ path: path.resolve('src/components/competition-events/simulation.css') });
+        await page.getByRole('button', { name: '系统工具', exact: true }).press('ArrowDown');
+        await page.getByRole('button', { name: '模拟比赛', exact: true }).click();
+        const modal = page.locator('.sim');
+        await modal.getByRole('button', { name: /比赛记录/ }).click();
+        await modal.getByRole('button', { name: '延长时间：视觉营销' }).click();
+        const form = modal.getByRole('form', { name: '延长 视觉营销' });
+        await form.getByText('延长的选手 25 / 25').click();
+        await form.getByLabel('选手1', { exact: true }).uncheck();
+        const save = form.getByRole('button', { name: '确认延长' });
+        await form.getByLabel('新的结束时间', { exact: true }).fill('2020-01-01T10:00');
+        assert.equal(await save.isDisabled(), true);
+        await form.getByRole('button', { name: '新的结束时间设为现在' }).click();
+        await form.getByRole('button', { name: '新的结束时间增加1小时' }).click();
+        await save.click();
+        await form.getByText(/选手25（平台忙）/).waitFor();
+        assert.equal(await form.getByLabel('新的结束时间', { exact: true }).count(), 0, 'a retry keeps the time');
+        await form.getByRole('button', { name: '重试未成功的选手' }).click();
+        await modal.getByText(/「视觉营销」已延长到/).waitFor();
+        assert.equal(await modal.getByRole('form').count(), 0);
+        await modal.getByRole('button', { name: '延长时间：智能体' }).click();
+        await modal.getByRole('button', { name: '确认延长' }).click();
+        await modal.getByText(/「智能体」已延长到/).waitFor();
+        const sent = await page.evaluate(() => window.sent);
+        assert.deepEqual(sent.map(s => s.players), [Array.from({ length: 20 }, (_, i) => i + 2), [22, 23, 24, 25], [25], []]);
+        assert.ok(sent[0].endsAt > Date.now() && sent[0].endsAt === sent[2].endsAt);
+    } finally { await page.close(); }
+});
+
 test('simulation: an administrator opens the race manager from the system tools', async () => {
     const page = await browser.newPage({ viewport: { width: 1250, height: 820 } });
     page.setDefaultTimeout(5000);

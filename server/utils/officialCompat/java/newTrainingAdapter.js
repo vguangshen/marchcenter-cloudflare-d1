@@ -145,6 +145,9 @@ export function createNewTrainingAdapter(options = {}) {
             }
             return resultWithData(teacherResult, data);
         },
+        extendStudent(loginName, endTime) {
+            return invoke('resetEndExamTime', { u: loginName, endTime });
+        },
         async readStudentScore(loginName, kind, flag) {
             const read = () => kind === 'theory'
                 ? invoke('getStudentTheoreticalScore', { u: loginName })

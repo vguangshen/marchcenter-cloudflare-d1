@@ -26,6 +26,9 @@ export const JAVA_OPERATION_REGISTRY = Object.freeze({
     trainingExamPaperV2: operation('trainingExamPaperV2', '/trainingExamPaperV2', [
         optional('st'), optional('flag'), optional('u'), optional('ed')
     ]),
+    resetEndExamTime: operation('resetEndExamTime', '/resetEndExamTime', [
+        optional('u'), optional('endTime')
+    ], 'official-static-derived'),
     delStudentDataQueue: operation('delStudentDataQueue', '/delStudentDataQueue', [
         optional('u')
     ], 'official-static-derived'),
