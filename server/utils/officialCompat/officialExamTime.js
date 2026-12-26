@@ -8,8 +8,9 @@ const TOKEN_INVALID = 10011;
 /**
  * Gives each student a later end time on the platform, which also reopens an exam that is over
  * or handed in. Answers one result per name: null once the platform confirmed it, else the reason.
+ * `before(index)` runs right ahead of each student and may answer a reason to leave them alone.
  */
-export async function extendOfficialStudents(config, context, dependencies, { names, endsAt }) {
+export async function extendOfficialStudents(config, context, dependencies, { names, endsAt, before }) {
     validateOfficialTransportAddress(config, context);
     const { method, serviceName } = resolveOfficialPlatform(config.method);
     const credentials = await dependencies.credentialsProvider.getCredentials({ method, config });
@@ -26,6 +27,11 @@ export async function extendOfficialStudents(config, context, dependencies, { na
         for (let next; (next = waiting.shift());) {
             const [index, name] = next;
             try {
+                const refused = await before?.(index);
+                if (refused) {
+                    results[index] = refused;
+                    continue;
+                }
                 let result = await extend(name);
                 if (method === 'java' && result?.code === TOKEN_INVALID) {
                     dependencies.tokenStore.delete(`${baseUrl}/open`);
