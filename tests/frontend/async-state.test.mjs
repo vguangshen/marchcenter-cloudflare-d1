@@ -2701,7 +2701,8 @@ test('simulation scores: participant reviews a finished race without management 
                 ], rows: [
                     { rank: 1, name: '选手 02', cells: [mark(95,57),mark(85,34)], total: 91 },
                     { rank: 2, self: true, name: '小林', cells: [mark(90,54),mark(80,32)], total: 86 },
-                    { rank: null, name: '选手 03', cells: [mark(0,0),{status:'pending'}], total: null }
+                    { rank: null, name: '选手 03', cells: [mark(96,57.6),{status:'pending'}], total: 57.6, provisional: true },
+                    { rank: null, name: '选手 04', cells: [{status:'absent'},{status:'absent'}], total: null, provisional: true }
                 ]
             } : { races: [], serverNow: Date.now(), history: [{ id: 'final', title, endTime: Date.now() }] };
         });
@@ -2713,12 +2714,24 @@ test('simulation scores: participant reviews a finished race without management 
         await board.getByText('原始分 90').waitFor();
         await board.locator('.sim-self').getByText('86').waitFor();
         const totals = board.locator('tbody tr td:last-child strong');
-        assert.deepEqual(await totals.allTextContents(), ['91', '86', '—']);
+        assert.deepEqual(await totals.allTextContents(), ['91', '86', '57.6', '—']);
+        assert.equal(await board.getByText('暂计', { exact: true }).count(), 1, 'only the incomplete total is marked');
         await board.getByRole('button', { name: '按总分升序排列' }).click();
-        assert.deepEqual(await totals.allTextContents(), ['86', '91', '—']);
+        assert.deepEqual(await totals.allTextContents(), ['86', '91', '57.6', '—']);
         assert.equal(await board.locator('.sim-self td:first-child').textContent(), '2');
         await board.getByRole('button', { name: '按总分降序排列' }).click();
-        assert.deepEqual(await totals.allTextContents(), ['91', '86', '—']);
+        assert.deepEqual(await totals.allTextContents(), ['91', '86', '57.6', '—']);
+        // Any module sorts the same way; players without a mark there stay last.
+        const names = board.locator('tbody .sim-col-name span');
+        await board.getByRole('button', { name: '按网店运营推广降序排列' }).click();
+        assert.deepEqual(await names.allTextContents(), ['选手 03', '选手 02', '小林', '选手 04']);
+        assert.equal(await board.locator('thead th').nth(2).getAttribute('aria-sort'), 'descending');
+        assert.equal(await board.locator('thead th[aria-sort]').count(), 1);
+        await board.getByRole('button', { name: '按网店运营推广升序排列' }).click();
+        assert.deepEqual(await names.allTextContents(), ['小林', '选手 02', '选手 03', '选手 04']);
+        await board.getByRole('button', { name: '按电子商务理论降序排列' }).click();
+        assert.deepEqual((await names.allTextContents()).slice(0, 2), ['选手 02', '小林']);
+        await board.getByRole('button', { name: '按总分降序排列' }).click();
         await board.getByText('待评分', { exact: true }).waitFor();
         assert.equal(await board.getByText(/同步产品成绩|导出成绩/).count(), 0);
         await board.getByText('返回', { exact: true }).click();
@@ -2740,7 +2753,7 @@ test('simulation scores: a large board searches, filters, pages and pins the vie
                     cells: [{ status: 'scored', raw: 90, points: 45 }, { status: 'scored', raw: 80, points: 40 }] }
                 : { rank: null, name: i === 99 ? '小林' : '选手 ' + String(i + 1).padStart(3, '0'), self: i === 99, total: null,
                     cells: [{ status: 'scored', raw: 70, points: 35 }, { status: 'pending' }] });
-            window.__simulationApi = (_method, url) => url.endsWith('/scores') ? { title, manager: false, modules, rows }
+            window.__simulationApi = (_method, url) => url.endsWith('/scores') ? { title, manager: false, modules, rows, provisional: true }
                 : { races: [], serverNow: Date.now(), history: [{ id: 'big', title, endTime: Date.now() }] };
         });
         await page.goto(origin + '/?mode=app&simulationTest=1');
@@ -2752,7 +2765,8 @@ test('simulation scores: a large board searches, filters, pages and pins the vie
         await body.first().waitFor();
         assert.equal(await body.count(), 50);
         await board.getByText('第 1–50 位，共 120 人').waitFor();
-        assert.match(await board.locator('.sim-mine').innerText(), /待汇总[\s\S]*成绩齐全后排名/);
+        assert.match(await board.locator('.sim-mine').innerText(), /待汇总[\s\S]*取得成绩后排名/);
+        await board.getByText('暂计排名', { exact: true }).waitFor();
         // The viewer is on page 2, so the row is pinned under the header of page 1.
         const pinned = board.locator('thead .sim-self');
         assert.equal(await pinned.locator('.sim-col-name').innerText(), '小林我');
@@ -2788,6 +2802,8 @@ test('simulation scores: a large board searches, filters, pages and pins the vie
         assert.equal(await rules.evaluate(node => node.open), false);
         await rules.locator('summary').click();
         await rules.getByText(/同分并列/).waitFor();
+        const [first, second] = await rules.locator('p').evaluateAll(list => list.map(p => p.getBoundingClientRect()).map(r => [r.top, r.bottom]));
+        assert.ok(first[1] <= second[0], 'the two rules do not cover each other');
     } finally { await page.close(); }
 });
 

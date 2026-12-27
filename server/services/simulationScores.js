@@ -33,33 +33,41 @@ export async function scoreHistory(user) {
     return { races };
 }
 
+/**
+ * Every mark seen so far counts towards a running total. Until the race is over and somebody has all
+ * final marks, everybody with a mark is ranked by it; from then on only complete players are.
+ */
 export function standings(modules, players, entries, now, closedAt) {
     const marks = new Map(entries.map(e => [e.user_id + ':' + e.module_id, e]));
     const rows = players.map(player => {
-        let total = 0;
+        let total = null;
         const cells = modules.map(m => {
             const entry = marks.get(player.id + ':' + m.id);
             const end = Math.min(closedAt ?? Infinity, m.endsAt);
             if (!entry) return { status: now >= end ? 'absent' : now < m.startsAt ? 'scheduled' : 'active' };
-            const valid = entry.score_milli != null && entry.score_status === 'scored';
+            const known = entry.score_milli != null;
+            const valid = known && entry.score_status === 'scored';
             const final = valid && entry.scored_at >= end;
-            const cents = valid ? Math.round(entry.score_milli * m.points / (10 * m.fullScore)) : null;
-            if (final) total += cents;
+            const cents = known ? Math.round(entry.score_milli * m.points / (10 * m.fullScore)) : null;
+            if (known) total += cents;
             return {
                 status: final ? 'scored' : valid ? (now < end ? 'live' : 'pending') : entry.score_status,
-                raw: entry.score_milli == null ? null : entry.score_milli / 1000,
-                points: cents == null ? null : cents / 100,
+                raw: known ? entry.score_milli / 1000 : null,
+                points: known ? cents / 100 : null,
                 checkedAt: entry.checked_at, scoredAt: entry.scored_at
             };
         });
-        const complete = cells.every(c => c.status === 'scored');
-        return { name: player.name, self: player.self, cells, total: complete ? total / 100 : null, rank: null };
+        return { name: player.name, self: player.self, cells, total: total == null ? null : total / 100, rank: null,
+            provisional: !cells.every(c => c.status === 'scored') };
     });
-    rows.sort((a, b) => (b.total ?? -1) - (a.total ?? -1));
+    const over = closedAt != null || modules.every(m => m.endsAt <= now);
+    const provisional = !over || rows.every(row => row.provisional);
+    const ranked = row => row.total != null && (provisional || !row.provisional);
+    rows.sort((a, b) => ranked(b) - ranked(a) || (b.total ?? -1) - (a.total ?? -1));
     for (const [i, row] of rows.entries()) {
-        if (row.total != null) row.rank = i && row.total === rows[i - 1].total ? rows[i - 1].rank : i + 1;
+        if (ranked(row)) row.rank = i && row.total === rows[i - 1].total ? rows[i - 1].rank : i + 1;
     }
-    return rows;
+    return { rows, provisional };
 }
 
 export async function scoreBoard(user, raceId) {
@@ -77,12 +85,12 @@ export async function scoreBoard(user, raceId) {
         WHERE m.race_id = ?`, [raceId]);
     const now = Date.now();
     await applyJudging(raceId, modules, entries, manager);
-    const rows = standings(modules, players.map((p, i) => ({
+    const { rows, provisional } = standings(modules, players.map((p, i) => ({
         id: p.id, self: p.id === user.id, name: manager || user.id === p.id ? p.username : '选手 ' + String(i + 1).padStart(2, '0')
     })), entries, now, race.closed_at);
     const [invited] = manager ? await pool.query(`SELECT u.username FROM users u JOIN simulation_invites i ON i.user_id=u.id
         WHERE i.race_id=?`, [raceId]) : [[]];
-    return { title: race.title, modules, rows, invitees: manager ? invited.map(p => p.username) : undefined, manager, now, closedAt: race.closed_at };
+    return { title: race.title, modules, rows, provisional, invitees: manager ? invited.map(p => p.username) : undefined, manager, now, closedAt: race.closed_at };
 }
 
 // Only signed entries can reach the product. Neither the destination nor the platform login is caller input.
@@ -222,16 +230,21 @@ export async function runAgentSweep({ scores: id, slice, final = false }) {
 
 export async function syncDueScores() {
     const now = Date.now();
-    // Agent modules are also polled while open: their final score is the last one seen before the cutoff.
-    const [due] = await pool.query(`SELECT m.id, min(m.ends_at, coalesce(r.closed_at, m.ends_at)) AS cutoff FROM simulation_modules m JOIN simulation_races r ON r.id = m.race_id
+    // Open modules are polled too: an agent's final score is the last one seen before the cutoff, and the
+    // running totals need the products' marks. Those have their own three places, taken in turn, and a check
+    // from before the cutoff gives a module that has just closed no later place.
+    const [due] = await pool.query(`SELECT id, cutoff FROM (SELECT m.id, min(m.ends_at, coalesce(r.closed_at, m.ends_at)) AS cutoff,
+        row_number() OVER (PARTITION BY m.platform_sso_method IS NOT 'paasV2' AND min(m.ends_at, coalesce(r.closed_at, m.ends_at)) > ?
+            ORDER BY CASE WHEN min(m.ends_at, coalesce(r.closed_at, m.ends_at)) > ? THEN max(coalesce(e.checked_at, 0))
+                ELSE min(CASE WHEN e.checked_at >= min(m.ends_at, coalesce(r.closed_at, m.ends_at)) THEN e.checked_at ELSE 0 END) END, m.ends_at) AS place FROM simulation_modules m JOIN simulation_races r ON r.id = m.race_id
         JOIN simulation_entries e ON e.module_id = m.id
         WHERE r.published_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM simulation_judges j WHERE j.module_id=m.id) AND m.ready_at IS NOT NULL AND m.competition_id IS NOT NULL
         AND (min(m.ends_at, coalesce(r.closed_at, m.ends_at)) BETWEEN ? AND ?
-            OR (m.platform_sso_method = 'paasV2' AND m.starts_at <= ? AND min(m.ends_at, coalesce(r.closed_at, m.ends_at)) > ?))
+            OR (m.starts_at <= ? AND min(m.ends_at, coalesce(r.closed_at, m.ends_at)) > ?))
         AND (e.checked_at IS NULL OR e.checked_at < ? OR (e.checked_at < min(m.ends_at, coalesce(r.closed_at, m.ends_at))
             AND min(m.ends_at, coalesce(r.closed_at, m.ends_at)) <= ?))
         AND (e.score_status <> 'scored' OR e.scored_at < min(m.ends_at, coalesce(r.closed_at, m.ends_at)))
-        GROUP BY m.id ORDER BY min(coalesce(e.checked_at, 0)), m.ends_at LIMIT 3`, [now - 2 * DAY, now, now, now, now - 300000, now]);
+        GROUP BY m.id) WHERE place <= 3 ORDER BY cutoff > ?, place`, [now, now, now - 2 * DAY, now, now, now, now - 300000, now, now]);
     let failed = 0;
     for (const { id, cutoff } of due) {
         try { await sync(id); }

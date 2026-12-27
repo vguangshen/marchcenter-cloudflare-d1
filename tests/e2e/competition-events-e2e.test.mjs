@@ -678,13 +678,24 @@ test('simulation scores: scheduled settlement matches platform accounts and rank
         { StudentID: name(13), Score: 80 }, { StudentID: name(11).toUpperCase(), Score: 80 }]);
     harness.platform.queueSoap('GetStuTrainScore', soap);
     assert.equal((await call('root', refresh, {})).data.scored, 3);
-    assert.equal((await call('root', board)).data.rows[0].rank, null);
+    // While the race runs, the marks seen so far already add up and rank.
+    const ranks = data => data.rows.map(r => [r.rank, r.total, r.provisional]);
+    const live = (await call('root', board)).data;
+    assert.deepEqual([live.provisional, ranks(live)], [true, [[1, 48, true], [1, 48, true], [3, 0, true]]]);
+    // The products of open modules are read on schedule as well.
+    const worker = await harness.miniflare.getWorker();
+    const tick = () => worker.scheduled({ cron: '*/10 * * * *', scheduledTime: new Date() });
+    harness.platform.queueJava('getTrainingScore', [25, 25, 25].map(score => ok({ score: String(score), finish: '1' })));
+    await tick();
+    assert.deepEqual(ranks((await call('root', board)).data), [[1, 68, true], [1, 68, true], [3, 20, true]]);
+    const before = Date.now() - 60000;
+    await harness.run('UPDATE simulation_entries SET checked_at = ?, scored_at = ? WHERE module_id IN (?, ?)', before, before, ...modules.map(m => m.id));
     await harness.run('UPDATE simulation_modules SET ends_at = ? WHERE race_id = ?', Date.now() - 1000, id);
     harness.platform.queueSoap('GetStuTrainScore', soap);
     harness.platform.queueJava('getTrainingScore', [40, 40, 25].map(score => ok({ score: String(score), finish: '1' })));
-    const worker = await harness.miniflare.getWorker();
-    await worker.scheduled({ cron: '*/10 * * * *', scheduledTime: new Date() });
+    await tick();
     const result = await call('root', board);
+    assert.equal(result.data.provisional, false);
     assert.equal(result.status, 200, result.text);
     assert.deepEqual(result.data.rows.map(r => [r.rank, r.total]), [[1, 80], [1, 80], [3, 20]], result.text);
     const mine = await call('student', board);
@@ -705,9 +716,14 @@ test('simulation scores: scheduled settlement matches platform accounts and rank
     await harness.run('UPDATE simulation_entries SET checked_at=NULL WHERE module_id=?', modules[0].id);
     harness.platform.queueSoap('GetStuTrainScore', { code: 10010, succ: false, message: 'unavailable' });
     assert.equal((await call('root', refresh, {})).data.scored, 0);
-    const after = (await call('root', board)).data.rows;
-    assert.ok(after.every(r => r.rank === null && r.cells[0].status === 'error' && r.cells[0].raw !== null));
+    const failed = (await call('root', board)).data;
+    assert.equal(failed.provisional, true);
+    assert.ok(failed.rows.every(r => r.provisional && r.cells[0].status === 'error' && r.cells[0].raw !== null));
     await harness.run('UPDATE simulation_entries SET checked_at=NULL WHERE module_id=?', modules[0].id);
+    // Once somebody has every final mark, the others keep a running total without a rank.
+    await harness.run("UPDATE simulation_entries SET score_status = 'scored' WHERE module_id = ? AND user_id <> 13", modules[0].id);
+    assert.deepEqual(ranks((await call('root', board)).data), [[1, 80, false], [2, 20, false], [null, 80, true]]);
+    await harness.run("UPDATE simulation_entries SET score_status = 'error' WHERE module_id = ?", modules[0].id);
     await harness.run('UPDATE competitions SET url = ? WHERE id = ?', 'http://localhost:9289/changed', net);
     const requests = harness.platform.state.requests.length;
     await worker.scheduled({ cron: '*/10 * * * *', scheduledTime: new Date() });
@@ -751,7 +767,7 @@ test('simulation judging: private invitations, locked ballots, score averaging a
     assert.equal((await call('teacher', teacher, ballot(80))).status, 409);
     assert.deepEqual(await inbox('teacher'), []);
     const board = async () => (await call('student', root + '/' + id + '/scores')).data;
-    assert.equal((await board()).rows[0].rank, null);
+    assert.deepEqual([(await board()).provisional, (await board()).rows[0].total], [true, 40]);
     assert.equal((await board()).modules[0].judges, undefined);
     assert.equal((await assign([])).status, 409);
     const old = await path('admin');
@@ -759,6 +775,7 @@ test('simulation judging: private invitations, locked ballots, score averaging a
     assert.equal((await call('admin', old, ballot(50))).status, 404);
     assert.equal((await call('peerTeacher', await path('peerTeacher'), ballot(90))).status, 200);
     assert.equal((await board()).rows[0].total, 62.5);
+    assert.equal((await board()).provisional, false);
     assert.equal((await board()).rows[0].rank, 1);
     assert.equal((await call('root', root + '/' + modules[0].id + '/scores', {})).status, 409);
 });

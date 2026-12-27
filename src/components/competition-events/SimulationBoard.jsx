@@ -1,6 +1,6 @@
 import PlayerPicker from './PlayerPicker';
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowUp, ChevronLeft, ChevronRight, Download, Info, RefreshCw, Search } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Download, Info, RefreshCw, Search } from 'lucide-react';
 import { api } from '../../utils/api';
 import { dateLabel, tableCsv } from './competitionEventDisplay';
 
@@ -16,10 +16,10 @@ const tones = {
 const filters = [['all', '全部'], ['ranked', '已入榜'], ['pending', '待汇总']];
 
 function exportScores(board) {
-    const rows = [['排名', '选手', ...board.modules.flatMap(m => [m.title + ' 原始分', m.title + ' 折算分', m.title + ' 状态']), '总分'],
+    const rows = [['排名', '选手', ...board.modules.flatMap(m => [m.title + ' 原始分', m.title + ' 折算分', m.title + ' 状态']), '总分', '总分状态'],
         ...board.rows.map(row => [row.rank, row.name, ...row.cells.flatMap(cell => [
-            cell.status === 'scored' ? cell.raw : null, cell.status === 'scored' ? cell.points : null, labels[cell.status]
-        ]), row.total])];
+            cell.raw, cell.points, labels[cell.status]
+        ]), row.total, row.total == null ? '' : row.provisional ? '暂计' : '最终'])];
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([tableCsv(rows)], { type: 'text/csv;charset=utf-8' }));
     link.download = board.title + '-成绩.csv';
@@ -50,17 +50,25 @@ function Cell({ cell }) {
     const chip = <span className={'sim-chip is-' + (tones[cell.status] || 'idle') + ' mark-' + cell.status}>{labels[cell.status]}</span>;
     return <td title={cell.checkedAt ? '上次查询 ' + dateLabel(cell.checkedAt) : undefined}><span className="sim-cell">
         {cell.points == null ? chip : <><b>{cell.points}</b>{cell.status !== 'scored' && chip}</>}
-        {cell.raw != null && <small>{cell.points == null ? '上次原始分 ' : '原始分 '}{cell.raw}</small>}
+        {cell.raw != null && <small>原始分 {cell.raw}</small>}
     </span></td>;
 }
 
-function Row({ row, pinned }) {
+// The next click on a column: the highest first, then the other way round.
+function SortHead({ name, active, ascending, onSort, children }) {
+    const title = '按' + name + (active && !ascending ? '升序' : '降序') + '排列';
+    const Direction = !active ? ArrowUpDown : ascending ? ArrowUp : ArrowDown;
+    return <button className={'sim-sort' + (active ? '' : ' is-idle')} type="button" title={title} aria-label={title} onClick={onSort}>
+        {children}<Direction size={15} aria-hidden="true"/></button>;
+}
+
+function Row({ row, pinned, mixed }) {
     const medal = row.rank != null && row.rank <= 3 ? ' is-top' + row.rank : '';
     return <tr className={(row.self ? 'sim-self' : '') + (pinned ? ' sim-pin' : '')}>
         <td className="sim-col-rank"><span className={'sim-medal' + medal}>{row.rank ?? '—'}</span></td>
         <th scope="row" className="sim-col-name"><span title={row.name}>{row.name}</span>{row.self && <em className="sim-me">我</em>}</th>
         {row.cells.map((c, j) => <Cell key={j} cell={c}/>)}
-        <td className="sim-col-total"><strong>{row.total ?? '—'}</strong></td>
+        <td className="sim-col-total"><strong>{row.total ?? '—'}</strong>{mixed && row.provisional && row.total != null && <small>暂计</small>}</td>
     </tr>;
 }
 
@@ -71,7 +79,7 @@ export default function SimulationBoard({ root, id, back }) {
     const [busy, setBusy] = useState('');
     const [error, setError] = useState('');
     const [result, setResult] = useState('');
-    const [ascending, setAscending] = useState(false);
+    const [sort, setSort] = useState({ key: 'total', ascending: false });
     const [revision, setRevision] = useState(0);
     const [loading, setLoading] = useState(false);
     const [query, setQuery] = useState('');
@@ -100,7 +108,7 @@ export default function SimulationBoard({ root, id, back }) {
     }, [url, revision]);
 
     // A new page, filter, search or sort starts at the top of the table; the 30s refresh keeps the scroll position.
-    const view = [page, filter, query.trim().toLowerCase(), ascending].join('|');
+    const view = [page, filter, query.trim().toLowerCase(), sort.key, sort.ascending].join('|');
     useEffect(() => { if (scroller.current) scroller.current.scrollTop = 0; }, [view]);
 
     async function sync(module) {
@@ -140,12 +148,17 @@ export default function SimulationBoard({ root, id, back }) {
             {busy ? '正在保存…' : selected.length ? '采用评委评分并发送邀请' : '撤回邀请并恢复产品取分'}</button></div>
     </div>;
 
-    const rows = [...(board?.rows ?? [])].sort((a, b) => {
-        if (a.total == null || b.total == null) return Number(a.total == null) - Number(b.total == null);
-        return ascending ? a.total - b.total : b.total - a.total;
-    });
-    const sortLabel = ascending ? '按总分降序排列' : '按总分升序排列';
-    const Direction = ascending ? ArrowUp : ArrowDown;
+    const column = board?.modules.findIndex(m => m.id === sort.key) ?? -1;
+    const mark = row => column < 0 ? row.total : row.cells[column].points;
+    // Rows without a mark stay last in both directions, and by total so do those without a rank.
+    const place = row => mark(row) == null ? 2 : column < 0 && row.rank == null ? 1 : 0;
+    const rows = [...(board?.rows ?? [])].sort((a, b) => place(a) - place(b)
+        || (mark(a) == null ? 0 : sort.ascending ? mark(a) - mark(b) : mark(b) - mark(a)));
+    const sortProps = (key, active) => ({ active, ascending: sort.ascending, onSort: () => {
+        setSort({ key, ascending: active && !sort.ascending });
+        setPage(0);
+    } });
+    const ariaSort = active => active ? (sort.ascending ? 'ascending' : 'descending') : undefined;
     const ranked = rows.filter(r => r.rank != null);
     const counts = { all: rows.length, ranked: ranked.length, pending: rows.length - ranked.length };
     const possible = board?.modules.reduce((n, m) => n + m.points, 0);
@@ -168,14 +181,15 @@ export default function SimulationBoard({ root, id, back }) {
                 {board && <div className="sim-chips">
                     {state && <span className={'sim-chip is-' + state[1]}>{state[0]}</span>}
                     <span>{board.modules.length} 个模块</span><span>满分 {possible}</span>
+                    {board.provisional && ranked.length > 0 && <span className="sim-chip is-live">暂计排名</span>}
                     <span>已入榜 {ranked.length} / {rows.length}</span>
                     {board.manager && totals.length > 0 && <>
                         <span>平均 {round(totals.reduce((a, b) => a + b, 0) / totals.length)}</span>
                         <span>最高 {Math.max(...totals)}</span></>}
                 </div>}
             </div>
-            {mine && <div className="sim-mine"><small>我的成绩</small><b>{mine.total == null ? '待汇总' : mine.total + ' 分'}</b>
-                <span>{mine.rank ? '第 ' + mine.rank + ' 名' : '成绩齐全后排名'}</span></div>}
+            {mine && <div className="sim-mine"><small>{mine.provisional && mine.total != null ? '我的成绩 · 暂计' : '我的成绩'}</small><b>{mine.total == null ? '待汇总' : mine.total + ' 分'}</b>
+                <span>{mine.rank ? '第 ' + mine.rank + ' 名' : board.provisional ? '取得成绩后排名' : '成绩齐全后排名'}</span></div>}
             <div className="sim-actions">
                 <button title="刷新榜单" aria-label="刷新榜单" aria-busy={loading} onClick={() => setRevision(v => v + 1)}>
                     <RefreshCw size={15} className={loading ? 'sim-spin' : ''}/><span className="sim-wide">刷新</span></button>
@@ -205,23 +219,25 @@ export default function SimulationBoard({ root, id, back }) {
                 <div className="sim-seg" role="group" aria-label="按状态筛选">{filters.map(([key, label]) =>
                     <button key={key} type="button" aria-pressed={filter === key} onClick={() => refine(setFilter)(key)}>
                         {label}<em>{counts[key]}</em></button>)}</div>
-                <details className="sim-rules"><summary><Info size={14} aria-hidden="true"/>计分规则</summary>
-                    <p>产品成绩在模块结束后每 10 分钟检查一次，人工评分模块取全体评委的平均分。按原始分 ÷ 产品满分 × 模块分值折算，保留两位小数后相加。各模块成绩齐全才入榜，同分并列。缺考、待评分和同步失败不计为零分。</p>
+                <details className="sim-rules"><summary><Info size={14} aria-hidden="true"/>计分规则</summary><div>
+                    <p>产品成绩在模块结束后每 10 分钟检查一次，人工评分模块取全体评委的平均分。按原始分 ÷ 产品满分 × 模块分值折算，保留两位小数后相加。同分并列。</p>
+                    <p>比赛结束前，总分按已取得的成绩累加并实时排名，标为暂计；产品成绩每 10 分钟分批更新，人数多时会慢一些，发起人也可手动同步。结束后各模块成绩齐全才正式入榜，其余选手只显示暂计总分；还没有人成绩齐全时，继续显示暂计排名。缺考、待评分和同步失败不计为零分。</p></div>
                 </details>
             </div>
             <div ref={scroller} className="sim-table sim-scores" tabIndex={0} role="region" aria-label="成绩排名表">
                 <table><thead><tr>
                     <th scope="col" className="sim-col-rank">排名</th><th scope="col" className="sim-col-name">选手</th>
-                    {board.modules.map((m, i) => <th scope="col" key={m.id} title={m.title}>
-                        <span className="sim-th-mod">{i + 1} · {m.title}</span><small>{m.points} 分</small></th>)}
-                    <th scope="col" className="sim-col-total" aria-sort={ascending ? 'ascending' : 'descending'}>
-                        <button className="sim-sort" type="button" title={sortLabel} aria-label={sortLabel}
-                            onClick={() => { setAscending(value => !value); setPage(0); }}>总分<Direction size={15} aria-hidden="true"/></button>
+                    {board.modules.map((m, i) => <th scope="col" key={m.id} title={m.title} aria-sort={ariaSort(column === i)}>
+                        <SortHead name={m.title} {...sortProps(m.id, column === i)}><span className="sim-th-mod">{i + 1} · {m.title}</span></SortHead>
+                        <small>{m.points} 分</small></th>)}
+                    <th scope="col" className="sim-col-total" aria-sort={ariaSort(column < 0)}>
+                        <SortHead name="总分" {...sortProps('total', column < 0)}>总分</SortHead>
+                        {board.provisional && <small>暂计</small>}
                     </th>
                 </tr>
-                {pinned && <Row row={pinned} pinned/>}
+                {pinned && <Row row={pinned} pinned mixed={!board.provisional}/>}
                 </thead>
-                <tbody>{visible.map((r, i) => <Row key={current * PAGE + i} row={r}/>)}</tbody></table>
+                <tbody>{visible.map((r, i) => <Row key={current * PAGE + i} row={r} mixed={!board.provisional}/>)}</tbody></table>
                 {!board.rows.length ? <p className="sim-table-empty">暂无选手进入赛场</p>
                     : !shown.length && <p className="sim-table-empty">没有符合条件的选手</p>}
             </div>
