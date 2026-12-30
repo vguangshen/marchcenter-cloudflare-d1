@@ -1,3 +1,18 @@
+export function externalAddress(value) {
+    const input = value.trim();
+    if (!/^https?:\/\/[^/\\\s]/i.test(input)) return null;
+    try {
+        const url = new URL(input);
+        return url.username || url.password ? null : url;
+    } catch { return null; }
+}
+
+export function matchingLoginTargets(links, url, account) {
+    if (!url || !account.trim()) return [];
+    return testLoginTargets(links, url.href).filter(({ link }) =>
+        link.adminEntryUsername === account.trim() && new URL(link.url).href === url.href);
+}
+
 export function testLoginTargets(links, query) {
     const term = query.trim().toLowerCase();
     let target;

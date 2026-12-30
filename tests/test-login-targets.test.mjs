@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { testLoginTargets } from '../src/components/impersonation/testLoginTargets.js';
+import { externalAddress, matchingLoginTargets, testLoginTargets } from '../src/components/impersonation/testLoginTargets.js';
 
 const card = { id: 1, title: '电商', ssoMethod: 'net', adminEntryEnabled: 1,
     adminEntryUsername: 'Demo', hasAdminEntryPassword: true, url: 'https://school.example/app/?lang=zh' };
@@ -22,4 +22,23 @@ test('only configured Java and .NET targets are shown', () => {
     const invalid = [{ ssoMethod: 'direct' }, { hasAdminEntryPassword: false }, { adminEntryEnabled: 0 },
         { url: 'invalid' }, { adminEntryUsername: '' }].map(overrides => ({ ...card, ...overrides }));
     assert.deepEqual(testLoginTargets(invalid, ''), []);
+});
+
+test('external links preserve the supplied path, query and fragment and require web URLs', () => {
+    for (const value of ['http://race.itmc.cn/x', 'https://example.org/a?mode=1#login']) {
+        assert.equal(externalAddress(value).href, value);
+    }
+    for (const value of ['javascript:void(0)', 'file:///a', 'https://user:pass@example.org', '//example.org', 'https://']) {
+        assert.equal(externalAddress(value), null);
+    }
+});
+
+test('only an exact configured URL and account can select an existing admin entry', () => {
+    const match = (value, name) => matchingLoginTargets([card, java], externalAddress(value), name);
+    assert.equal(match(card.url, 'Demo')[0].link, card);
+    assert.equal(match(java.url, 'Demo')[0].link, java);
+    for (const value of ['https://school.example/', 'https://school.example/app/?lang=en', 'https://other.example/path', 'http://race.itmc.cn/x']) {
+        assert.deepEqual(match(value, 'Demo'), []);
+    }
+    for (const name of ['', 'demo', 'Other']) assert.deepEqual(match(card.url, name), []);
 });
