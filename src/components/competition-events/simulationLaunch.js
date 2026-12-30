@@ -10,17 +10,23 @@ import { SSO_LAUNCH_TIMEOUT_MS, SSO_RESPONSE_GRACE_MS } from '../../constants/ss
  * with the reason otherwise.
  */
 export async function launchSimulationModule(module, token) {
+    return launchSsoWindow(module.title, {
+        competitionId: module.competitionId, competitionEventId: 'sim:' + module.id
+    }, token);
+}
+
+export async function launchSsoWindow(title, request, token) {
     const opened = window.open('about:blank', '_blank');
     if (!opened) throw new Error('浏览器阻止了新窗口，请允许本站打开弹窗后重试');
     try { opened.opener = null; } catch { /* best effort */ }
-    try { renderSpinnerWindow(opened, module.title || '正在进入'); } catch { /* about:blank 初始化是尽力而为 */ }
+    try { renderSpinnerWindow(opened, title || '正在进入'); } catch { /* about:blank 初始化是尽力而为 */ }
     const controller = new AbortController();
     const stale = () => opened.closed || localStorage.getItem('authToken') !== token;
     const monitor = window.setInterval(() => { if (stale()) controller.abort(); }, 500);
     try {
         const data = await api.stream('/sso/execute/stream', {
             method: 'POST',
-            body: JSON.stringify({ competitionId: module.competitionId, competitionEventId: 'sim:' + module.id }),
+            body: JSON.stringify(request),
             signal: controller.signal,
             timeoutMs: SSO_LAUNCH_TIMEOUT_MS + SSO_RESPONSE_GRACE_MS,
             fallback: 'SSO 执行失败',
