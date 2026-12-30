@@ -167,9 +167,13 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
     const standalone = body?.testPlatform;
     if (standalone !== undefined) {
         if (!standalone || !isSuperAdmin(req.user) || competitionId != null || competitionEventId !== undefined || configId != null
-            || !['teacher', 'student'].includes(standalone.loginRole)
-            || !standalonePlatforms().some(item => item.method === method && item.url === standalone.url)) {
-            throw Object.assign(new Error('未授权的独立测试平台'), { status: 403 });
+            || !ACCOUNT_CAPABLE_METHODS.has(method) || !['teacher', 'student'].includes(standalone.loginRole)) {
+            throw Object.assign(new Error('独立测试平台参数无效'), { status: 403 });
+        }
+        validateOfficialCardAddress(method, standalone.url);
+        if (typeof standalone.accountName !== 'string' || !standalone.accountName.trim()
+            || standalone.accountName.length > 128) {
+            throw Object.assign(new Error('请输入平台用户名'), { status: 400 });
         }
     }
     if (competitionEventId !== undefined) {
@@ -191,7 +195,12 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
     let trustedConfig = { configId, method };
     // Super administrators may specify ordinary accounts for diagnostics.
     const requestedContext = standalone
-        ? { cardUrl: standalone.url, loginRole: standalone.loginRole }
+        ? {
+            cardUrl: standalone.url, loginRole: standalone.loginRole,
+            loginName: standalone.accountName.trim(),
+            ...(standalone.loginRole === 'teacher' ? { teacherUserName: standalone.accountName.trim() }
+                : { accountName: standalone.accountName.trim() })
+        }
         : isSuperAdmin(req.user) ? context : { studentIndex: context?.studentIndex };
     const trustedContext = { ...requestedContext, user: req.user, onStage: reportStage, soapReturnUrl: dashboardUrl(req).href };
     let accountWasReady = false;
@@ -340,9 +349,6 @@ async function executeSsoRequest(req, body = {}, { onStage, signal, forceAccount
     }
     if (ACCOUNT_CAPABLE_METHODS.has(config.method)) {
         const identity = mapMarchCenterToOfficialParameters(effectiveConfig, trustedContext, selectOfficialBaseUrl(effectiveConfig, trustedContext));
-        if (standalone && standalone.accountName !== identity.loginName) {
-            throw Object.assign(new Error('账号与当前用户的授权身份不匹配'), { status: 403 });
-        }
         if (await hasCompetitionPlatformIdentity(identity)) {
             throw Object.assign(new Error('独立竞赛账号须通过对应的竞赛入口登录'), { status: 403 });
         }
@@ -1127,36 +1133,6 @@ router.post('/manual-credential', authMiddleware, async (req, res) => {
         return res.status(status >= 400 && status < 600 ? status : 500).json({
             error: error.message || '提取手动登录信息失败'
         });
-    }
-});
-
-// The operator binds destinations to existing adapters independently of competition cards.
-function standalonePlatforms() {
-    const raw = getEnv('SSO_TEST_PLATFORMS', '[]');
-    const entries = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    return entries.map(({ method, url }) => {
-        if (!ACCOUNT_CAPABLE_METHODS.has(method) || typeof url !== 'string') throw new Error('测试平台配置无效');
-        validateOfficialCardAddress(method, url);
-        return { method, url };
-    });
-}
-
-router.get('/test-platforms', authMiddleware, async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    if (!isSuperAdmin(req.user)) return res.status(403).json({ error: '仅超级管理员可使用测试模式' });
-    try {
-        const platforms = standalonePlatforms();
-        const methods = [...new Set(platforms.map(item => item.method))];
-        const names = new Map(await Promise.all(methods.map(async method => {
-            const { effectiveConfig } = await resolvePlatformConfig({ method });
-            return [method, ['teacher', 'student'].map(loginRole => ({
-                loginRole, accountName: mapMarchCenterToOfficialParameters(effectiveConfig,
-                    { user: req.user, loginRole }).loginName
-            }))];
-        })));
-        return res.json({ platforms: platforms.map(item => ({ ...item, identities: names.get(item.method) })) });
-    } catch {
-        return res.status(503).json({ error: '无法读取独立测试平台配置' });
     }
 });
 

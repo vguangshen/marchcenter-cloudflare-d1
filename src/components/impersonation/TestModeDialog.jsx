@@ -10,27 +10,26 @@ const METHODS = {
     managementAccounting: '管理会计高级', crossBorderCommerce: '跨境电商', enterpriseManagement: '企业管理'
 };
 
-function StandaloneChoices({ platform, account }) {
+function StandaloneChoices({ method, url, address, account }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
-    const choices = platform.identities.filter(item => !account.trim() || item.accountName === account.trim());
-    async function enter({ loginRole, accountName }) {
+    async function enter(loginRole) {
         setBusy(true);
         setError('');
         try {
-            await launchSsoWindow(METHODS[platform.method], {
-                method: platform.method, testPlatform: { url: platform.url, loginRole, accountName }
+            await launchSsoWindow(METHODS[method], {
+                method, testPlatform: { url: address.trim(), loginRole, accountName: account.trim() }
             }, localStorage.getItem('authToken'));
         } catch (failure) {
             setError(failure.message || '单点登录失败');
         } finally { setBusy(false); }
     }
-    if (!choices.length) return <p role="status">此账号与当前用户的授权身份不匹配。清空账号可查看可用身份。</p>;
+    if (!url || !account.trim()) return null;
     return <div className="space-y-2">
-        <p className="text-xs">无卡片单点登录 · 可能创建或同步班级和账号。</p>
-        {choices.map(item => <button key={item.loginRole} type="button" disabled={busy} onClick={() => enter(item)}
+        <p className="text-xs">调用平台接口时可能创建或同步班级和账号。</p>
+        {['teacher', 'student'].map(loginRole => <button key={loginRole} type="button" disabled={busy} onClick={() => enter(loginRole)}
             className="block w-full break-all rounded-xl bg-blue-600 px-3 py-2 font-bold text-white disabled:opacity-60">
-            {busy ? '登录中…' : '调用接口单点登录'} · {item.loginRole === 'teacher' ? '教师' : '学生'} {item.accountName}
+            {busy ? '登录中…' : '调用接口单点登录'} · {loginRole === 'teacher' ? '教师' : '学生'} {account.trim()}
         </button>)}
         {error && <p role="alert">{error}</p>}
     </div>;
@@ -67,22 +66,7 @@ function SsoChoices({ link, account, openingKeys, onSelect }) {
     );
 }
 
-function ExternalEntry({ value, onChange, account, onAccount, url, method, onMethod, hasCard, children }) {
-    const [revision, setRevision] = useState(0);
-    const [platforms, setPlatforms] = useState(null);
-    useEffect(() => {
-        const controller = new AbortController();
-        api.get('/sso/test-platforms', { signal: controller.signal, retry: 0 })
-            .then(data => { if (!controller.signal.aborted) setPlatforms(data?.platforms || []); })
-            .catch(() => { if (!controller.signal.aborted) setPlatforms(false); });
-        return () => controller.abort();
-    }, [revision]);
-    const options = (platforms || []).filter(item => item.method === method);
-    const selected = options.find(item => externalAddress(item.url)?.href === url?.href);
-    function refresh() {
-        setPlatforms(null);
-        setRevision(previous => previous + 1);
-    }
+function ExternalEntry({ value, onChange, account, onAccount, url, method, onMethod, children }) {
     const field = 'mt-1 block w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-600';
     return (
         <div className="space-y-3 text-sm text-slate-800 dark:text-slate-100">
@@ -92,26 +76,16 @@ function ExternalEntry({ value, onChange, account, onAccount, url, method, onMet
                 </select>
             </label>
             <label className="block">外部平台链接
-                <input type="url" list="test-platform-list" className={field} value={value} autoComplete="off" spellCheck={false}
+                <input type="url" className={field} value={value} autoComplete="off" spellCheck={false}
                     placeholder="https://example.com/login" onChange={e => onChange(e.target.value)} />
-                <datalist id="test-platform-list">{options.map(item => <option key={item.url} value={item.url} />)}</datalist>
             </label>
-            <label className="block">平台账号（选填）
+            <label className="block">平台用户名
                 <input className={field} value={account} autoComplete="off" spellCheck={false}
-                    placeholder="留空查看可用身份，请勿输入密码" onChange={e => onAccount(e.target.value)} />
+                    placeholder="请输入平台用户名，请勿输入密码" onChange={e => onAccount(e.target.value)} />
             </label>
             {!url && value.trim() && <p role="alert">请输入完整的 HTTP 或 HTTPS 链接，网址中不能包含登录凭据。</p>}
-            {platforms === false && <p role="alert">独立平台配置读取失败。</p>}
-            {platforms === null ? <p role="status">正在读取授权平台…</p> : selected
-                ? <StandaloneChoices key={method + selected.url} platform={selected} account={account} />
-                : hasCard ? children : url && platforms && (
-                    <p role="status">该地址未匹配到 {METHODS[method]} 授权平台。请核对模式与地址。MCGo 尚未向目标平台发送登录请求。</p>
-                )}
-            {(platforms === false || (platforms && url && !selected && !hasCard)) && (
-                <button type="button" onClick={refresh} className="w-full rounded-xl border border-slate-300 px-4 py-2 font-bold">
-                    重新检查平台授权
-                </button>
-            )}
+            <StandaloneChoices method={method} url={url} address={value} account={account} />
+            {children}
         </div>
     );
 }
@@ -143,7 +117,7 @@ export default function TestModeDialog({ links, openingKeys, onClose, onLaunch, 
                         <span className="impersonate-dialog__icon"><FlaskConical className="h-5 w-5" /></span>
                         <div>
                             <h3 id={title} className="text-base font-black text-slate-900 dark:text-white">测试模式</h3>
-                            <p className="text-xs text-slate-500 dark:text-slate-400">选择已有卡片，或手动选择接入模式测试授权平台。</p>
+                            <p className="text-xs text-slate-500 dark:text-slate-400">选择已有卡片，或填写接入模式、链接和用户名调用平台接口。</p>
                         </div>
                     </div>
                     <button type="button" onClick={onClose} aria-label="关闭测试模式" className="mc-icon-button mc-modal__close"><X className="h-5 w-5" /></button>
@@ -156,7 +130,7 @@ export default function TestModeDialog({ links, openingKeys, onClose, onLaunch, 
                             data-active={external || undefined} onClick={showExternal}>外部链接</button>
                     </div>
                     {external ? <ExternalEntry value={addressInput} onChange={setAddressInput}
-                        account={account} onAccount={setAccount} url={url} method={method} onMethod={setMethod} hasCard={cards.length > 0}>
+                        account={account} onAccount={setAccount} url={url} method={method} onMethod={setMethod}>
                         {cards.map(link => <SsoChoices key={link.id} link={link} account={account} openingKeys={openingKeys}
                             onSelect={(card, role, index) => { onClose(); onSso(card, role, index); }} />)}
                     </ExternalEntry> : (

@@ -2094,17 +2094,12 @@ for (const method of ['java', 'net']) {
     });
 }
 
-test('standalone test mode reuses adapters for operator-approved platforms without cards', async () => {
+test('standalone test mode reuses adapters for supplied platforms without cards', async () => {
     const url = 'http://localhost:9289/DS50108';
     const methods = ['java', 'net', 'marketing', 'commerce', 'managementAccounting', 'crossBorderCommerce', 'enterpriseManagement'];
-    const local = await createProductionHarness({ bindings: {
-        SSO_TEST_PLATFORMS: JSON.stringify(methods.map(method => ({ method, url })))
-    } });
+    const local = await createProductionHarness();
     try {
         for (const method of methods) await local.seedConfig(officialConfig(method));
-        const list = await local.api('/api/sso/test-platforms');
-        assert.equal(list.status, 200, list.text);
-        assert.equal(list.data.platforms.length, methods.length);
         const student = { loginRole: 'student', accountName: 'mcse2e-admin1' };
         const launch = (method, fields = {}, headers = {}) => local.api('/api/sso/execute', {
             headers, body: { method, testPlatform: { url, ...student, ...fields } }
@@ -2112,16 +2107,17 @@ test('standalone test mode reuses adapters for operator-approved platforms witho
         const user = { id: 2, username: 'teacher-test', role: 'teacher' };
         await local.seedUser(user);
         const headers = { Authorization: 'Bearer ' + await local.issueToken(user) };
-        assert.equal((await local.api('/api/sso/test-platforms', { headers })).status, 403);
         assert.equal((await launch('java', {}, headers)).status, 403);
-        assert.equal((await launch('java', { accountName: 'unbound' })).status, 403);
-        assert.equal((await launch('net', { url: url + '/other' })).status, 403);
+        assert.equal((await launch('java', { accountName: '' })).status, 400);
+        assert.equal((await launch('net', { url: url + '/open' })).status, 400);
         assert.equal(local.platform.state.requests.length, 0);
         for (const method of methods) {
             const response = await launch(method);
             assert.equal(response.status, 200, method + ' ' + response.text);
             assert.ok(response.data.redirectUrl || response.data.postForm);
         }
+        const custom = await launch('net', { accountName: 'custom-student' });
+        assert.equal(custom.status, 200, custom.text);
         assert.deepEqual(await local.rows('SELECT id FROM competitions'), []);
     } finally { await local.dispose(); }
 });

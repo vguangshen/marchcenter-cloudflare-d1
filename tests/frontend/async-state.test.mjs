@@ -3213,12 +3213,13 @@ test('test mode launches the selected card identity through SSO without forwardi
                 : api(method, url, ...args);
         });
         await page.getByRole('button', { name: '外部链接', exact: true }).click();
-        await page.getByLabel('平台账号（选填）').fill('unbound');
+        await page.getByLabel('平台用户名').fill('unbound');
         await page.getByLabel('外部平台链接').fill('https://fixture.example/java');
         await page.getByText(/该账号未绑定/).waitFor();
-        assert.equal(await page.getByRole('button', { name: /单点登录 ·/ }).count(), 0);
-        await page.getByLabel('平台账号（选填）').fill('my-account');
-        const [tab] = await Promise.all([page.waitForEvent('popup'), page.getByRole('button', { name: /单点登录 · 学生 my-account/ }).click()]);
+        const cardChoices = page.getByRole('dialog', { name: '测试模式' }).locator('.border-blue-200');
+        assert.equal(await cardChoices.getByRole('button', { name: /单点登录 ·/ }).count(), 0);
+        await page.getByLabel('平台用户名').fill('my-account');
+        const [tab] = await Promise.all([page.waitForEvent('popup'), cardChoices.getByRole('button', { name: /单点登录 · 学生 my-account/ }).click()]);
         await tab.waitForURL(origin + '/provider');
         await tab.close();
         const calls = await page.evaluate(() => window.__calls.filter(c => c.url === '/sso/execute/stream'));
@@ -3228,30 +3229,20 @@ test('test mode launches the selected card identity through SSO without forwardi
     } finally { await page.close(); }
 });
 
-test('standalone test mode selects .NET and launches a bound identity without a card', async () => {
+test('standalone test mode selects .NET and launches the supplied username without a card', async () => {
     const page = await browser.newPage();
     page.setDefaultTimeout(6000);
     try {
         await page.goto(origin + '/?mode=maintenance');
         await page.getByRole('button', { name: '系统工具', exact: true }).press('ArrowDown');
         await page.getByRole('button', { name: '测试模式', exact: true }).click();
-        await page.evaluate(() => {
-            const api = window.__testApi;
-            window.__testApi = (method, url, ...args) => url === '/sso/test-platforms'
-                ? Promise.resolve({ platforms: [{ method: 'net', url: 'https://fixture.example/standalone',
-                    identities: [{ loginRole: 'student', accountName: 'student-test' }] }] })
-                : api(method, url, ...args);
-        });
         await page.getByRole('button', { name: '外部链接', exact: true }).click();
         await page.getByLabel('外部平台链接').fill('https://fixture.example/standalone');
-        await page.getByText(/未匹配到 Java/).waitFor();
         const dialog = page.getByRole('dialog', { name: '测试模式' });
         assert.equal(await dialog.getByRole('link').count(), 0);
-        await dialog.getByRole('button', { name: '重新检查平台授权' }).click();
-        await dialog.getByText(/未匹配到 Java/).waitFor();
         assert.equal(await page.evaluate(() => window.__calls.some(c => c.url === '/sso/execute/stream')), false);
         await page.getByLabel('接入模式').selectOption('net');
-        await page.getByLabel('平台账号（选填）').fill('student-test');
+        await page.getByLabel('平台用户名').fill('student-test');
         const [tab] = await Promise.all([page.waitForEvent('popup'), page.getByRole('button', { name: /单点登录 · 学生 student-test/ }).click()]);
         await tab.waitForURL(origin + '/provider');
         await tab.close();
