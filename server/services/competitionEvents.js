@@ -193,6 +193,8 @@ async function resolveEventPlatform(row, context) {
         throw competitionError(409, '竞赛卡片配置已更新，请重新编排比赛');
     }
     if (method === 'paasV2') {
+        // PT001 updates the player's example permission on every token issue, including score sync.
+        effectiveConfig.mode = 2;
         // The card's own task, exactly like its ordinary agent entry (routes/sso.js).
         effectiveConfig.plugFlag = row.paas_v2_plug_flag;
         effectiveConfig.answerType = PAAS_V2_ANSWER_TYPE;

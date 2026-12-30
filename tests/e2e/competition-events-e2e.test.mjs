@@ -813,7 +813,7 @@ test('simulation: a MCGo agent task runs as a race module with its own race iden
     const apiBaseUrl = 'https://localhost:9289/agent-race';
     const jumpBaseUrl = apiBaseUrl + '/enter';
     const configId = await harness.seedConfig({ method: 'paasV2', apiBaseUrl, jumpBaseUrl, externalPublicKey: pem,
-        publicKey: pem, productId: 'E2E', softwareUnique: 'agent-fixture' }, { name: '智能体平台' });
+        publicKey: pem, productId: 'E2E', softwareUnique: 'agent-fixture', mode: 1 }, { name: '智能体平台' });
     const agentCard = await seedCard({ configId, method: 'paasV2', url: jumpBaseUrl });
     await harness.run('UPDATE competitions SET paas_v2_plug_flag = ?, paas_v2_software_unique = ? WHERE id = ?',
         'race-task', 'agent-fixture', agentCard);
@@ -881,6 +881,7 @@ test('simulation: a MCGo agent task runs as a race module with its own race iden
         .map(r => decrypt(JSON.parse(JSON.parse(r.text).data).ticket));
     assert.deepEqual(tickets.map(t => t.userName), [raceNames.admin, raceNames.student]);
     for (const ticket of tickets) {
+        assert.equal(ticket.mode, 2);
         for (const name of [ticket.userName, ticket.className, ticket.teacherName]) assert.match(name, /^[\x21-\x7e]{1,30}$/, name);
     }
 
@@ -891,7 +892,11 @@ test('simulation: a MCGo agent task runs as a race module with its own race iden
     assert.deepEqual([synced.data.checked, synced.data.scored, synced.data.batchLimit], [2, 1, 10]);
     // Every task query runs under a token issued for that player's race identity.
     const issued = new Map(harness.platform.state.requests.filter(r => r.operationName === 'GetTokenInfo')
-        .map((r, i) => ['agent-token-' + i, decrypt(JSON.parse(JSON.parse(r.text).data).ticket).userName]));
+        .map((r, i) => {
+            const ticket = decrypt(JSON.parse(JSON.parse(r.text).data).ticket);
+            assert.equal(ticket.mode, 2, 'score sync must keep the race mode');
+            return ['agent-token-' + i, ticket.userName];
+        }));
     const states = harness.platform.state.requests.filter(r => r.operationName === 'GetTaskState');
     assert.deepEqual(states.map(r => issued.get(r.token)), [raceNames.admin, raceNames.student]);
     assert.ok(states.every(r => JSON.parse(JSON.parse(r.text).data).taskId === 'race-task'));
