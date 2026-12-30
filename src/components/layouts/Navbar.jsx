@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
     LogOut, Search, LayoutDashboard, Settings,
-    Pencil, Check, Megaphone, LayoutGrid, Rows3, Bot, LifeBuoy, ChevronDown, ChevronRight, SquarePlus, Flag, Users, VenetianMask
+    Pencil, Check, Megaphone, LayoutGrid, Rows3, Bot, LifeBuoy, ChevronDown, ChevronRight, SquarePlus, Flag, Users, VenetianMask, FlaskConical
 } from 'lucide-react';
 import { DEFAULT_SITE_CONFIG, GLASS_INPUT } from '../../constants/config';
 import { THEMES } from '../../constants/themes';
@@ -52,7 +52,7 @@ function NavButton({
     );
 }
 
-function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, editing, onEdit, onAddContest, onAddAgent, onSimulation, onOpenUsers, onImpersonate }) {
+function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, editing, onEdit, onAddContest, onAddAgent, onSimulation, onOpenUsers, onImpersonate, onTestMode }) {
     const menuId = useId();
     const creationId = useId();
     const root = useRef(null);
@@ -72,12 +72,13 @@ function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, 
     const [placement, setPlacement] = useState({ side: 'below', offset: 0 });
     const label = settingsActive ? '退出设置' : '系统工具';
     const editLabel = editing ? '完成编辑' : '编辑';
-    const hasMenu = canEdit || Boolean(onSimulation) || Boolean(onOpenUsers) || Boolean(onImpersonate);
+    const hasMenu = canEdit || Boolean(onSimulation) || Boolean(onOpenUsers) || Boolean(onImpersonate) || Boolean(onTestMode);
     // Rows after the first stack below the menu box as separate pills.
     const simulationRow = canEdit ? 1 : 0;
     const usersRow = simulationRow + (onSimulation ? 1 : 0);
     const impersonateRow = usersRow + (onOpenUsers ? 1 : 0);
-    const extraRows = Math.max(impersonateRow + (onImpersonate ? 1 : 0) - 1, 0);
+    const testRow = impersonateRow + (onImpersonate ? 1 : 0);
+    const extraRows = Math.max(testRow + (onTestMode ? 1 : 0) - 1, 0);
     const stackedRow = index => (index > 0
         ? { className: ' nav-tools__competition--below', style: { '--nav-tools-row': index } }
         : { className: '', style: undefined });
@@ -257,6 +258,15 @@ function SystemToolsMenu({ settingsActive, onSettings, onExitSettings, canEdit, 
                                 模拟账号
                             </button>
                         )}
+                        {onTestMode && (
+                            <button type="button"
+                                className={`nav-tools__row nav-tools__competition${stackedRow(testRow).className}`}
+                                style={stackedRow(testRow).style}
+                                onClick={() => finish(onTestMode)}>
+                                <span className="nav-tools__icon" aria-hidden="true"><FlaskConical /></span>
+                                测试模式
+                            </button>
+                        )}
                     </div>
                 </>
             )}
@@ -275,7 +285,7 @@ const Navbar = ({
     onEntryTransitionEnd,
     activeThemeColor = 'blue',
     ticketUnread = 0,
-    onOpenTickets, onSimulation, onOpenUsers, onImpersonate
+    onOpenTickets, onSimulation, onOpenUsers, onImpersonate, onTestMode
 }) => {
     const isChristmas = immersiveMode === 'christmas';
     const isLunar = immersiveMode === 'lunar_new_year';
@@ -470,7 +480,7 @@ const Navbar = ({
                             <SystemToolsMenu settingsActive={activePage === 'settings'} onSettings={() => setActivePage('settings')}
                                 onExitSettings={() => setActivePage('dashboard')} canEdit={isAdmin || user?.role === 'admin'}
                                 editing={isCardEditMode} onEdit={() => setIsCardEditMode(value => !value)}
-                                onAddContest={onAdd} onAddAgent={onAddTaskApp} onSimulation={onSimulation} onOpenUsers={onOpenUsers} onImpersonate={onImpersonate} />
+                                onAddContest={onAdd} onAddAgent={onAddTaskApp} onSimulation={onSimulation} onOpenUsers={onOpenUsers} onImpersonate={onImpersonate} onTestMode={onTestMode} />
                         )}
 
                         {onOpenTickets && (

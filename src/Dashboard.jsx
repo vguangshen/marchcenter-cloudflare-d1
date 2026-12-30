@@ -80,6 +80,7 @@ const AiGuideModal = lazy(() => import('./components/modals/AiGuideModal'));
 const EditGiftModal = lazy(() => import('./components/modals/EditGiftModal'));
 const ProfileModal = lazy(() => import('./components/modals/ProfileModal'));
 const TicketCenter = lazy(() => import('./components/tickets/TicketCenter'));
+const TestModeDialog = lazy(() => import('./components/impersonation/TestModeDialog'));
 const ImpersonateDialog = lazy(() => import('./components/impersonation/ImpersonateDialog'));
 const ContestCard = lazy(() => import('./components/cards/ContestCard'));
 const AgentTaskCard = lazy(() => import('./components/cards/AgentTaskCard'));
@@ -266,6 +267,8 @@ export default function Dashboard({ auth, site, appearance }) {
     // Modals
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [simulationManager, setSimulationManager] = useState(null);
+    const [testModeOwner, setTestModeOwner] = useState(null);
+    const canTestLogin = currentUserRole === 'super_admin' && !isImpersonating;
     const [isImpersonateOpen, setIsImpersonateOpen] = useState(false);
     const [isTaskAppModalOpen, setIsTaskAppModalOpen] = useState(false);
     const [taskAppSoftwareUnique, setTaskAppSoftwareUnique] = useState('');
@@ -1126,6 +1129,7 @@ export default function Dashboard({ auth, site, appearance }) {
                     onOpenTickets={() => setIsTicketCenterOpen(true)}
                     onSimulation={isAdmin || currentUserRole === 'admin' ? () => setSimulationManager(currentUserId) : undefined}
                     onOpenUsers={() => { setSettingsTab('users'); navigatePage('settings'); }}
+                    onTestMode={canTestLogin ? () => setTestModeOwner(currentUserId) : undefined}
                     onImpersonate={isAdmin && !isImpersonating ? () => setIsImpersonateOpen(true) : undefined}
                 />
 
@@ -1453,6 +1457,10 @@ export default function Dashboard({ auth, site, appearance }) {
             )}
 
             <Suspense key={`windows:${currentUserId}:${currentUserRole}`} fallback={<ModalLoadingNotice />}>
+                <WindowTransition>{canTestLogin && testModeOwner === currentUserId && (
+                    <TestModeDialog links={links} openingKeys={openingCompetitionKeys}
+                        onClose={() => setTestModeOwner(null)} onLaunch={handleOpenAdminEntry} />
+                )}</WindowTransition>
                 <WindowTransition>{isAdmin && isImpersonateOpen && (
                     <ImpersonateDialog onClose={() => setIsImpersonateOpen(false)} onStart={startImpersonation} />
                 )}</WindowTransition>
