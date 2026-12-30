@@ -30,7 +30,7 @@ function StandaloneChoices({ platform, account }) {
         <p className="text-xs">无卡片单点登录 · 可能创建或同步班级和账号。</p>
         {choices.map(item => <button key={item.loginRole} type="button" disabled={busy} onClick={() => enter(item)}
             className="block w-full break-all rounded-xl bg-blue-600 px-3 py-2 font-bold text-white disabled:opacity-60">
-            {busy ? '登录中…' : '单点登录'} · {item.loginRole === 'teacher' ? '教师' : '学生'} {item.accountName}
+            {busy ? '登录中…' : '调用接口单点登录'} · {item.loginRole === 'teacher' ? '教师' : '学生'} {item.accountName}
         </button>)}
         {error && <p role="alert">{error}</p>}
     </div>;
@@ -59,7 +59,7 @@ function SsoChoices({ link, account, openingKeys, onSelect }) {
                     const busy = openingKeys.has(key);
                     return <button key={key} type="button" disabled={busy} onClick={() => onSelect(link, item.loginRole, item.studentIndex)}
                         className="block w-full break-all rounded-xl bg-blue-600 px-3 py-2 font-bold text-white disabled:opacity-60">
-                        {busy ? '登录中…' : '单点登录'} · {item.loginRole === 'teacher' ? '教师' : '学生'} {item.accountName}
+                        {busy ? '登录中…' : '调用接口单点登录'} · {item.loginRole === 'teacher' ? '教师' : '学生'} {item.accountName}
                     </button>;
                 })}
             </>}
@@ -67,57 +67,51 @@ function SsoChoices({ link, account, openingKeys, onSelect }) {
     );
 }
 
-function ExternalEntry({ value, onChange, account, onAccount, url, method, onMethod, children }) {
-    const [notice, setNotice] = useState('');
+function ExternalEntry({ value, onChange, account, onAccount, url, method, onMethod, hasCard, children }) {
+    const [revision, setRevision] = useState(0);
     const [platforms, setPlatforms] = useState(null);
     useEffect(() => {
         const controller = new AbortController();
         api.get('/sso/test-platforms', { signal: controller.signal, retry: 0 })
-            .then(data => setPlatforms(data?.platforms || []))
+            .then(data => { if (!controller.signal.aborted) setPlatforms(data?.platforms || []); })
             .catch(() => { if (!controller.signal.aborted) setPlatforms(false); });
         return () => controller.abort();
-    }, []);
+    }, [revision]);
     const options = (platforms || []).filter(item => item.method === method);
     const selected = options.find(item => externalAddress(item.url)?.href === url?.href);
-    async function copyAccount() {
-        if (!account.trim()) return;
-        try {
-            await navigator.clipboard.writeText(account.trim());
-            setNotice('账号已复制，可在目标平台粘贴。');
-        } catch {
-            setNotice('浏览器未允许复制，请手动复制账号。');
-        }
+    function refresh() {
+        setPlatforms(null);
+        setRevision(previous => previous + 1);
     }
     const field = 'mt-1 block w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-600';
     return (
         <div className="space-y-3 text-sm text-slate-800 dark:text-slate-100">
             <label className="block">接入模式
-                <select className={field} value={method} onChange={e => { onMethod(e.target.value); setNotice(''); }}>
+                <select className={field} value={method} onChange={e => onMethod(e.target.value)}>
                     {Object.entries(METHODS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                 </select>
             </label>
             <label className="block">外部平台链接
                 <input type="url" list="test-platform-list" className={field} value={value} autoComplete="off" spellCheck={false}
-                    placeholder="https://example.com/login" onChange={e => { onChange(e.target.value); setNotice(''); }} />
+                    placeholder="https://example.com/login" onChange={e => onChange(e.target.value)} />
                 <datalist id="test-platform-list">{options.map(item => <option key={item.url} value={item.url} />)}</datalist>
             </label>
             <label className="block">平台账号（选填）
                 <input className={field} value={account} autoComplete="off" spellCheck={false}
-                    placeholder="仅填写账号，请勿输入密码" onChange={e => { onAccount(e.target.value); setNotice(''); }} />
+                    placeholder="留空查看可用身份，请勿输入密码" onChange={e => onAccount(e.target.value)} />
             </label>
-            {platforms === false && <p role="alert">独立平台配置读取失败，请重新打开测试模式。</p>}
+            {!url && value.trim() && <p role="alert">请输入完整的 HTTP 或 HTTPS 链接，网址中不能包含登录凭据。</p>}
+            {platforms === false && <p role="alert">独立平台配置读取失败。</p>}
             {platforms === null ? <p role="status">正在读取授权平台…</p> : selected
                 ? <StandaloneChoices key={method + selected.url} platform={selected} account={account} />
-                : children}
-            {url ? (
-                <a href={url.href} target="_blank" rel="noopener noreferrer" onClick={copyAccount}
-                    className="block break-all rounded-xl border border-slate-300 px-4 py-2 text-center font-bold">
-                    {account.trim() ? '复制账号并打开 ' : '打开 '}{url.host}（手动登录）
-                </a>
-            ) : value.trim() && <p role="alert">请输入完整的 HTTP 或 HTTPS 链接，网址中不能包含登录凭据。</p>}
-            <p role="status" className="text-xs text-slate-500 dark:text-slate-400">
-                {notice || '手动登录只打开网页，不会请求单点登录。'}
-            </p>
+                : hasCard ? children : url && platforms && (
+                    <p role="status">该地址未匹配到 {METHODS[method]} 授权平台。请核对模式与地址。MCGo 尚未向目标平台发送登录请求。</p>
+                )}
+            {(platforms === false || (platforms && url && !selected && !hasCard)) && (
+                <button type="button" onClick={refresh} className="w-full rounded-xl border border-slate-300 px-4 py-2 font-bold">
+                    重新检查平台授权
+                </button>
+            )}
         </div>
     );
 }
@@ -162,8 +156,7 @@ export default function TestModeDialog({ links, openingKeys, onClose, onLaunch, 
                             data-active={external || undefined} onClick={showExternal}>外部链接</button>
                     </div>
                     {external ? <ExternalEntry value={addressInput} onChange={setAddressInput}
-                        account={account} onAccount={setAccount} url={url} method={method} onMethod={setMethod}>
-                        {url && !cards.length && <p role="status">该地址未匹配到 {METHODS[method]} 授权平台。请核对模式与完整地址，或手动登录。</p>}
+                        account={account} onAccount={setAccount} url={url} method={method} onMethod={setMethod} hasCard={cards.length > 0}>
                         {cards.map(link => <SsoChoices key={link.id} link={link} account={account} openingKeys={openingKeys}
                             onSelect={(card, role, index) => { onClose(); onSso(card, role, index); }} />)}
                     </ExternalEntry> : (

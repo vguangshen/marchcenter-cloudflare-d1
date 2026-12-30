@@ -3245,6 +3245,11 @@ test('standalone test mode selects .NET and launches a bound identity without a 
         await page.getByRole('button', { name: '外部链接', exact: true }).click();
         await page.getByLabel('外部平台链接').fill('https://fixture.example/standalone');
         await page.getByText(/未匹配到 Java/).waitFor();
+        const dialog = page.getByRole('dialog', { name: '测试模式' });
+        assert.equal(await dialog.getByRole('link').count(), 0);
+        await dialog.getByRole('button', { name: '重新检查平台授权' }).click();
+        await dialog.getByText(/未匹配到 Java/).waitFor();
+        assert.equal(await page.evaluate(() => window.__calls.some(c => c.url === '/sso/execute/stream')), false);
         await page.getByLabel('接入模式').selectOption('net');
         await page.getByLabel('平台账号（选填）').fill('student-test');
         const [tab] = await Promise.all([page.waitForEvent('popup'), page.getByRole('button', { name: /单点登录 · 学生 student-test/ }).click()]);
