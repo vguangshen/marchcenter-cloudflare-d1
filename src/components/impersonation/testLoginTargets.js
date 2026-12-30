@@ -1,3 +1,9 @@
+export function ssoCards(links, url) {
+    if (!url) return [];
+    return links.filter(link => ['java', 'net'].includes(link.ssoMethod)
+        && externalAddress(link.url || '')?.href === url.href);
+}
+
 export function externalAddress(value) {
     const input = value.trim();
     if (!/^https?:\/\/[^/\\\s]/i.test(input)) return null;

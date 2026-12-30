@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { externalAddress, matchingLoginTargets, testLoginTargets } from '../src/components/impersonation/testLoginTargets.js';
+import { ssoCards, externalAddress, matchingLoginTargets, testLoginTargets } from '../src/components/impersonation/testLoginTargets.js';
 
 const card = { id: 1, title: '电商', ssoMethod: 'net', adminEntryEnabled: 1,
     adminEntryUsername: 'Demo', hasAdminEntryPassword: true, url: 'https://school.example/app/?lang=zh' };
@@ -41,4 +41,13 @@ test('only an exact configured URL and account can select an existing admin entr
         assert.deepEqual(match(value, 'Demo'), []);
     }
     for (const name of ['', 'demo', 'Other']) assert.deepEqual(match(card.url, name), []);
+});
+
+test('SSO matches a configured card independently of administrator credentials', () => {
+    const ordinary = { ...card, adminEntryEnabled: 0, hasAdminEntryPassword: false };
+    const links = [ordinary, java, { ...card, ssoMethod: 'direct' }];
+    assert.deepEqual(ssoCards(links, externalAddress(card.url)), [ordinary]);
+    assert.deepEqual(ssoCards(links, externalAddress(java.url)), [java]);
+    assert.deepEqual(ssoCards(links, externalAddress('https://school.example/app/other')), []);
+    assert.deepEqual(ssoCards(links, null), []);
 });

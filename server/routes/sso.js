@@ -1117,6 +1117,33 @@ router.post('/manual-credential', authMiddleware, async (req, res) => {
     }
 });
 
+// Preview only the signed-in user's identities. No remote lookup or provisioning.
+router.get('/test-identities/:competitionId', authMiddleware, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!isSuperAdmin(req.user)) return res.status(403).json({ error: '仅超级管理员可使用测试模式' });
+    const id = Number(req.params.competitionId);
+    if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: '卡片无效' });
+    try {
+        await assertCompetitionAccess(req.user, id);
+        const [[card]] = await pool.query(
+            'SELECT url, sso_method AS method, sso_config_id AS configId, class_type AS classType FROM competitions WHERE id = ?', [id]);
+        if (!card || !['java', 'net'].includes(card.method)) return res.status(404).json({ error: '没有可用的单点登录卡片' });
+        const context = { user: req.user, cardUrl: card.url };
+        const { effectiveConfig } = await resolvePlatformConfig(card, context);
+        const identities = ['teacher', 'student'].map(loginRole => ({
+            loginRole, studentIndex: null,
+            accountName: mapMarchCenterToOfficialParameters(effectiveConfig, { ...context, loginRole }, card.url).loginName
+        }));
+        const [students] = await pool.query(
+            `SELECT student_index AS studentIndex, account_name AS accountName
+             FROM user_competition_student_accounts WHERE user_id = ? AND competition_id = ?
+             AND status = 'ready' AND student_index > 1 ORDER BY student_index`, [req.user.id, id]);
+        return res.json({ identities: [...identities, ...students.map(row => ({ ...row, loginRole: 'student' }))] });
+    } catch (error) {
+        return res.status(error.status || 500).json({ error: '无法读取当前用户的单点登录账号' });
+    }
+});
+
 router.get('/student-accounts', authMiddleware, async (req, res) => {
     try {
         const [rows] = await pool.query(

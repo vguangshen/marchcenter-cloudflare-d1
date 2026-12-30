@@ -1459,6 +1459,7 @@ export default function Dashboard({ auth, site, appearance }) {
             <Suspense key={`windows:${currentUserId}:${currentUserRole}`} fallback={<ModalLoadingNotice />}>
                 <WindowTransition>{canTestLogin && testModeOwner === currentUserId && (
                     <TestModeDialog links={links} openingKeys={openingCompetitionKeys}
+                        onSso={handleOpenCompetition}
                         onClose={() => setTestModeOwner(null)} onLaunch={handleOpenAdminEntry} />
                 )}</WindowTransition>
                 <WindowTransition>{isAdmin && isImpersonateOpen && (

@@ -2072,3 +2072,24 @@ test('plain HTTP on the site\'s HTTPS host is sent to HTTPS, so login never runs
     const local = await harness.api('/api/version');
     assert.equal(local.status, 200);
 });
+
+for (const method of ['java', 'net']) {
+    test('test mode previews only the signed-in user identities for ' + method, async () => {
+        const { competitionId } = await routeConfig(officialConfig(method));
+        const other = { id: 2, username: 'other-admin', role: 'admin' };
+        await harness.seedUser(other);
+        await harness.run(`INSERT INTO user_competition_student_accounts (user_id, competition_id, student_index, account_name, status)
+            VALUES (1, ?, 2, 'own-child', 'ready'), (2, ?, 2, 'other-child', 'ready')`, competitionId, competitionId);
+        const path = '/api/sso/test-identities/' + competitionId;
+        const preview = await harness.api(path);
+        assert.equal(preview.status, 200, preview.text);
+        assert.deepEqual(preview.data.identities, [
+            { loginRole: 'teacher', studentIndex: null, accountName: 'mce2e-admin' },
+            { loginRole: 'student', studentIndex: null, accountName: 'mcse2e-admin1' },
+            { loginRole: 'student', studentIndex: 2, accountName: 'own-child' }
+        ]);
+        const token = await harness.issueToken(other);
+        assert.equal((await harness.api(path, { headers: { Authorization: 'Bearer ' + token } })).status, 403);
+        assert.equal(harness.platform.state.requests.length, 0);
+    });
+}
